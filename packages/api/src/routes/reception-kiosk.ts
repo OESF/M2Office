@@ -56,7 +56,7 @@ export async function kioskColors(deps: AppDeps, tenantId: string): Promise<Rece
 /**
  * 端末に出す会社のロゴ（会社情報のロゴ。画面の左上と同じ PNG・JPEG だけ。第56.10節）。無ければ null。
  */
-async function kioskLogo(deps: AppDeps, tenantId: string): Promise<{ fileId: string; type: 'image/png' | 'image/jpeg' } | null> {
+export async function kioskLogo(deps: AppDeps, tenantId: string): Promise<{ fileId: string; type: 'image/png' | 'image/jpeg' } | null> {
   const id = (await deps.repo.getTenantSettings(tenantId)).company.logoFileId;
   const meta = id ? await deps.repo.getFile(tenantId, id).catch(() => null) : null;
   if (!id || !meta || (meta.kind !== 'png' && meta.kind !== 'jpeg')) return null;
@@ -124,6 +124,9 @@ export function receptionKioskRoute(deps: AppDeps) {
       companyName: settings.company.legalName || settings.company.shortName || tenant.name,
       logo: await kioskLogo(deps, tenant.id).then((l) => (l ? createHash('sha256').update(`kiosk-logo\u0000${l.fileId}`).digest('base64url').slice(0, 16) : null)),
       fallback: settings.reception.guidance.fallback,
+      extension: settings.reception.guidance.extension,
+      language: settings.reception.language,
+      farewell: settings.reception.farewell,
       voice: await kioskVoice(deps, tenant.id),
       persona: receptionistOf(settings.reception.persona).id,
       colors: await kioskColors(deps, tenant.id),
@@ -151,13 +154,13 @@ export function receptionKioskRoute(deps: AppDeps) {
     return c.json({ serverTime: new Date().toISOString() });
   });
 
-  /** カメラが読んだ QR で受け付ける（本文: QR の中身 `text`）。違う QR を試しすぎた端末は 10 分止める。 */
+  /** カメラが読んだ QR で受け付ける（本文: QR の中身 `text`、「お帰りの方」を押した後なら `leaving: true`）。お帰りとして受けたら `left: true`（第56.30.3節）。違う QR を試しすぎた端末は 10 分止める。 */
   app.post('/pass', async (c) => {
     if ((await devices.effectiveRole(c.get('tenant').id, c.get('device'))) === 'attendance') return c.json({ error: 'この端末は出退勤だけに使っています' }, 403);
-    const b = await c.req.json<{ text?: unknown }>().catch(() => ({} as { text?: unknown }));
-    const r = await kiosk.pass(c.get('tenant').id, c.get('device'), b.text);
+    const b = await c.req.json<{ text?: unknown; leaving?: unknown }>().catch(() => ({} as { text?: unknown; leaving?: unknown }));
+    const r = await kiosk.pass(c.get('tenant').id, c.get('device'), b.text, b.leaving === true);
     if ('error' in r) return c.json(r, r.locked ? 429 : 404);
-    return c.json(r, 201);
+    return 'left' in r ? c.json(r) : c.json(r, 201);
   });
 
   /**

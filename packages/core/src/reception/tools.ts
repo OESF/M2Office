@@ -3,7 +3,7 @@
  *
  * - 来訪の予定を入れる・直す・消す・並べる（「明日 2 時に〇〇社の山田さんが来る」「来たら会議室 A に案内して」）
  * - 招待のメールに添える QR のアドレスと受付の番号を引く（送るのは承認のあと。第56.6節）
- * - 来訪の記録を探す（「先月〇〇社の人はいつ来た」）
+ * - 来訪の記録を探す（「先月〇〇社の人はいつ来た」「いま社内にいるお客様は」）、来訪の数を振り返る（「先月の来客は何組」）
  * - 代わりの人を変える（管理者と受付の担当だけ）
  *
  * 会社が受付を切っているときと、利用範囲の外の人には「使えない」と返す（処理が呼ぶたびに確かめる）。
@@ -12,7 +12,7 @@
 
 import { RECEPTION_OUTCOME_LABELS, RECEPTION_PURPOSE_LABELS, type ReceptionVisitView } from '@m2office/shared';
 import type { Tool, ToolContext } from '../tools/registry.js';
-import { common, opt, rArr, rNum, rObj, rStr } from '../tools/returns.js';
+import { common, opt, rArr, rBool, rNum, rObj, rStr } from '../tools/returns.js';
 import { receptionDateTimeLabel, receptionDayOf, receptionDayRange, visitorLabel, type ReceptionService } from './service.js';
 
 /** ツールに渡す受付の文脈。 */
@@ -241,14 +241,15 @@ export const receptionRecords: Tool = {
   risk: 'read',
   activityLabel: '来訪の記録を調べています',
   helpText: '誰がいつ来たかの記録を探します',
-  description: '来訪の記録を探す。q は会社・名前・用件の言葉（任意）。days は最近何日か（既定 31、最大 1,095）。新しい順に 30 件まで返す',
-  args: { properties: { q: { type: 'string', description: '探す言葉' }, days: { type: 'number', description: '最近何日か' } } },
+  description: '来訪の記録を探す。q は会社・名前・用件の言葉（任意）。days は最近何日か（既定 31、最大 1,095）。新しい順に 30 件まで返す。'
+    + 'inside を true にすると、今日来てまだ帰っていないお客様だけを返す（帰った時刻を残していない会社では、今日来た人が残って見える）',
+  args: { properties: { q: { type: 'string', description: '探す言葉' }, days: { type: 'number', description: '最近何日か' }, inside: { type: 'boolean', description: 'いま社内にいるお客様だけ' } } },
   returns: {
     properties: {
       ...common('available', 'reason', 'untrusted', 'more', 'count'),
       records: opt(rArr(rObj({
         id: rStr('記録の ID'), when: rStr('来た日時'), visitor: rStr('来訪者', { label: true, external: true }), hosts: rStr('相手'),
-        purpose: rStr('用件の分け方'), summary: rStr('用件', { external: true }), outcome: rStr('結果'),
+        purpose: rStr('用件の分け方'), summary: rStr('用件', { external: true }), outcome: rStr('結果'), left: opt(rStr('帰った日時（残していれば）')),
       }, '記録 1 件'), '記録（新しい順）')),
       path: opt(rStr('受付の画面の場所')),
     },
@@ -256,14 +257,58 @@ export const receptionRecords: Tool = {
   async invoke(args, ctx) {
     if (!ctx.reception) return UNAVAILABLE;
     const days = Math.max(1, Math.min(1095, Math.round(Number(args['days']) || 31)));
-    const r = await ctx.reception.service.checkins(who(ctx), { q: str(args['q']) || undefined, from: new Date(Date.now() - days * 86_400_000).toISOString(), limit: 30 });
+    const r = await ctx.reception.service.checkins(who(ctx), { q: str(args['q']) || undefined, from: new Date(Date.now() - days * 86_400_000).toISOString(), limit: 30, inside: args['inside'] === true });
     if (!r) return UNAVAILABLE;
     return {
-      available: true, untrusted: true, count: r.total, more: r.total > r.checkins.length, path: `${RECEPTION_PATH}?tab=records`,
+      available: true, untrusted: true, count: r.total, more: r.total > r.checkins.length, path: `${RECEPTION_PATH}/records`,
       records: r.checkins.map((c) => ({
         id: c.id, when: receptionDateTimeLabel(c.arrivedAt), visitor: visitorLabel(c.visitorCompany, c.visitorName), hosts: c.hostNames.join('・') || '（代わりの人）',
         purpose: RECEPTION_PURPOSE_LABELS[c.purpose], summary: c.summary, outcome: RECEPTION_OUTCOME_LABELS[c.outcome],
+        ...(c.leftAt ? { left: receptionDateTimeLabel(c.leftAt) } : {}),
       })),
+    };
+  },
+};
+
+const COUNTS = (what: string) => rArr(rObj({ name: rStr(what, { external: true }), count: rNum('組') }, '1 つ'), `${what}ごとの数（多い順）`);
+
+/**
+ * 来訪の数の振り返り（第56.30.2節）。受付の担当は全員分、ほかの人は自分が相手の記録。
+ *
+ * @remarks 危険度 `read`。数はプログラムが数える（推論に数えさせない）
+ */
+export const receptionSummary: Tool = {
+  name: 'reception.summary',
+  risk: 'read',
+  activityLabel: '来訪の数を数えています',
+  helpText: '月ごとの来訪の数と、用件・曜日・時間帯・相手・会社の多い順、返事までの時間を数えます',
+  description: '来訪の数を月ごとに数える（「先月の来客は何組」「来客が多いのは何曜日」）。month は YYYY-MM（既定は今月）。'
+    + '組（count）と人数（people）、前の月の組（previous。比べられなければ無い）、返事までの分（replyMinutes。真ん中の値）を返す。数はそのまま伝え、足し直さない',
+  args: { properties: { month: { type: 'string', description: '月（YYYY-MM）' } } },
+  returns: {
+    properties: {
+      ...common('available', 'reason', 'untrusted', 'count'), month: opt(rStr('数えた月')), people: opt(rNum('人数')), previous: opt(rNum('前の月の組')),
+      partial: opt(rBool('この月の記録の一部が、残す日数を過ぎて消えている')),
+      purposes: opt(COUNTS('用件の分け方')), weekdays: opt(COUNTS('曜日')), hours: opt(COUNTS('時間帯')), hosts: opt(COUNTS('相手')), companies: opt(COUNTS('会社')),
+      replyMinutes: opt(rNum('最初の返事までの分（真ん中の値）')), noResponse: opt(rNum('応答なしの組')), stayMinutes: opt(rNum('社内にいた分（真ん中の値）')),
+      months: opt(rArr(rObj({ month: rStr('月'), count: rNum('組') }, '月'), '月ごとの組（古い順。13 か月まで）')), path: opt(rStr('振り返りの画面の場所')),
+    },
+  },
+  async invoke(args, ctx) {
+    if (!ctx.reception) return UNAVAILABLE;
+    const month = str(args['month']);
+    const s = await ctx.reception.service.summary(who(ctx), month || receptionDayOf(new Date()).slice(0, 7));
+    if (!s) return UNAVAILABLE;
+    if (month && s.month !== month) return { available: false, reason: `${month} の来訪の記録はありません（まだ無いか、残す日数を過ぎて消えています）` };
+    const many = (list: number[], label: (i: number) => string) =>
+      list.map((count, i) => ({ name: label(i), count })).filter((x) => x.count > 0).sort((a, b) => b.count - a.count);
+    return {
+      available: true, untrusted: true, month: s.month, count: s.count, people: s.people, ...(s.previousCount === null ? {} : { previous: s.previousCount }),
+      partial: s.months.find((m) => m.month === s.month)?.partial ?? false,
+      purposes: s.purposes.map((p) => ({ name: RECEPTION_PURPOSE_LABELS[p.purpose], count: p.count })),
+      weekdays: many(s.weekdays, (i) => `${'日月火水木金土'[i]}曜日`), hours: many(s.hours, (i) => `${i} 時台`), hosts: s.hosts, companies: s.companies,
+      ...(s.replyMinutes === null ? {} : { replyMinutes: s.replyMinutes }), noResponse: s.noResponse, ...(s.stayMinutes === null ? {} : { stayMinutes: s.stayMinutes }),
+      months: s.months.map((m) => ({ month: m.month, count: m.count })), path: `${RECEPTION_PATH}/summary`,
     };
   },
 };
@@ -294,4 +339,4 @@ export const receptionSetFallback: Tool = {
 };
 
 /** 受付のツール。 */
-export const RECEPTION_TOOLS: Tool[] = [receptionAddVisit, receptionUpdateVisit, receptionVisits, receptionInvite, receptionRecords, receptionSetFallback];
+export const RECEPTION_TOOLS: Tool[] = [receptionAddVisit, receptionUpdateVisit, receptionVisits, receptionInvite, receptionRecords, receptionSummary, receptionSetFallback];

@@ -1,5 +1,6 @@
 /**
- * @file AI の受付（内蔵の拡張）の API（仕様書 第56.16節）。来訪の予定・QR・来たことを知らせる・返事・来訪の記録・設定。
+ * @file AI の受付（内蔵の拡張）の API（仕様書 第56.16節・第56.30節）。来訪の予定・QR・来たことを知らせる・返事・来訪の記録と書き出し・
+ * 来訪の数の振り返り・帰った時刻・設定・掲示の PDF。
  *
  * - 予定と記録は、本人が相手か入れた予定・記録だけ。受付の担当（管理者と代わりの人）は全員分（処理が絞る）
  * - 返事の画面（`/checkins/:id`）は、知らせを受けた人なら利用範囲の外でも開ける（処理が確かめる）
@@ -10,11 +11,12 @@
 
 import { Hono, type Context } from 'hono';
 import QRCode from 'qrcode';
-import type { CheckinInput } from '@m2office/core';
+import { receptionDayOf, renderReceptionNotice, type CheckinInput, type CheckinQuery } from '@m2office/core';
 import { RECEPTION_EXTENSION_ID, RECEPTION_LIMITS, type ReceptionPurpose } from '@m2office/shared';
 import type { AppDeps } from '../context.js';
 import type { AppEnv } from '../middleware/tenant.js';
 import { tenantOrigin } from '../tenant-origin.js';
+import { kioskLogo, kioskVoice } from './reception-kiosk.js';
 import { speakReceptionSample } from '../voice/reception-relay.js';
 import { answerSample } from '../voice/sample.js';
 
@@ -31,7 +33,7 @@ async function qrSvg(url: string): Promise<string> {
 /**
  * 受付の API（ログインの後）。
  *
- * @remarks 監査ログは、設定の変更を処理（ReceptionService）が残す。来訪の予定と記録は利用者の業務のデータであり、一件ずつは残さない
+ * @remarks 監査ログは、設定の変更と記録の書き出しを処理（ReceptionService）が残す。来訪の予定と記録は利用者の業務のデータであり、一件ずつは残さない
  */
 export function receptionRoute(deps: AppDeps) {
   const app = new Hono<AppEnv>();
@@ -41,11 +43,16 @@ export function receptionRoute(deps: AppDeps) {
     return { tenantId: tenant.id, userId: user.id };
   };
   const body = (c: Context<AppEnv>) => c.req.json<Record<string, unknown>>().catch(() => ({} as Record<string, unknown>));
+  /** 記録の絞り込み（一覧と書き出しで同じ）。 */
+  const checkinQuery = (c: Context<AppEnv>): CheckinQuery => {
+    const iso = (v: string | undefined) => (v && Number.isFinite(Date.parse(v)) ? new Date(v).toISOString() : undefined);
+    return { q: c.req.query('q')?.slice(0, 100) || undefined, from: iso(c.req.query('from')), to: iso(c.req.query('to')), inside: c.req.query('inside') === '1' };
+  };
   const origin = (c: Context<AppEnv>) => tenantOrigin(c.req.header('origin'), c.req.header('host'));
 
   // 返事の画面と返事の口は、知らせを受けた人なら開ける（処理が確かめる）。ほかの口は、受付を使える人だけ
   app.use('*', async (c, next) => {
-    if (/^\/v1\/reception\/checkins\/[^/]+(\/respond)?$/.test(c.req.path) && c.req.method !== 'DELETE') return next();
+    if (/^\/v1\/reception\/checkins\/[^/]+(\/respond|\/left)?$/.test(c.req.path) && c.req.method !== 'DELETE') return next();
     const { tenant, user } = c.get('ctx');
     if (!(await service.access(tenant.id, user.id))) return c.json({ error: UNAVAILABLE }, 403);
     await next();
@@ -55,10 +62,11 @@ export function receptionRoute(deps: AppDeps) {
   app.get('/', async (c) => {
     const w = who(c);
     const desk = await service.isDesk(w.tenantId, w.userId);
-    const settings = desk ? (await deps.repo.getTenantSettings(w.tenantId)).reception : null;
+    const { reception } = await deps.repo.getTenantSettings(w.tenantId);
+    const settings = desk ? reception : null;
     const people = (await deps.repo.listUsers(w.tenantId)).filter((u) => u.status === 'active').map((u) => ({ id: u.id, name: u.displayName }));
     const fallback = (await service.deskUsers(w.tenantId)).map((u) => ({ id: u.id, name: u.displayName }));
-    return c.json({ desk, settings, people, fallback, me: w.userId, extensionId: RECEPTION_EXTENSION_ID });
+    return c.json({ desk, settings, farewell: reception.farewell, people, fallback, me: w.userId, extensionId: RECEPTION_EXTENSION_ID });
   });
 
   /** 期間の来訪の予定（`from`・`to` は ISO。既定は今日）。 */
@@ -143,14 +151,10 @@ export function receptionRoute(deps: AppDeps) {
     return c.json(r, 201);
   });
 
-  /** 来訪の記録（新しい順）。`q` は会社・名前・用件、`from`・`to` は ISO。 */
+  /** 来訪の記録（新しい順）。`q` は会社・名前・用件、`from`・`to` は ISO、`inside=1` はいま社内にいるお客様だけ。 */
   app.get('/checkins', async (c) => {
-    const from = c.req.query('from');
-    const to = c.req.query('to');
     const r = await service.checkins(who(c), {
-      q: c.req.query('q')?.slice(0, 100) || undefined,
-      from: from && Number.isFinite(Date.parse(from)) ? new Date(from).toISOString() : undefined,
-      to: to && Number.isFinite(Date.parse(to)) ? new Date(to).toISOString() : undefined,
+      ...checkinQuery(c),
       limit: Math.max(1, Math.min(200, Number(c.req.query('limit')) || 50)),
       offset: Math.max(0, Number(c.req.query('offset')) || 0),
     });
@@ -159,12 +163,61 @@ export function receptionRoute(deps: AppDeps) {
     return c.json({ ...r, checkins: r.checkins.map((x) => ({ ...x, transcript: null })) });
   });
 
-  /** 1 件の記録（返事の画面）。 */
+  /** 来訪の記録を CSV で書き出す（BOM 付きの UTF-8。絞り込みは一覧と同じ。第56.30.1節）。 */
+  app.get('/checkins/export.csv', async (c) => {
+    const r = await service.exportCheckins(who(c), checkinQuery(c));
+    if (!r) return c.json({ error: UNAVAILABLE }, 403);
+    if ('error' in r) return c.json(r, 400);
+    return new Response(Buffer.from(r.csv), {
+      headers: {
+        'content-type': 'text/csv; charset=utf-8', 'x-content-type-options': 'nosniff', 'cache-control': 'no-store',
+        'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(`来訪の記録-${receptionDayOf(new Date())}.csv`)}`,
+      },
+    });
+  });
+
+  /** 来訪の数の振り返り（`month` は YYYY-MM。無ければいちばん新しい月。第56.30.2節）。 */
+  app.get('/summary', async (c) => {
+    const month = c.req.query('month') ?? '';
+    const r = await service.summary(who(c), /^\d{4}-\d{2}$/.test(month) ? month : undefined);
+    return r ? c.json({ summary: r }) : c.json({ error: UNAVAILABLE }, 403);
+  });
+
+  /** 受付に貼る掲示の PDF（受付の担当だけ。第56.30.6節）。 */
+  app.get('/notice.pdf', async (c) => {
+    const w = who(c);
+    if (!(await service.isDesk(w.tenantId, w.userId))) return c.json({ error: '掲示を作れるのは、管理者と受付の担当だけです' }, 403);
+    const { company, reception } = await deps.repo.getTenantSettings(w.tenantId);
+    const [logo, voice] = await Promise.all([kioskLogo(deps, w.tenantId), kioskVoice(deps, w.tenantId)]);
+    const bytes = logo ? await deps.files.get(w.tenantId, logo.fileId).catch(() => null) : null;
+    const pdf = await renderReceptionNotice({
+      company: company.legalName || company.shortName || c.get('ctx').tenant.name, phone: company.phone,
+      logo: logo && bytes ? { bytes: new Uint8Array(bytes), type: logo.type } : null,
+      voice: voice.available, retentionDays: reception.retentionDays, extension: reception.guidance.extension,
+    });
+    return new Response(Buffer.from(pdf), {
+      headers: {
+        'content-type': 'application/pdf', 'x-content-type-options': 'nosniff', 'cache-control': 'no-store',
+        'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent('受付の掲示.pdf')}`,
+      },
+    });
+  });
+
+  /** お客様が帰った時刻を残す・取り消す（本文: `left`。今日来た記録だけ。第56.30.3節）。 */
+  app.put('/checkins/:id/left', async (c) => {
+    const id = c.req.param('id');
+    if (!ID.test(id)) return c.json({ error: '来訪の記録が見つかりません' }, 404);
+    const r = await service.setLeft(who(c), id, (await body(c))['left'] !== false);
+    if ('error' in r) return c.json(r, r.error === '来訪の記録が見つかりません' ? 404 : 409);
+    return c.json(r);
+  });
+
+  /** 1 件の記録（返事の画面）。`farewell` は、帰った時刻を残す会社か。 */
   app.get('/checkins/:id', async (c) => {
     const id = c.req.param('id');
     const r = ID.test(id) ? await service.checkin(who(c), id) : null;
     if (!r) return c.json({ error: '来訪の記録が見つかりません' }, 404);
-    return c.json({ checkin: r });
+    return c.json({ checkin: r, farewell: (await deps.repo.getTenantSettings(who(c).tenantId)).reception.farewell });
   });
 
   /** 返事（すぐ行く・待ってもらう・会議室へ・代わりの人・会えない）。 */
@@ -182,6 +235,7 @@ export function receptionRoute(deps: AppDeps) {
     const r = await service.updateSettings(who(c), {
       fallbackUserIds: b['fallbackUserIds'], guidance: b['guidance'], retentionDays: b['retentionDays'],
       voice: b['voice'], speakingStyle: b['speakingStyle'], dailyVoiceLimit: b['dailyVoiceLimit'], persona: b['persona'],
+      language: b['language'], farewell: b['farewell'],
     });
     if ('error' in r) return c.json(r, r.error.includes('だけです') ? 403 : 400);
     return c.json(r);

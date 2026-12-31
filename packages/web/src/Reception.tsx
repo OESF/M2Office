@@ -1,6 +1,7 @@
 /**
  * @file AI の受付の画面（仕様書 第56.15節）。来訪の予定（日ごと。入れる・直す・消す・QR を見る・来たことを知らせる）・
- * 約束の無い来訪を知らせる・来訪の記録（探す）・設定（受付の担当だけ。代わりの人・案内・記録を残す日数）。
+ * 約束の無い来訪を知らせる・来訪の記録（探す・いま社内にいるお客様・CSV で書き出す）・振り返り（ReceptionSummary.tsx）・
+ * 設定（受付の担当だけ。代わりの人・案内・受付係・帰るときの受付・記録を残す日数・掲示の PDF）。
  * 知らせから開く返事の画面（`/reception/checkins/:id`。スマホで押しやすい大きなボタン）と、
  * 来訪者が QR のアドレスをスマホで開いたページ（`/r/:token`。ログインなし）もここに置く。
  *
@@ -9,11 +10,12 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  RECEPTION_DRAWING_ISSUE_LABELS, RECEPTION_LIMITS, RECEPTION_OUTCOME_LABELS, RECEPTION_PURPOSE_LABELS, RECEPTION_RESPONSE_LABELS, RECEPTION_SOURCE_LABELS, RECEPTIONIST_PRESETS, VOICE_CHOICES, receptionistOf,
-  RECEPTION_DEVICE_ROLE_LABELS, type ReceptionCheckinView, type ReceptionDevice, type ReceptionDeviceRole, type ReceptionPurpose, type ReceptionResponseKind, type ReceptionSettings, type ReceptionVisitView,
+  RECEPTION_DRAWING_ISSUE_LABELS, RECEPTION_LIMITS, RECEPTION_OUTCOME_LABELS, RECEPTION_PURPOSE_LABELS, RECEPTION_RESPONSE_LABELS, RECEPTION_SOURCE_LABELS, RECEPTIONIST_PRESETS, RECEPTION_LANGUAGE_LABELS, VOICE_CHOICES, receptionistOf,
+  RECEPTION_DEVICE_ROLE_LABELS, type ReceptionCheckinView, type ReceptionDevice, type ReceptionDeviceRole, type ReceptionLanguage, type ReceptionPurpose, type ReceptionResponseKind, type ReceptionSettings, type ReceptionVisitView,
 } from '@m2office/shared';
 import { api, describeError } from './api.js';
 import { PAGE_SIZE, Pager } from './Pager.js';
+import { ReceptionSummaryView } from './ReceptionSummary.js';
 import { ReceptionistSample } from './Receptionist.js';
 import { copyText } from './clipboard.js';
 import { VoiceTest } from './VoiceTest.js';
@@ -37,7 +39,7 @@ function NoteText({ note: given }: { note: Note }) {
 }
 
 type Person = { id: string; name: string };
-type Overview = { desk: boolean; settings: ReceptionSettings | null; people: Person[]; fallback: Person[]; me: string };
+type Overview = { desk: boolean; settings: ReceptionSettings | null; farewell: boolean; people: Person[]; fallback: Person[]; me: string };
 
 /** 受付の画面。 */
 export function Reception({ tab, onTab, onOpenCheckin, changeKey }: {
@@ -56,16 +58,18 @@ export function Reception({ tab, onTab, onOpenCheckin, changeKey }: {
 
   if (error) return <p className="error">{error}</p>;
   if (!overview) return <p className="muted">読み込み中…</p>;
-  const current = tab === 'records' || (tab === 'settings' && overview.desk) ? tab : 'visits';
+  const current = tab === 'records' || tab === 'summary' || (tab === 'settings' && overview.desk) ? tab : 'visits';
   return (
     <div className="rcp">
       <div className="rcp-tabs" role="tablist">
         <button role="tab" aria-selected={current === 'visits'} className={current === 'visits' ? 'on' : ''} onClick={() => onTab(null)}>来訪の予定</button>
         <button role="tab" aria-selected={current === 'records'} className={current === 'records' ? 'on' : ''} onClick={() => onTab('records')}>来訪の記録</button>
+        <button role="tab" aria-selected={current === 'summary'} className={current === 'summary' ? 'on' : ''} onClick={() => onTab('summary')}>振り返り</button>
         {overview.desk && <button role="tab" aria-selected={current === 'settings'} className={current === 'settings' ? 'on' : ''} onClick={() => onTab('settings')}>設定</button>}
       </div>
       {current === 'visits' && <Visits overview={overview} changeKey={changeKey} onOpenCheckin={onOpenCheckin} />}
-      {current === 'records' && <Records onOpen={onOpenCheckin} changeKey={changeKey} />}
+      {current === 'records' && <Records onOpen={onOpenCheckin} changeKey={changeKey} farewell={overview.farewell} />}
+      {current === 'summary' && <ReceptionSummaryView />}
       {current === 'settings' && overview.settings && (
         <>
           <Devices />
@@ -290,36 +294,67 @@ function WalkInForm({ people, onCancel, onDone }: { people: Person[]; onCancel: 
   );
 }
 
-/** 来訪の記録（新しい順。会社・名前・用件で探す）。 */
-function Records({ onOpen, changeKey }: { onOpen: (id: string) => void; changeKey: string }) {
+/** 来訪の記録（新しい順。会社・名前・用件と期間で探し、そのまま CSV で書き出せる）。 */
+function Records({ onOpen, changeKey, farewell }: {
+  onOpen: (id: string) => void; changeKey: string;
+  /** 帰った時刻を残す会社か（「いま社内にいるお客様」と、帰った時刻を出す） */
+  farewell: boolean;
+}) {
   const [q, setQ] = useState('');
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const [inside, setInside] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<Note>(null);
   const [page, setPage] = useState(0);
   const [data, setData] = useState<{ checkins: ReceptionCheckinView[]; total: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const query = useMemo((): Record<string, string> => ({
+    ...(q.trim() ? { q: q.trim() } : {}),
+    ...(inside ? { inside: '1' } : {
+      ...(from ? { from: new Date(`${from}T00:00:00+09:00`).toISOString() } : {}),
+      ...(to ? { to: new Date(`${shift(to, 1)}T00:00:00+09:00`).toISOString() } : {}),
+    }),
+  }), [q, from, to, inside]);
+  const exportCsv = async () => {
+    setBusy(true);
+    try { await api.reception.exportCheckins(query); setNote(null); } catch (e) { setNote({ kind: 'error', text: describeError(e, '書き出せませんでした') }); } finally { setBusy(false); }
+  };
   useEffect(() => {
     const t = setTimeout(() => {
-      api.reception.checkins({ ...(q.trim() ? { q: q.trim() } : {}), limit: String(PAGE_SIZE), offset: String(page * PAGE_SIZE) })
+      api.reception.checkins({ ...query, limit: String(PAGE_SIZE), offset: String(page * PAGE_SIZE) })
         .then((r) => { setData(r); setError(null); })
         .catch((e) => setError(describeError(e, '読めませんでした')));
     }, 250);
     return () => clearTimeout(t);
-  }, [q, page, changeKey]);
+  }, [query, page, changeKey]);
   return (
     <div className="rcp-records">
       <div className="row wrap rcp-bar">
         <input type="search" value={q} placeholder="会社・名前・用件で探す" aria-label="探す" onChange={(e) => { setQ(e.target.value); setPage(0); }} />
+        {!inside && (
+          <span className="rcp-period row">
+            <input type="date" value={from} max={to || undefined} aria-label="いつから" onChange={(e) => { setFrom(e.target.value); setPage(0); }} />
+            〜
+            <input type="date" value={to} min={from || undefined} aria-label="いつまで" onChange={(e) => { setTo(e.target.value); setPage(0); }} />
+          </span>
+        )}
+        {farewell && <button className={`btn small ${inside ? '' : 'ghost'}`} aria-pressed={inside} onClick={() => { setInside(!inside); setPage(0); }}>いま社内にいるお客様</button>}
+        <button className="btn ghost small" disabled={busy || !data || data.total === 0} onClick={() => void exportCsv()}>CSV で書き出す</button>
       </div>
+      <NoteText note={note} />
       {error && <p className="error">{error}</p>}
-      {data && data.checkins.length === 0 && <p className="muted">{q.trim() ? '当たる記録はありません。' : 'まだ記録がありません。'}</p>}
+      {data && data.checkins.length === 0 && <p className="muted">{inside ? 'いま社内にいるお客様はいません。' : q.trim() || from || to ? '当たる記録はありません。' : 'まだ記録がありません。'}</p>}
       {data && data.checkins.length > 0 && (
         <>
           <Pager page={page} total={data.total} onPage={setPage} />
           <div className="table-scroll"><table className="table rcp-table">
-            <thead><tr><th>来た日時</th><th>来訪者</th><th>相手</th><th>用件</th><th>結果</th></tr></thead>
+            <thead><tr><th>来た日時</th>{farewell && <th>帰った時刻</th>}<th>来訪者</th><th>相手</th><th>用件</th><th>結果</th></tr></thead>
             <tbody>
               {data.checkins.map((c) => (
                 <tr key={c.id}>
                   <td className="nowrap">{whenLabel(c.arrivedAt)}</td>
+                  {farewell && <td className="nowrap">{c.leftAt ? timeOf(c.leftAt) : '—'}</td>}
                   <td><button className="link" onClick={() => onOpen(c.id)}>{visitorOf(c.visitorCompany, c.visitorName)}</button></td>
                   <td>{c.hostNames.join('・') || '—'}</td>
                   <td>{RECEPTION_PURPOSE_LABELS[c.purpose]}{c.summary && <div className="small muted">{c.summary}</div>}</td>
@@ -334,13 +369,13 @@ function Records({ onOpen, changeKey }: { onOpen: (id: string) => void; changeKe
   );
 }
 
-/** 設定（受付の担当だけ）。代わりの人・案内・記録を残す日数。 */
+/** 設定（受付の担当だけ）。代わりの人・案内・受付係・はじめの言葉・帰るときの受付・記録を残す日数。 */
 function Settings({ overview, onSaved }: { overview: Overview; onSaved: () => void }) {
   const s = overview.settings!;
   // 保存されている中身を、欄に入れる形にしたもの（数は文字で持つ）。直したところがあるかを比べる
   const saved = {
     fallbackUserIds: s.fallbackUserIds, guidance: s.guidance, retentionDays: String(s.retentionDays), voice: s.voice, speakingStyle: s.speakingStyle,
-    dailyVoiceLimit: String(s.dailyVoiceLimit), persona: receptionistOf(s.persona).id,
+    dailyVoiceLimit: String(s.dailyVoiceLimit), persona: receptionistOf(s.persona).id, language: s.language, farewell: s.farewell,
   };
   const [v, setV] = useState(saved);
   const set = (p: Partial<typeof v>) => setV({ ...v, ...p });
@@ -360,6 +395,7 @@ function Settings({ overview, onSaved }: { overview: Overview; onSaved: () => vo
       <label className="is-mid">お待ちいただく場所<input value={guidance.waiting} maxLength={RECEPTION_LIMITS.guidanceChars} placeholder="1 階のロビー" onChange={(e) => setGuidance({ waiting: e.target.value })} /></label>
       <label>会議室への道順<textarea rows={2} value={guidance.directions} maxLength={RECEPTION_LIMITS.guidanceChars} onChange={(e) => setGuidance({ directions: e.target.value })} /></label>
       <label>担当が応じないとき<textarea rows={2} value={guidance.fallback} maxLength={RECEPTION_LIMITS.guidanceChars} onChange={(e) => setGuidance({ fallback: e.target.value })} /></label>
+      <label className="is-mid">内線の番号<input value={guidance.extension} maxLength={RECEPTION_LIMITS.extensionChars} placeholder="100 番（受付の横の電話から）" onChange={(e) => setGuidance({ extension: e.target.value })} /></label>
       <div className="rcp-field">
         <span>受付係</span>
         <div className="rcp-personas">
@@ -376,6 +412,12 @@ function Settings({ overview, onSaved }: { overview: Overview; onSaved: () => vo
         </VoiceTest>
       </div>
       <label className="is-mid">話し方<input value={speakingStyle} maxLength={RECEPTION_LIMITS.styleChars} placeholder="明るく、ゆっくり" onChange={(e) => set({ speakingStyle: e.target.value })} /></label>
+      <label className="is-short">はじめの言葉
+        <select value={v.language} onChange={(e) => set({ language: e.target.value as ReceptionLanguage })}>
+          {(Object.keys(RECEPTION_LANGUAGE_LABELS) as ReceptionLanguage[]).map((l) => <option key={l} value={l}>{RECEPTION_LANGUAGE_LABELS[l]}</option>)}
+        </select>
+      </label>
+      <label className="check"><input type="checkbox" checked={v.farewell} onChange={(e) => set({ farewell: e.target.checked })} />帰るときも受け付ける</label>
       <div className="rcp-numbers">
         <label>声で受ける回数（1 日）<span><input type="number" min={0} max={RECEPTION_LIMITS.dailyVoiceMax} value={v.dailyVoiceLimit} onChange={(e) => set({ dailyVoiceLimit: e.target.value })} />回</span></label>
         <label>記録を残す日数<span><input type="number" min={RECEPTION_LIMITS.retentionMinDays} max={RECEPTION_LIMITS.retentionMaxDays} value={v.retentionDays} onChange={(e) => set({ retentionDays: e.target.value })} />日</span></label>
@@ -459,6 +501,7 @@ function Devices() {
         <code className="grow">{kioskUrl}</code>
         <button className="btn ghost small" onClick={() => void copyText(kioskUrl).then((ok) => setNote(ok ? { kind: 'ok', text: 'アドレスをコピーしました' } : { kind: 'error', text: 'コピーできませんでした' }))}>コピー</button>
         <button className="btn ghost small" aria-pressed={qr !== null} onClick={() => void toggleQr()}>QR</button>
+        <button className="btn ghost small" onClick={() => void api.reception.notice().catch((e) => setNote({ kind: 'error', text: describeError(e, '掲示を作れませんでした') }))}>掲示の PDF</button>
       </div>
       {qr && <img className="rcp-kiosk-qr" src={qr} alt="端末で受付のページを開く QR" width={160} height={160} />}
       {list && list.length > 0 && (
@@ -506,12 +549,13 @@ const RESPONSES: ReceptionResponseKind[] = ['coming', 'wait', 'room', 'proxy', '
 /** 返事の画面（知らせから開く。第56.9節）。1 回押せばよく、押し直せば置き換える。 */
 export function ReceptionReply({ id }: { id: string }) {
   const [c, setC] = useState<ReceptionCheckinView | null>(null);
+  const [farewell, setFarewell] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [minutes, setMinutes] = useState(5);
   const [say, setSay] = useState('');
   const [note, setNote] = useState<Note>(null);
   useEffect(() => {
-    api.reception.checkin(id).then((r) => { setC(r.checkin); setSay(r.checkin.response?.note ?? ''); setError(null); })
+    api.reception.checkin(id).then((r) => { setC(r.checkin); setFarewell(r.farewell); setSay(r.checkin.response?.note ?? ''); setError(null); })
       .catch((e) => setError(describeError(e, '読めませんでした')));
   }, [id]);
   const answer = async (kind: ReceptionResponseKind) => {
@@ -521,6 +565,9 @@ export function ReceptionReply({ id }: { id: string }) {
       setNote({ kind: 'ok', text: `「${RECEPTION_RESPONSE_LABELS[kind]}」と返しました。` });
     } catch (e) { setNote({ kind: 'error', text: describeError(e, '返せませんでした') }); }
   };
+  const left = async (on: boolean) => {
+    try { setC((await api.reception.setLeft(id, on)).checkin); setNote(null); } catch (e) { setNote({ kind: 'error', text: describeError(e, '残せませんでした') }); }
+  };
   const waited = useMemo(() => (c ? Math.max(0, Math.round((Date.now() - Date.parse(c.arrivedAt)) / 60_000)) : 0), [c]);
   if (error) return <p className="error">{error}</p>;
   if (!c) return <p className="muted">読み込み中…</p>;
@@ -529,7 +576,7 @@ export function ReceptionReply({ id }: { id: string }) {
       <div className="card">
         <div className="rcp-reply-who">{visitorOf(c.visitorCompany, c.visitorName)}{c.partySize > 1 && <span className="muted">（{c.partySize} 人）</span>}</div>
         <div className="muted">
-          {whenLabel(c.arrivedAt)}（{waited} 分前）・{c.visitStartAt ? `${timeOf(c.visitStartAt)} のお約束` : RECEPTION_PURPOSE_LABELS[c.purpose]}
+          {whenLabel(c.arrivedAt)}{c.leftAt ? ` 〜 ${timeOf(c.leftAt)} お帰り` : waited < 24 * 60 ? `（${waited} 分前）` : ''}・{c.visitStartAt ? `${timeOf(c.visitStartAt)} のお約束` : RECEPTION_PURPOSE_LABELS[c.purpose]}
         </div>
         {c.summary && <p>{c.summary}</p>}
         {c.instruction && <p className="small">案内: {c.instruction}</p>}
@@ -551,6 +598,9 @@ export function ReceptionReply({ id }: { id: string }) {
           </div>
         ))}
       </div>
+      {farewell && dayOf(c.arrivedAt) === dayOf(new Date()) && (
+        <div className="row"><button className="btn ghost" onClick={() => void left(!c.leftAt)}>{c.leftAt ? 'お帰りを取り消す' : 'お帰りになった'}</button></div>
+      )}
       <NoteText note={note} />
       {c.transcript && c.transcript.length > 0 && (
         <details className="rcp-transcript">

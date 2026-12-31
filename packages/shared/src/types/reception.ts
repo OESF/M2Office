@@ -15,9 +15,17 @@ export interface ReceptionGuidance {
   waiting: string;
   /** 会議室への道順など（「3 階へはエレベーターで。降りて左です」） */
   directions: string;
-  /** 止まったときに出す案内（内線の番号など） */
+  /** 止まったときに出す案内 */
   fallback: string;
+  /** 内線の番号（「100 番（受付の横の電話から）」）。無ければ空（第56.30.5節） */
+  extension: string;
 }
+
+/** 受付係が応対する言葉（第56.7節・第56.30.4節）。 */
+export type ReceptionLanguage = 'ja' | 'en' | 'zh' | 'ko';
+
+/** 言葉の名前（待つ画面のボタンと設定）。その言葉の人が読めるよう、その言葉で書く。 */
+export const RECEPTION_LANGUAGE_LABELS: Record<ReceptionLanguage, string> = { ja: '日本語', en: 'English', zh: '中文', ko: '한국어' };
 
 /** 受付の会社の設定（第56.15節）。既定は切りで、管理者が入れる（Q-507）。 */
 export interface ReceptionSettings {
@@ -35,18 +43,24 @@ export interface ReceptionSettings {
   dailyVoiceLimit: number;
   /** 受付係の人物（{@link RECEPTIONIST_PRESETS} の ID。第56.10節） */
   persona: string;
+  /** 人の気配で話し始めるときの言葉（第56.30.4節） */
+  language: ReceptionLanguage;
+  /** 帰るときも受け付けるか（既定は切り。第56.30.3節） */
+  farewell: boolean;
 }
 
 /** 受付の会社の設定の既定。 */
 export const DEFAULT_RECEPTION_SETTINGS: ReceptionSettings = {
   enabled: false,
   fallbackUserIds: [],
-  guidance: { waiting: '', directions: '', fallback: '' },
+  guidance: { waiting: '', directions: '', fallback: '', extension: '' },
   retentionDays: 365,
   voice: '',
   speakingStyle: '',
   dailyVoiceLimit: 200,
   persona: 'vrm1',
+  language: 'ja',
+  farewell: false,
 };
 
 /** 受付係の人物。`vrm` は 3D（第56.26節）、`photo` は写真のような絵（第56.24節）。 */
@@ -126,6 +140,11 @@ export const RECEPTION_LIMITS = {
   summaryChars: 400,
   noteChars: 200,
   guidanceChars: 300,
+  extensionChars: 60,
+  /** 来てからこの分がたった QR を、お帰りとして受け付ける（第56.30.3節） */
+  farewellAfterMinutes: 10,
+  /** 1 回に書き出せる来訪の記録の数（第56.30.1節） */
+  exportMax: 100_000,
   /** 1 日に入れられる予定の数（会社ごと） */
   visitsPerDay: 300,
   /** 1 社の受付の端末の数（第56.4節） */
@@ -210,6 +229,8 @@ export interface ReceptionResponse {
   note: string;
   by: string;
   at: string;
+  /** 最初の返事の時刻（押し直しても変えない。返事までの時間を数えるため。第56.30.2節） */
+  firstAt?: string;
 }
 
 /** 来訪の結果（第56.13節）。 */
@@ -247,6 +268,44 @@ export interface ReceptionCheckin {
   deviceId: string | null;
   /** 聞き取った文と受付係の言葉（声で受けたとき。30 日で消す。Q-513） */
   transcript: ReceptionTranscriptLine[] | null;
+  /** お客様が帰った時刻（残していなければ null。第56.30.3節） */
+  leftAt: string | null;
+}
+
+/** 来訪の数の振り返り（第56.30.2節）。数は決まったプログラムが数える。 */
+export interface ReceptionSummary {
+  /** 中身を出している月（YYYY-MM） */
+  month: string;
+  /** 初めて記録のある月からいちばん新しい月まで（13 か月まで。古い順） */
+  months: ReceptionMonthCount[];
+  /** 来訪の数（組）と人数 */
+  count: number;
+  people: number;
+  /** 前の月の来訪の数（記録が無い・一部が消えている月なら null） */
+  previousCount: number | null;
+  purposes: { purpose: ReceptionPurpose; count: number }[];
+  /** 日曜から土曜までの数 */
+  weekdays: number[];
+  /** 0 時台から 23 時台までの数 */
+  hours: number[];
+  /** 相手の多い順（5 人まで） */
+  hosts: { name: string; count: number }[];
+  /** 会社の多い順（5 社まで） */
+  companies: { name: string; count: number }[];
+  /** 最初の返事までの分（真ん中の値）。返事が無ければ null */
+  replyMinutes: number | null;
+  noResponse: number;
+  /** 社内にいた分（真ん中の値）。帰った時刻が無ければ null */
+  stayMinutes: number | null;
+}
+
+/** 月ごとの来訪の数。 */
+export interface ReceptionMonthCount {
+  month: string;
+  count: number;
+  people: number;
+  /** 記録を残す日数を過ぎて、一部が消えている */
+  partial: boolean;
 }
 
 /** 受付の会話の 1 行。 */
@@ -285,8 +344,14 @@ export interface ReceptionKioskState {
   companyName: string;
   /** 会社のロゴがあれば、ロゴを替えると変わる印（`GET /v1/reception-kiosk/logo` で読む）。無ければ null */
   logo: string | null;
-  /** 止まったときの案内（内線の番号など） */
+  /** 止まったときの案内 */
   fallback: string;
+  /** 内線の番号（無ければ空。第56.30.5節） */
+  extension: string;
+  /** 人の気配で話し始めるときの言葉（第56.30.4節） */
+  language: ReceptionLanguage;
+  /** 帰るときも受け付けるか（第56.30.3節） */
+  farewell: boolean;
   /** 声で受付ができるか。できなければ、その理由（QR とタッチの呼び出しだけで受ける） */
   voice: { available: true } | { available: false; reason: string };
   /** 受付係の人物（{@link RECEPTIONIST_PRESETS} の ID） */

@@ -40,32 +40,41 @@ const VISITS = [
 ];
 const checkin = (id, arrivedAt, visitorCompany, visitorName, host, purpose, outcome, o = {}) => ({
   id, visitId: null, arrivedAt: at(arrivedAt), visitorCompany, visitorName, partySize: 1, hostUserIds: host === null ? [] : [PEOPLE[host].id], hostNames: host === null ? [] : [PEOPLE[host].name], purpose, summary: '', via: 'kiosk',
-  outcome, response: null, notifiedUserIds: ['u1'], escalatedAt: null, createdBy: null, deviceId: 'd1', transcript: null, responderName: null, visitStartAt: null, instruction: '', ...o,
+  outcome, response: null, notifiedUserIds: ['u1'], escalatedAt: null, createdBy: null, deviceId: 'd1', transcript: null, leftAt: null, responderName: null, visitStartAt: null, instruction: '', ...o,
 });
 const CHECKINS = [
   checkin('c1', '12-21 09:56', '見本工房', '佐々木 由美', 1, 'appointment', 'handled'), checkin('c2', '12-18 15:20', '見本運輸', '', null, 'delivery', 'handled', { summary: '荷物を 2 つ届けに' }),
-  checkin('c3', '12-18 11:05', '見本電機', '伊藤 誠', 2, 'noAppointment', 'waiting', { summary: '新しい製品の案内' }), checkin('c4', '12-17 13:58', '見本食品', '小林 由美', 0, 'appointment', 'handled'),
+  checkin('c3', '12-18 11:05', '見本電機', '伊藤 誠', 2, 'noAppointment', 'waiting', { summary: '新しい製品の案内' }), checkin('c4', '12-17 13:58', '見本食品', '小林 由美', 0, 'appointment', 'handled', { leftAt: at('12-17 15:05') }),
   checkin('c5', '12-16 10:12', '', '山本', 3, 'noAppointment', 'declined', { summary: '伝言: 後日あらためて電話する' }),
 ];
 const REPLY = checkin('c9', '12-21 10:28', '見本食品', '小林 由美', 0, 'appointment', 'pending', {
   partySize: 2, visitStartAt: at('12-21 10:30'), instruction: '会議室 A に案内',
   transcript: [{ who: 'receptionist', text: 'いらっしゃいませ。QR コードをお持ちでしたら、画面の上のカメラにかざしてください。' }, { who: 'visitor', text: '見本食品の小林です。田中さんと 10 時半に。' }, { who: 'receptionist', text: '小林様、お待ちしておりました。田中にお知らせします。' }],
 });
-const SETTINGS = { enabled: true, fallbackUserIds: ['u4'], guidance: { waiting: '1 階のロビー', directions: '会議室 A は、エレベーターで 3 階へ上がって右手です', fallback: '内線 101 におかけください' }, retentionDays: 365, voice: '', speakingStyle: '明るく、ゆっくり', dailyVoiceLimit: 200, persona: 'vrm1' };
+const SETTINGS = { enabled: true, fallbackUserIds: ['u4'], guidance: { waiting: '1 階のロビー', directions: '会議室 A は、エレベーターで 3 階へ上がって右手です', fallback: '総務の者が参ります。おかけになってお待ちください', extension: '100 番（受付の横の電話から）' }, retentionDays: 365, voice: '', speakingStyle: '明るく、ゆっくり', dailyVoiceLimit: 200, persona: 'vrm1', language: 'ja', farewell: true };
+const SUMMARY = {
+  month: '2026-11', count: 38, people: 61, previousCount: 31, replyMinutes: 2, noResponse: 2, stayMinutes: 65,
+  months: [['2026-05', 22], ['2026-06', 27], ['2026-07', 30], ['2026-08', 19], ['2026-09', 33], ['2026-10', 31], ['2026-11', 38], ['2026-12', 24]].map(([month, count]) => ({ month, count, people: Math.round(count * 1.6), partial: false })),
+  purposes: [{ purpose: 'appointment', count: 21 }, { purpose: 'delivery', count: 9 }, { purpose: 'noAppointment', count: 6 }, { purpose: 'other', count: 2 }],
+  weekdays: [0, 6, 9, 8, 11, 4, 0], hours: Array.from({ length: 24 }, (_, h) => ({ 9: 3, 10: 9, 11: 5, 13: 6, 14: 8, 15: 4, 16: 3 })[h] ?? 0),
+  hosts: [{ name: '田中 一郎', count: 14 }, { name: '鈴木 美咲', count: 9 }, { name: '高橋 健', count: 5 }],
+  companies: [{ name: '見本食品', count: 6 }, { name: '見本運輸', count: 5 }, { name: '見本工房', count: 3 }, { name: '見本電機', count: 2 }],
+};
 const device = (id, name, role) => ({ id, name, role, lastSeenAt: ago(1), online: true, drawingIssue: null, registeredAt: ago(60 * 24 * 30) });
 const receptionAnswer = async ({ path }) => {
   const p = path.replace(/^\/v1/, '').split('?')[0];
-  if (p === '/reception') return json({ desk: true, settings: SETTINGS, people: PEOPLE, fallback: [PEOPLE[3]], me: 'u1' });
+  if (p === '/reception') return json({ desk: true, settings: SETTINGS, farewell: true, people: PEOPLE, fallback: [PEOPLE[3]], me: 'u1' });
   if (p === '/reception/visits') return json({ visits: VISITS });
   if (p.endsWith('/qr.svg')) return svg(await QRCode.toString('https://m2office.mihon-shoji.example/reception/invite/sample', { type: 'svg', margin: 0 }));
   if (p.endsWith('/invite')) return json({ visit: VISITS[1], url: 'https://m2office.mihon-shoji.example/reception/invite/sample', code: '482915' });
   if (p === '/reception/checkins') return json({ checkins: CHECKINS, total: CHECKINS.length });
-  if (p === '/reception/checkins/c9') return json({ checkin: REPLY });
+  if (p === '/reception/checkins/c9') return json({ checkin: REPLY, farewell: true });
+  if (p === '/reception/summary') return json({ summary: SUMMARY });
   if (p === '/reception/devices') return json({ devices: [device('d1', '1 階の入口', 'visitor'), device('d2', '裏口', 'both')], badgeAllowed: true });
   // 受付の端末
   if (p === '/reception-kiosk/pairings') return json({ code: '482915' });
   if (p === '/reception-kiosk/pairings/poll') return json({ status: 'registered', key: 'sample' });
-  if (p === '/reception-kiosk/state') return json({ deviceName: '1 階の入口', role: 'visitor', companyName: '見本商事株式会社', logo: null, fallback: '', voice: { available: true }, persona: 'vrm1', colors: null });
+  if (p === '/reception-kiosk/state') return json({ deviceName: '1 階の入口', role: 'visitor', companyName: '見本商事株式会社', logo: null, fallback: '', extension: '', language: 'ja', farewell: true, voice: { available: true }, persona: 'vrm1', colors: null });
   return json({ ok: true });
 };
 /** 受付の端末のカメラ・マイクと、受付係の声の通信の作りもの。 */
@@ -88,8 +97,9 @@ await take(receptionAnswer, [
   ['rc-kiosk', '', [FAKE_DEVICES, "for (let i = 0; i < 60 && !document.querySelector('.rk-big'); i++) await new Promise((r) => setTimeout(r, 200)); document.querySelector('.rk-big').click()", wait(6000), "click('日本語')", wait(2500),
     marks([[1, '.rk-qr-spot'], [2, '.rk-captions'], [3, '.rk-call']])], { path: '/reception/kiosk', width: 1100, height: 700 }],
   part('rc-reply', reply, [wait(), "document.querySelector('.rcp-transcript').open = true;", marks([[1, '.rcp-reply .card'], [2, '.rcp-reply > label'], [3, '.rcp-answers'], [4, '.rcp-transcript summary']])]),
-  part('rc-records', reception('records'), [wait(), off('.rcp-tabs'), marks([[1, 'input[type=search]'], [2, 'td button.link', '見本工房'], [3, 'td .badge', '', 'after']])]),
-  part('rc-devices', reception('settings'), [wait(), off('.rcp-tabs, .rcp-form:not(.rcp-devices)'), "{ const w = document.createTreeWalker(document.querySelector('.rcp-devices'), 4); while (w.nextNode()) w.currentNode.nodeValue = w.currentNode.nodeValue.replace(location.origin, 'https://m2office.mihon-shoji.example'); }", marks([[1, '.rcp-devices button', 'QR', 'after'], [2, 'select[aria-label="端末の役割"]', '', 'top'], [3, 'input[aria-label="端末の番号"]']])]),
+  part('rc-records', reception('records'), [wait(), off('.rcp-tabs'), marks([[1, 'input[type=search]'], [2, 'td button.link', '見本工房'], [3, 'td .badge', '', 'after'], [4, '.rcp-bar button', 'いま社内', 'top'], [5, '.rcp-bar button', 'CSV', 'after']])]),
+  part('rc-summary', reception('summary'), [wait(), off('.rcp-tabs'), marks([[1, '.rcs h3', '月ごと'], [2, '.rcs h3', '2026 年'], [3, '.rcs h3', '曜日'], [4, '.rcs h3', '用件']])]),
+  part('rc-devices', reception('settings'), [wait(), off('.rcp-tabs, .rcp-form:not(.rcp-devices)'), "{ const w = document.createTreeWalker(document.querySelector('.rcp-devices'), 4); while (w.nextNode()) w.currentNode.nodeValue = w.currentNode.nodeValue.replace(location.origin, 'https://m2office.mihon-shoji.example'); }", marks([[1, '.rcp-devices button', 'QR', 'top'], [2, 'select[aria-label="端末の役割"]', '', 'top'], [3, 'input[aria-label="端末の番号"]'], [4, '.rcp-devices button', '掲示', 'top']])]),
   part('rc-settings', reception('settings'), [wait(1500), off('.rcp-tabs, .rcp-devices'), marks([[1, '.rcp-form:not(.rcp-devices) .rcp-field'], [2, 'label', 'お待ちいただく場所'], [3, '.rcp-personas'], [4, 'label[for="rcp-voice"]'], [5, '.rcp-numbers']])]),
 ]);
 

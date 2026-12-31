@@ -23,7 +23,7 @@ export type VisitPatch = Partial<Pick<StoredVisit,
 
 /** 直せる記録の項目。 */
 export type CheckinPatch = Partial<Pick<ReceptionCheckin,
-  'outcome' | 'response' | 'notifiedUserIds' | 'escalatedAt' | 'summary' | 'hostUserIds' | 'transcript'>>;
+  'outcome' | 'response' | 'notifiedUserIds' | 'escalatedAt' | 'summary' | 'hostUserIds' | 'transcript' | 'leftAt'>>;
 
 /** 記録の探し方。 */
 export interface CheckinQuery {
@@ -33,6 +33,8 @@ export interface CheckinQuery {
   q?: string;
   /** その人が相手か、知らせた人の記録だけ */
   userId?: string;
+  /** まだ帰っていない人だけ（配達・お断り・途中で終わったものを除く。第56.30.3節） */
+  inside?: boolean;
   limit?: number;
   offset?: number;
 }
@@ -41,6 +43,8 @@ export interface CheckinQuery {
 export interface ReceptionStore {
   createVisit(tenantId: string, v: StoredVisit): Promise<void>;
   getVisit(tenantId: string, id: string): Promise<StoredVisit | null>;
+  /** 何件かの予定（無いものは返さない）。 */
+  visitsByIds(tenantId: string, ids: string[]): Promise<StoredVisit[]>;
   visitByTokenHash(tenantId: string, tokenHash: string): Promise<StoredVisit | null>;
   /** 期間の予定（時刻の順）。`userId` を渡すと、その人が相手の予定だけ。 */
   listVisits(tenantId: string, range: { from: string; to: string }, userId?: string): Promise<StoredVisit[]>;
@@ -57,6 +61,8 @@ export interface ReceptionStore {
   /** 新しい順。 */
   listCheckins(tenantId: string, q: CheckinQuery): Promise<ReceptionCheckin[]>;
   countCheckins(tenantId: string, q: CheckinQuery): Promise<number>;
+  /** 日本時間の月ごとの来訪の数と人数（「途中で終わった」を除く。記録の無い月は返さない。第56.30.2節）。 */
+  monthlyCheckins(tenantId: string, q: { from: string; userId?: string }): Promise<{ month: string; count: number; people: number }[]>;
   /** 返事を待っている記録（古い順）。 */
   openCheckins(tenantId: string): Promise<ReceptionCheckin[]>;
   /** 予定ごとの、いちばん新しい記録。 */
@@ -78,7 +84,7 @@ interface CheckinRow {
   id: string; visit_id: string | null; arrived_at: Date | string; visitor_company: string; visitor_name: string; party_size: number;
   host_user_ids: string[]; purpose: ReceptionPurpose; summary: string; via: 'kiosk' | 'staff'; outcome: ReceptionOutcome;
   response: ReceptionResponse | null; notified_user_ids: string[]; escalated_at: Date | string | null; created_by: string | null;
-  device_id: string | null; transcript: ReceptionTranscriptLine[] | null;
+  device_id: string | null; transcript: ReceptionTranscriptLine[] | null; left_at: Date | string | null;
 }
 
 /**
@@ -105,7 +111,7 @@ function toCheckin(r: CheckinRow): ReceptionCheckin {
     id: r.id, visitId: r.visit_id, arrivedAt: iso(r.arrived_at), visitorCompany: r.visitor_company, visitorName: r.visitor_name,
     partySize: r.party_size, hostUserIds: r.host_user_ids, purpose: r.purpose, summary: r.summary, via: r.via, outcome: r.outcome,
     response: r.response, notifiedUserIds: r.notified_user_ids, escalatedAt: iso(r.escalated_at), createdBy: r.created_by,
-    deviceId: r.device_id ?? null, transcript: r.transcript ?? null,
+    deviceId: r.device_id ?? null, transcript: r.transcript ?? null, leftAt: iso(r.left_at),
   };
 }
 
@@ -117,7 +123,7 @@ const VISIT_COLUMNS: Record<keyof VisitPatch, string> = {
 
 /** 記録の列と値の対応（直すとき）。 */
 const CHECKIN_COLUMNS: Record<keyof CheckinPatch, string> = {
-  outcome: 'outcome', response: 'response', notifiedUserIds: 'notified_user_ids', escalatedAt: 'escalated_at', summary: 'summary', hostUserIds: 'host_user_ids', transcript: 'transcript',
+  outcome: 'outcome', response: 'response', notifiedUserIds: 'notified_user_ids', escalatedAt: 'escalated_at', summary: 'summary', hostUserIds: 'host_user_ids', transcript: 'transcript', leftAt: 'left_at',
 };
 
 /** 記録の探し方を、条件の文と値にする（`$1` は会社）。 */
@@ -126,6 +132,7 @@ function checkinWhere(q: CheckinQuery, params: unknown[]): string {
   if (q.from) { params.push(q.from); where.push(`arrived_at >= $${params.length}`); }
   if (q.to) { params.push(q.to); where.push(`arrived_at < $${params.length}`); }
   if (q.userId) { params.push(q.userId); where.push(`($${params.length} = any(host_user_ids) or $${params.length} = any(notified_user_ids))`); }
+  if (q.inside) where.push(`left_at is null and purpose <> 'delivery' and outcome not in ('declined', 'abandoned')`);
   if (q.q) {
     params.push(`%${q.q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`);
     where.push(`(visitor_company ilike $${params.length} or visitor_name ilike $${params.length} or summary ilike $${params.length})`);
@@ -173,6 +180,11 @@ export class PostgresReceptionStore implements ReceptionStore {
   async getVisit(tenantId: string, id: string): Promise<StoredVisit | null> {
     const rows = await this.q<VisitRow>(tenantId, `select * from reception_visits where tenant_id = $1 and id = $2`, [tenantId, id]);
     return rows[0] ? toVisit(rows[0]) : null;
+  }
+
+  async visitsByIds(tenantId: string, ids: string[]): Promise<StoredVisit[]> {
+    if (ids.length === 0) return [];
+    return (await this.q<VisitRow>(tenantId, `select * from reception_visits where tenant_id = $1 and id = any($2::text[])`, [tenantId, ids])).map(toVisit);
   }
 
   async visitByTokenHash(tenantId: string, tokenHash: string): Promise<StoredVisit | null> {
@@ -235,11 +247,11 @@ export class PostgresReceptionStore implements ReceptionStore {
   async createCheckin(tenantId: string, c: ReceptionCheckin): Promise<void> {
     await this.q(tenantId,
       `insert into reception_checkins (id, tenant_id, visit_id, arrived_at, visitor_company, visitor_name, party_size, host_user_ids, purpose, summary,
-         via, outcome, response, notified_user_ids, escalated_at, created_by, device_id, transcript)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`,
+         via, outcome, response, notified_user_ids, escalated_at, created_by, device_id, transcript, left_at)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)`,
       [c.id, tenantId, c.visitId, c.arrivedAt, c.visitorCompany, c.visitorName, c.partySize, c.hostUserIds, c.purpose, c.summary,
         c.via, c.outcome, c.response ? JSON.stringify(c.response) : null, c.notifiedUserIds, c.escalatedAt, c.createdBy,
-        c.deviceId, c.transcript ? JSON.stringify(c.transcript) : null]);
+        c.deviceId, c.transcript ? JSON.stringify(c.transcript) : null, c.leftAt]);
   }
 
   async getCheckin(tenantId: string, id: string): Promise<ReceptionCheckin | null> {
@@ -264,7 +276,7 @@ export class PostgresReceptionStore implements ReceptionStore {
     const where = checkinWhere(q, params);
     params.push(Math.min(q.limit ?? 50, 500), q.offset ?? 0);
     const rows = await this.q<CheckinRow>(tenantId,
-      `select * from reception_checkins where ${where} order by arrived_at desc limit $${params.length - 1} offset $${params.length}`, params);
+      `select * from reception_checkins where ${where} order by arrived_at desc, id limit $${params.length - 1} offset $${params.length}`, params);
     return rows.map(toCheckin);
   }
 
@@ -272,6 +284,14 @@ export class PostgresReceptionStore implements ReceptionStore {
     const params: unknown[] = [tenantId];
     const rows = await this.q<{ n: string }>(tenantId, `select count(*) as n from reception_checkins where ${checkinWhere(q, params)}`, params);
     return Number(rows[0]?.n ?? 0);
+  }
+
+  async monthlyCheckins(tenantId: string, q: { from: string; userId?: string }): Promise<{ month: string; count: number; people: number }[]> {
+    const params: unknown[] = [tenantId];
+    const rows = await this.q<{ month: string; n: string; people: string }>(tenantId,
+      `select to_char(arrived_at at time zone 'Asia/Tokyo', 'YYYY-MM') as month, count(*) as n, sum(party_size) as people
+         from reception_checkins where ${checkinWhere(q, params)} and outcome <> 'abandoned' group by 1 order by 1`, params);
+    return rows.map((r) => ({ month: r.month, count: Number(r.n), people: Number(r.people) }));
   }
 
   async openCheckins(tenantId: string): Promise<ReceptionCheckin[]> {
@@ -332,6 +352,10 @@ export class MemoryReceptionStore implements ReceptionStore {
   async getVisit(tenantId: string, id: string): Promise<StoredVisit | null> {
     const v = this.visits.get(id);
     return v && v.tenantId === tenantId ? MemoryReceptionStore.strip(structuredClone(v)) : null;
+  }
+
+  async visitsByIds(tenantId: string, ids: string[]): Promise<StoredVisit[]> {
+    return this.visitsOf(tenantId).filter((v) => ids.includes(v.id)).map((v) => MemoryReceptionStore.strip(structuredClone(v)));
   }
 
   async visitByTokenHash(tenantId: string, tokenHash: string): Promise<StoredVisit | null> {
@@ -405,17 +429,29 @@ export class MemoryReceptionStore implements ReceptionStore {
     return this.checkinsOf(tenantId).filter((c) =>
       (!q.from || c.arrivedAt >= q.from) && (!q.to || c.arrivedAt < q.to)
       && (!q.userId || c.hostUserIds.includes(q.userId) || c.notifiedUserIds.includes(q.userId))
+      && (!q.inside || (!c.leftAt && c.purpose !== 'delivery' && c.outcome !== 'declined' && c.outcome !== 'abandoned'))
       && (!word || [c.visitorCompany, c.visitorName, c.summary].some((s) => s.toLowerCase().includes(word))));
   }
 
   async listCheckins(tenantId: string, q: CheckinQuery): Promise<ReceptionCheckin[]> {
     const offset = q.offset ?? 0;
-    return this.match(tenantId, q).sort((a, b) => b.arrivedAt.localeCompare(a.arrivedAt))
+    return this.match(tenantId, q).sort((a, b) => b.arrivedAt.localeCompare(a.arrivedAt) || a.id.localeCompare(b.id))
       .slice(offset, offset + Math.min(q.limit ?? 50, 500)).map((c) => MemoryReceptionStore.strip(structuredClone(c)));
   }
 
   async countCheckins(tenantId: string, q: CheckinQuery): Promise<number> {
     return this.match(tenantId, q).length;
+  }
+
+  async monthlyCheckins(tenantId: string, q: { from: string; userId?: string }): Promise<{ month: string; count: number; people: number }[]> {
+    const out = new Map<string, { month: string; count: number; people: number }>();
+    for (const c of this.match(tenantId, q)) {
+      if (c.outcome === 'abandoned') continue;
+      const month = new Date(Date.parse(c.arrivedAt) + 9 * 3_600_000).toISOString().slice(0, 7);
+      const m = out.get(month) ?? { month, count: 0, people: 0 };
+      out.set(month, { month, count: m.count + 1, people: m.people + c.partySize });
+    }
+    return [...out.values()].sort((a, b) => a.month.localeCompare(b.month));
   }
 
   async openCheckins(tenantId: string): Promise<ReceptionCheckin[]> {

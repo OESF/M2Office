@@ -39,8 +39,8 @@ export type Route =
   | { kind: 'sales'; itemId: string | null }
   /** 会議室・社用車・備品の予約（仕様書 第37章）。 */
   | { kind: 'reservations' }
-  /** AI の受付（仕様書 第56章）。`tab` は記録（records）・設定（settings）。`checkinId` があれば返事の画面。 */
-  | { kind: 'reception'; tab: 'records' | 'settings' | null; checkinId: string | null }
+  /** AI の受付（仕様書 第56章）。`tab` は記録（records）・振り返り（summary）・設定（settings）。`checkinId` があれば返事の画面。 */
+  | { kind: 'reception'; tab: 'records' | 'summary' | 'settings' | null; checkinId: string | null }
   | { kind: 'expenses'; tab: 'review' | 'people' | 'export' | 'settings' | null }
   /** お客様との関係（仕様書 第60章）。`tab` は商談（deals）・フォロー（followups）・営業の振り返り（review。`month` が無ければいちばん新しい月）。`accountId` があればお客様 1 件。 */
   | { kind: 'crm'; tab: 'deals' | 'followups' | 'followups-all' | 'review' | 'expired' | null; accountId: string | null; month?: string }
@@ -134,7 +134,7 @@ export function parseRoute(pathname: string): Route {
     case 'reservations': return second === undefined ? { kind: 'reservations' } : { kind: 'unknown' };
     case 'subsidies': return second === undefined ? { kind: 'subsidies' } : { kind: 'unknown' };
     case 'reception': return second === undefined ? { kind: 'reception', tab: null, checkinId: null }
-      : second === 'records' || second === 'settings' ? { kind: 'reception', tab: second, checkinId: null } : { kind: 'unknown' };
+      : second === 'records' || second === 'summary' || second === 'settings' ? { kind: 'reception', tab: second, checkinId: null } : { kind: 'unknown' };
     case 'sole-accounting': return second === undefined ? { kind: 'soleAccounting', tab: null }
       : (SOLE_ACCOUNTING_TABS as readonly string[]).includes(second) ? { kind: 'soleAccounting', tab: second as SoleAccountingTab } : { kind: 'unknown' };
     case 'accounting': return second === undefined ? { kind: 'accounting', tab: null }

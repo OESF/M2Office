@@ -290,6 +290,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   // 契約の管理（仕様書 第38章。相手の名前と契約の中身は記録に残さない）
   // AI の受付（仕様書 第56章。来訪者の名前は記録に残さない）
   'reception.settings': '受付の代わりの人・案内・記録を残す日数を変えた',
+  'reception.export': '来訪の記録を書き出した',
   // 会計（仕様書 第58章。相手と額は記録に残さない）
   'accounting.close': '帳簿の月を締めた',
   'accounting.reopen': '帳簿の月を開け直した',

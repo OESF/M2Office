@@ -7,14 +7,15 @@
  * - QR をかざす場所が分かるよう、カメラの小さな映像（鏡のように左右を返す）を出す。読めたら短い音を鳴らす。話している間に読めても受け付ける（第56.25節）
  * - **カメラの映像は端末の中だけで使う。** 画像を送らず、残さず、顔で人を見分けない（第56.12節）
  * - 受付係の言葉と聞き取った言葉は、大きな字で出す（字幕）。「担当者を呼ぶ」は、声で話せない人のため
- * - サーバーにつながらないときは、会社が登録した「止まったときの案内」を出す
+ * - サーバーにつながらないときは、会社が登録した「止まったときの案内」と内線の番号を出す（第56.30.5節）
+ * - 会社が「帰るときも受け付ける」を入れていれば、同じ QR をもう一度かざすか「お帰りの方」を押して、帰った時刻を残せる（第56.30.3節）
  * - 端末の役割が「出退勤」「両方」なら、社員証の QR（`M2O-B1:`）で打刻する。名前と種類と時刻を大きく出し、受付係が声をかける。
  *   「取り消す」を 10 秒出す。「出退勤」だけの端末は、人の気配で声の受付を始めず、来訪者の QR も受けない（第56.27節）
  * 説明文は常に出さない（原則 u11）。カメラとマイクの掲示だけは、待つ間に小さく出す（第56.12節）。
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { HR_BADGE_PREFIX, receptionistOf, type BadgePunchResult, type ReceptionDrawingIssue, type ReceptionKioskState } from '@m2office/shared';
+import { HR_BADGE_PREFIX, RECEPTION_LANGUAGE_LABELS, receptionistOf, type BadgePunchResult, type ReceptionDrawingIssue, type ReceptionKioskState, type ReceptionLanguage } from '@m2office/shared';
 import { WORKLET, toPcm16 } from './voice.js';
 import { Receptionist } from './Receptionist.js';
 
@@ -28,7 +29,13 @@ const OUTPUT_HZ = 24_000;
 const COOLDOWN_MS = 20_000;
 /** 返事や結果を画面に出したままにする時間（ミリ秒）。 */
 const RESULT_MS = 45_000;
-const LANGUAGES = [['ja', '日本語'], ['en', 'English'], ['zh', '中文'], ['ko', '한국어']] as const;
+/** お帰りのお礼を出したままにする時間（ミリ秒）。 */
+const FAREWELL_MS = 10_000;
+/** 言葉のボタン（会社の決めたはじめの言葉を先頭に。第56.30.4節）。 */
+const languagesFrom = (first: ReceptionLanguage | undefined): ReceptionLanguage[] => {
+  const all = Object.keys(RECEPTION_LANGUAGE_LABELS) as ReceptionLanguage[];
+  return first ? [first, ...all.filter((l) => l !== first)] : all;
+};
 /** 打刻を画面に出す時間と、「取り消す」を出す時間（ミリ秒）。 */
 const PUNCH_MS = 5_000;
 const CANCEL_MS = 10_000;
@@ -115,7 +122,8 @@ function Pairing({ onKey }: { onKey: (key: string) => void }) {
 type Phase =
   | { kind: 'idle' }
   | { kind: 'talking' }
-  | { kind: 'result'; text: string }
+  /** `extension` なら内線の番号も出す（担当者を待っている間と、呼べなかったとき） */
+  | { kind: 'result'; text: string; extension?: boolean }
   /** 社員証で打刻した（`punchId` があれば取り消せる） */
   | { kind: 'punch'; name: string; label: string; time: string; punchId: string | null; note: string }
   /** 社員証の後に 4 桁の番号を入れる */
@@ -125,6 +133,8 @@ type Phase =
 interface Talk {
   ws: WebSocket;
   stop(): void;
+  /** 「お帰りの方」から始めた */
+  leaving: boolean;
   /** もう担当者に知らせてあるか */
   hasCheckin(): boolean;
   /** 話している間に QR で受け付けた記録を、この受付の記録にする */
@@ -261,10 +271,10 @@ export function ReceptionKiosk() {
   }, [started]);
 
   /** 結果を出し、しばらくしたら待つ画面に戻る。 */
-  const showResult = useCallback((text: string) => {
-    setPhase({ kind: 'result', text });
+  const showResult = useCallback((text: string, opts: { extension?: boolean; ms?: number } = {}) => {
+    setPhase({ kind: 'result', text, extension: opts.extension });
     clearTimeout(resultTimer.current);
-    resultTimer.current = window.setTimeout(() => { setPhase({ kind: 'idle' }); setHeard(''); setReply(''); }, RESULT_MS);
+    resultTimer.current = window.setTimeout(() => { setPhase({ kind: 'idle' }); setHeard(''); setReply(''); }, opts.ms ?? RESULT_MS);
   }, []);
 
   /** 声で話さないときに、担当者の返事を見に行く。 */
@@ -277,10 +287,10 @@ export function ReceptionKiosk() {
         if (!r.ok) return;
         const { checkin } = (await r.json()) as { checkin: { message: string; outcome: string } };
         if (checkin.message) { clearInterval(checkinPoll.current); showResult(checkin.message); }
-        else if (checkin.outcome === 'noResponse') { clearInterval(checkinPoll.current); showResult('担当の者が参ります。おかけになってお待ちください'); }
+        else if (checkin.outcome === 'noResponse') { clearInterval(checkinPoll.current); showResult('担当の者が参ります。おかけになってお待ちください', { extension: true }); }
       }).catch(() => undefined);
     }, 3000);
-    showResult(`${host || '担当の者'}にお知らせしました。少々お待ちください`);
+    showResult(`${host || '担当の者'}にお知らせしました。少々お待ちください`, { extension: true });
   }, [key, showResult]);
 
   /** 鳴らしている受付係の声を止める（お客様が話し始めたとき）。 */
@@ -290,7 +300,7 @@ export function ReceptionKiosk() {
   }, []);
 
   /** 声の受付を始める。 */
-  const startTalk = useCallback((opts: { language?: string; checkinId?: string } = {}) => {
+  const startTalk = useCallback((opts: { language?: string; checkinId?: string; leaving?: boolean } = {}) => {
     if (!key || busy.current || !media.current) return;
     busy.current = true;
     clearTimeout(resultTimer.current);
@@ -315,11 +325,11 @@ export function ReceptionKiosk() {
       busy.current = false;
       coolUntil.current = Date.now() + COOLDOWN_MS;
       if (lastMessage) showResult(lastMessage);
-      else if (checkinId) showResult('担当の者が参ります。おかけになってお待ちください');
+      else if (checkinId) showResult('担当の者が参ります。おかけになってお待ちください', { extension: true });
       else { setPhase({ kind: 'idle' }); setHeard(''); setReply(''); }
     };
     ws.addEventListener('open', async () => {
-      ws.send(JSON.stringify({ type: 'auth', key, checkinId: opts.checkinId, language: opts.language }));
+      ws.send(JSON.stringify({ type: 'auth', key, checkinId: opts.checkinId, language: opts.language, leaving: opts.leaving }));
       await input.audioWorklet.addModule(URL.createObjectURL(new Blob([WORKLET], { type: 'application/javascript' })));
       const node = new AudioWorkletNode(input, 'm2o-mic', { processorOptions: { frames: INPUT_HZ / 10 } });
       node.port.onmessage = (ev: MessageEvent<Float32Array>) => { if (ws.readyState === WebSocket.OPEN) ws.send(toPcm16(ev.data)); };
@@ -369,7 +379,7 @@ export function ReceptionKiosk() {
     });
     ws.addEventListener('error', () => stop());
     talk.current = {
-      ws, stop,
+      ws, stop, leaving: opts.leaving === true,
       hasCheckin: () => checkinId !== null,
       checkin: (id) => {
         if (checkinId) return;
@@ -386,6 +396,12 @@ export function ReceptionKiosk() {
     clearTimeout(qrNoteTimer.current);
     qrNoteTimer.current = window.setTimeout(() => setQrNote(null), 5000);
   }, []);
+
+  /** お帰りのお礼を出す（第56.30.3節）。立ったままでも、続けて話しかけない。 */
+  const thank = useCallback(() => {
+    coolUntil.current = Date.now() + COOLDOWN_MS;
+    showResult('お帰りを承りました。ありがとうございました', { ms: FAREWELL_MS });
+  }, [showResult]);
 
   /** 受付係の声を続けて鳴らす（名前の声と一声の声。口が動くよう、分析の口を通す）。無ければ短い音だけ。 */
   const say = useCallback(async (voices: string[]) => {
@@ -497,9 +513,15 @@ export function ReceptionKiosk() {
     flashQr('QR コードを確認しています');
     if (!during) busy.current = true;
     try {
-      const r = await kioskFetch('/pass', { method: 'POST', body: JSON.stringify({ text }) }, key);
-      const b = (await r.json().catch(() => ({}))) as { checkin?: { id: string; host: string }; error?: string };
+      const r = await kioskFetch('/pass', { method: 'POST', body: JSON.stringify({ text, leaving: during?.leaving || undefined }) }, key);
+      const b = (await r.json().catch(() => ({}))) as { checkin?: { id: string; host: string }; left?: boolean; error?: string };
       if (!during) busy.current = false;
+      if (r.ok && b.left) {
+        flashQr('QR コードを確認しました');
+        if (during && talk.current === during) { hush(); during.stop(); }
+        thank();
+        return;
+      }
       if (!r.ok || !b.checkin) {
         const why = r.status === 429 ? 'お手数ですが「担当者を呼ぶ」を押してください' : 'この QR コードは使えませんでした';
         if (during && talk.current === during) flashQr(why); else showResult(why);
@@ -513,7 +535,7 @@ export function ReceptionKiosk() {
       if (!during) busy.current = false;
       setOnline(false);
     }
-  }, [key, role, voiceOff, startTalk, watchCheckin, showResult, flashQr, badge]);
+  }, [key, role, voiceOff, startTalk, watchCheckin, showResult, flashQr, badge, hush, thank]);
 
   /** タッチの「担当者を呼ぶ」。 */
   const call = useCallback(async () => {
@@ -522,7 +544,7 @@ export function ReceptionKiosk() {
       const r = await kioskFetch('/call', { method: 'POST' }, key);
       const b = (await r.json().catch(() => ({}))) as { checkin?: { id: string; host: string } };
       if (r.ok && b.checkin) watchCheckin(b.checkin.id, '担当の者');
-      else showResult(state?.fallback || 'しばらくお待ちください');
+      else showResult(state?.fallback || 'しばらくお待ちください', { extension: true });
     } catch {
       setOnline(false);
     }
@@ -590,11 +612,13 @@ export function ReceptionKiosk() {
   }, [started, voiceOff, role, startTalk, onQr]);
 
   if (!key) return <Pairing onKey={onKey} />;
+  const extension = state?.extension ? <p className="rk-extension">内線 {state.extension}</p> : null;
   if (!online) {
     return (
       <div className="rk is-stopped">
         <CompanyMark name={state?.companyName} logo={logo} />
         <p className="rk-caption">{state?.fallback || 'お手数ですが、近くの者にお声がけください'}</p>
+        {extension}
       </div>
     );
   }
@@ -619,11 +643,12 @@ export function ReceptionKiosk() {
       <Receptionist persona={state?.persona ?? ''} analyser={analyser} active={phase.kind === 'talking' || phase.kind === 'result' || phase.kind === 'punch'} onIssue={(x) => { drawing.current = x; }} />
       {phase.kind === 'idle' && role !== 'attendance' && (
         <>
-          {voiceOff ? <p className="rk-caption">「担当者を呼ぶ」を押してください</p> : (
+          {voiceOff ? <><p className="rk-caption">「担当者を呼ぶ」を押してください</p>{extension}</> : (
             <div className="rk-langs">
-              {LANGUAGES.map(([code, label]) => <button key={code} className="rk-lang" onClick={() => startTalk({ language: code })}>{label}</button>)}
+              {languagesFrom(state?.language).map((l) => <button key={l} className="rk-lang" onClick={() => startTalk({ language: l })}>{RECEPTION_LANGUAGE_LABELS[l]}</button>)}
             </div>
           )}
+          {!voiceOff && state?.farewell && <button className="rk-leave" onClick={() => startTalk({ leaving: true })}>お帰りの方</button>}
         </>
       )}
       {phase.kind === 'talking' && (
@@ -633,6 +658,7 @@ export function ReceptionKiosk() {
         </div>
       )}
       {phase.kind === 'result' && <p className="rk-caption is-reply" role="status">{phase.text}</p>}
+      {phase.kind === 'result' && phase.extension && extension}
       {phase.kind === 'punch' && (
         <div className="rk-punch" role="status">
           <p className="rk-punch-name">{phase.name}</p>

@@ -11,7 +11,7 @@ import type { CompanyDesignView, LawGap, MailOverview, OnsiteLawWatchView, MailT
   BkAccount, BkAccountFile, BkAccountItem, BkAccountPlan, BkListRow, BkAdvice, BkAsset, BkAssetGuess, BkAssetOption, BkBankAccount, BkBankRow, BkCheck, BkClosingAnswers, BkClosingKind, BkClosingView, BkCorpAnswers, BkCorpFormat, BkCorpView, BkIncomeAnswers, BkIncomeClosed, BkIncomeFormat, BkIncomeRead, BkIncomeView, BkCtAnswers, BkDeadlineView, BkOutlookDeals, BkOutlookView, BkPlanDraft, BkFiler, BkReturnFormat, BkReturnView, BkEntry, BkExportFormat, BkMonthResult, BkNote, BkPeriod, BkRule, BkShare, BkSlipDraft, BkStatements, BkSection, BkTaxRecord, BkTrial, BkVoucher, BkWhatIf, BkWhatIfResult, AccountingSettings, BkSampleMark,
 } from '@m2office/shared';
 import type { SiteChatAiField, SiteChatConfig, SiteChatQa, SiteChatState } from '@m2office/shared';
-import type { ReceptionCheckinView, ReceptionDevice, ReceptionDeviceRole, ReceptionPurpose, ReceptionResponseKind, ReceptionSettings, ReceptionVisitView } from '@m2office/shared';
+import type { ReceptionCheckinView, ReceptionDevice, ReceptionDeviceRole, ReceptionPurpose, ReceptionResponseKind, ReceptionLanguage, ReceptionSettings, ReceptionSummary, ReceptionVisitView } from '@m2office/shared';
 import type { ExpenseCategory, ExpenseFareResult, ExpenseItem, ExpenseOutsidePerson, ExpensePass, ExpensePerson, ExpenseRulesView, ExpensesSettings } from '@m2office/shared';
 import type { CrmAccount, CrmAudience, CrmAccountStatus, CrmDeal, CrmEvent, CrmForecastView, CrmImport, CrmOutreachEffect, CrmOutreachSource, CrmReview, CrmSurveyRecipient, CrmFollowup, CrmLinkKind, CrmLostReason, CrmManualEventKind, CrmRecordConsent, CrmExpiredAccount, CrmPerson, CrmPersonErased, CrmPersonRecord, CrmRelation, CrmStageSet } from '@m2office/shared';
 import type { BkSoleAnswers, BkSoleChecks, BkSoleStatementView } from '@m2office/shared';
@@ -3061,7 +3061,7 @@ export const api = {
   /** AI の受付（仕様書 第56章）。 */
   reception: {
     /** 本人が受付の担当か・設定（担当だけ）・選べる社内の人・代わりの人。 */
-    overview: () => call<{ desk: boolean; settings: ReceptionSettings | null; people: { id: string; name: string }[]; fallback: { id: string; name: string }[]; me: string }>('/reception'),
+    overview: () => call<{ desk: boolean; settings: ReceptionSettings | null; farewell: boolean; people: { id: string; name: string }[]; fallback: { id: string; name: string }[]; me: string }>('/reception'),
     /** 期間の来訪の予定（既定は今日）。 */
     visits: (from?: string, to?: string) => call<{ visits: ReceptionVisitView[] }>(`/reception/visits${from && to ? `?${new URLSearchParams({ from, to })}` : ''}`),
     addVisit: (input: Record<string, unknown>) => call<{ visit: ReceptionVisitView }>('/reception/visits', { method: 'POST', body: JSON.stringify(input) }),
@@ -3076,12 +3076,21 @@ export const api = {
     checkIn: (input: { visitId?: string; visitorCompany?: string; visitorName?: string; partySize?: number; hostUserIds?: string[]; purpose?: ReceptionPurpose; summary?: string }) =>
       call<{ checkin: ReceptionCheckinView; notified: string[] }>('/reception/checkins', { method: 'POST', body: JSON.stringify(input) }),
     checkins: (q: Record<string, string> = {}) => call<{ checkins: ReceptionCheckinView[]; total: number }>(`/reception/checkins?${new URLSearchParams(q)}`),
-    checkin: (id: string) => call<{ checkin: ReceptionCheckinView }>(`/reception/checkins/${encodeURIComponent(id)}`),
+    checkin: (id: string) => call<{ checkin: ReceptionCheckinView; farewell: boolean }>(`/reception/checkins/${encodeURIComponent(id)}`),
+    /** 来訪の記録を CSV で保存する（絞り込みは一覧と同じ。第56.30.1節）。 */
+    exportCheckins: (q: Record<string, string>) => getAndSave(`/reception/checkins/export.csv?${new URLSearchParams(q)}`, '来訪の記録.csv'),
+    /** 来訪の数の振り返り（第56.30.2節）。 */
+    summary: (month?: string) => call<{ summary: ReceptionSummary }>(`/reception/summary${month ? `?month=${month}` : ''}`),
+    /** お客様が帰った時刻を残す・取り消す（第56.30.3節）。 */
+    setLeft: (id: string, left: boolean) =>
+      call<{ checkin: ReceptionCheckinView }>(`/reception/checkins/${encodeURIComponent(id)}/left`, { method: 'PUT', body: JSON.stringify({ left }) }),
+    /** 受付に貼る掲示の PDF（第56.30.6節）。 */
+    notice: () => getAndSave('/reception/notice.pdf', '受付の掲示.pdf'),
     respond: (id: string, input: { kind: ReceptionResponseKind; minutes?: number; note?: string }) =>
       call<{ checkin: ReceptionCheckinView }>(`/reception/checkins/${encodeURIComponent(id)}/respond`, { method: 'POST', body: JSON.stringify(input) }),
     saveSettings: (input: {
       fallbackUserIds?: string[]; guidance?: Partial<ReceptionSettings['guidance']>; retentionDays?: number;
-      voice?: string; speakingStyle?: string; dailyVoiceLimit?: number; persona?: string;
+      voice?: string; speakingStyle?: string; dailyVoiceLimit?: number; persona?: string; language?: ReceptionLanguage; farewell?: boolean;
     }) => call<{ settings: ReceptionSettings }>('/reception/settings', { method: 'PUT', body: JSON.stringify(input) }),
     /** 受付の端末（第56.4節。管理者と受付の担当）。 */
     devices: () => call<{ devices: ReceptionDevice[]; badgeAllowed: boolean }>('/reception/devices'),

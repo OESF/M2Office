@@ -10,7 +10,7 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import { RECEPTION_CODE_PATTERN, RECEPTION_LIMITS, type ReceptionOutcome, type ReceptionPurpose, type ReceptionTranscriptLine, type User } from '@m2office/shared';
+import { RECEPTION_CODE_PATTERN, RECEPTION_LIMITS, type ReceptionCheckin, type ReceptionOutcome, type ReceptionPurpose, type ReceptionTranscriptLine, type User } from '@m2office/shared';
 import type { Repository } from '../repository/types.js';
 import type { ReceptionStore, StoredVisit } from './store.js';
 import { RECEPTION_TOKEN_PATTERN, receptionDayOf, receptionDayRange, receptionTimeLabel, responseText, visitorLabel, type ReceptionService } from './service.js';
@@ -115,6 +115,44 @@ export class ReceptionKiosk {
     return (await this.deps.store.listVisits(tenantId, receptionDayRange(receptionDayOf(this.now())))).filter((v) => v.status !== 'cancelled');
   }
 
+  /** 今日来て、まだ帰っていない人の記録（新しい順。第56.30.3節）。 */
+  private async inside(tenantId: string): Promise<ReceptionCheckin[]> {
+    return this.deps.store.listCheckins(tenantId, { from: receptionDayRange(receptionDayOf(this.now())).from, inside: true, limit: 500 });
+  }
+
+  private async markLeft(tenantId: string, id: string): Promise<void> {
+    await this.deps.store.updateCheckin(tenantId, id, { leftAt: this.now().toISOString() });
+  }
+
+  /**
+   * 同じ QR をもう一度かざしたときの扱い（第56.30.3節）。
+   *
+   * @param leaving 「お帰りの方」を押した後にかざした（来てからの時間を問わず、お帰りとして受ける。担当者には知らせない）
+   * @returns お帰りとして受けたら `left`、受け付けたばかりならその受付。どちらでもなければ `null`（新しく受け付ける）
+   */
+  private async shownAgain(tenantId: string, device: KioskDevice, visit: StoredVisit, leaving: boolean): Promise<{ left: true } | { checkin: KioskCheckinView } | null> {
+    const { farewell } = (await this.deps.repo.getTenantSettings(tenantId)).reception;
+    const now = this.now().getTime();
+    const minutes = (iso: string) => (now - Date.parse(iso)) / 60_000;
+    const today = receptionDayOf(this.now());
+    const last = (await this.deps.store.checkinsForVisits(tenantId, [visit.id])).filter((c) => receptionDayOf(new Date(c.arrivedAt)) === today)
+      .sort((a, b) => b.arrivedAt.localeCompare(a.arrivedAt))[0];
+    if (leaving && farewell) {
+      if (last && !last.leftAt) await this.markLeft(tenantId, last.id);
+      return { left: true };
+    }
+    if (!last) return null;
+    if (last.leftAt) return minutes(last.leftAt) < RECEPTION_LIMITS.farewellAfterMinutes ? { left: true } : null;
+    if (minutes(last.arrivedAt) < RECEPTION_LIMITS.farewellAfterMinutes) {
+      // かざし直しただけなら、担当者に 2 度知らせない
+      const checkin = await this.view(tenantId, last.id, device);
+      return checkin ? { checkin } : null;
+    }
+    if (!farewell) return null;
+    await this.markLeft(tenantId, last.id);
+    return { left: true };
+  }
+
   private async people(tenantId: string): Promise<{ user: User; reading: string; dept: string }[]> {
     const users = (await this.deps.repo.listUsers(tenantId)).filter((u) => u.status === 'active');
     const groups = await this.deps.repo.listGroups(tenantId).catch(() => []);
@@ -135,12 +173,14 @@ export class ReceptionKiosk {
    *
    * @remarks 推論には渡すが、受付係は口に出さない（指示で禁じる）。予定の時刻・相手・連絡先は入れない
    */
-  async hints(tenantId: string): Promise<{ staff: string[]; visitors: string[] }> {
+  async hints(tenantId: string): Promise<{ staff: string[]; visitors: string[]; inside: string[] }> {
     const staff = (await this.people(tenantId)).slice(0, 150).map((p) => (p.reading ? `${p.user.displayName}（${p.reading}）` : p.user.displayName));
     const visitors = (await this.today(tenantId)).slice(0, 100)
       .map((v) => [v.visitorCompany, v.visitorName && `${v.visitorName}${v.visitorReading ? `（${v.visitorReading}）` : ''}`].filter(Boolean).join(' '))
       .filter(Boolean);
-    return { staff, visitors: [...new Set(visitors)] };
+    const { farewell } = (await this.deps.repo.getTenantSettings(tenantId)).reception;
+    const inside = farewell ? (await this.inside(tenantId)).slice(0, 100).map((c) => `${c.visitorCompany} ${c.visitorName}`.trim()).filter(Boolean) : [];
+    return { staff, visitors: [...new Set(visitors)], inside: [...new Set(inside)] };
   }
 
   /**
@@ -212,8 +252,10 @@ export class ReceptionKiosk {
    * 端末のカメラが読んだ QR、または声で聞いた受付の番号で受け付ける（第56.6節）。違う QR・番号を試しすぎた端末は止める。
    *
    * @param raw QR の中身（受付のアドレスか印）か、6 桁の番号
+   * @param leaving 「お帰りの方」を押した後にかざした
+   * @returns 帰るときの受付を使っている会社で、来てから 10 分たった QR なら `left`（第56.30.3節）
    */
-  async pass(tenantId: string, device: KioskDevice, raw: unknown): Promise<{ checkin: KioskCheckinView; visitor: string } | { error: string; locked?: string }> {
+  async pass(tenantId: string, device: KioskDevice, raw: unknown, leaving = false): Promise<{ checkin: KioskCheckinView; visitor: string } | { left: true } | { error: string; locked?: string }> {
     const locked = this.deps.devices.locked(device);
     if (locked) return { error: 'しばらく QR と受付の番号を使えません', locked };
     const text = typeof raw === 'string' ? raw.normalize('NFKC').trim() : '';
@@ -226,9 +268,12 @@ export class ReceptionKiosk {
       return lockedNow ? { error: 'しばらく QR と受付の番号を使えません', locked: 'now' } : { error: token || pass ? 'この QR は今日の予定に使えません' : '読み取れませんでした' };
     }
     await this.deps.devices.passOk(tenantId, device);
+    const visitor = visitorLabel(visit.visitorCompany, visit.visitorName);
+    const again = await this.shownAgain(tenantId, device, visit, leaving);
+    if (again) return 'left' in again ? again : { checkin: again.checkin, visitor };
     const r = await this.deps.reception.checkIn(tenantId, { via: 'kiosk', deviceId: device.id, visitId: visit.id });
     if ('error' in r) return { error: r.error };
-    return { checkin: (await this.view(tenantId, r.checkin.id, device))!, visitor: visitorLabel(visit.visitorCompany, visit.visitorName) };
+    return { checkin: (await this.view(tenantId, r.checkin.id, device))!, visitor };
   }
 
   /** タッチの「担当者を呼ぶ」（声で話せない人のため。第56.7節）。代わりの人に知らせる。 */
@@ -324,6 +369,28 @@ export class ReceptionKiosk {
   }
 
   /**
+   * 声で聞いた会社と名前から、今日来てまだ帰っていない記録を 1 つに決め、帰った時刻を残す（第56.30.3節）。
+   * 1 つに決まらなければ残さない（別の人の記録に残さない）。
+   *
+   * @returns 残したか。**受付係には渡さない**（だれが来ているかを、名前を言い当てる形で確かめられないように）
+   */
+  async leave(tenantId: string, q: { company?: string; name?: string }): Promise<boolean> {
+    if (!(await this.deps.repo.getTenantSettings(tenantId)).reception.farewell) return false;
+    const name = q.name?.trim() ?? '';
+    const company = q.company?.trim() ?? '';
+    if (!name && !company) return false;
+    const list = await this.inside(tenantId);
+    const byName = (c: ReceptionCheckin) => !!name && receptionNameMatches(name, c.visitorName);
+    const byCompany = (c: ReceptionCheckin) => !!company && receptionNameMatches(company, c.visitorCompany);
+    // 両方が合う人を先に。名前が合えば、会社の聞き違いや記録の無い会社でも同じ人とみる
+    const hit = [list.filter((c) => byName(c) && byCompany(c)), list.filter(byName), name ? [] : list.filter(byCompany)].find((x) => x.length > 0) ?? [];
+    const same = hit.every((c) => c.visitorName === hit[0]!.visitorName && c.visitorCompany === hit[0]!.visitorCompany);
+    if (hit.length === 0 || !same) return false;
+    await this.markLeft(tenantId, hit[0]!.id);
+    return true;
+  }
+
+  /**
    * 声の受付の言葉を、来訪の記録に残す（30 日で消す。Q-513）。知らせる前に終わった受付は「途中で終わった」として 1 件残す。
    *
    * @param checkinId 知らせた受付（無ければ「途中で終わった」の記録を作る）
@@ -341,7 +408,7 @@ export class ReceptionKiosk {
     await this.deps.store.createCheckin(tenantId, {
       id: `rck-${randomUUID()}`, visitId: null, arrivedAt: this.now().toISOString(), visitorCompany: '', visitorName: '', partySize: 1,
       hostUserIds: [], purpose: 'other', summary: '', via: 'kiosk', outcome: 'abandoned', response: null, notifiedUserIds: [], escalatedAt: null,
-      createdBy: null, deviceId: device.id, transcript: kept,
+      createdBy: null, deviceId: device.id, transcript: kept, leftAt: null,
     });
   }
 }

@@ -10,14 +10,18 @@
 
 import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto';
 import {
-  RECEPTION_EXTENSION_ID, RECEPTION_LIMITS, RECEPTION_CODE_PATTERN, VOICE_CHOICES, RECEPTIONIST_PRESETS, canUseAgent, receptionCheckinPath,
+  RECEPTION_EXTENSION_ID, RECEPTION_LIMITS, RECEPTION_CODE_PATTERN, VOICE_CHOICES, RECEPTIONIST_PRESETS, RECEPTION_LANGUAGE_LABELS, canUseAgent, receptionCheckinPath,
   type ReceptionCheckin, type ReceptionCheckinView, type ReceptionOutcome, type ReceptionPurpose, type ReceptionResponseKind,
-  type ReceptionSettings, type ReceptionVisit, type ReceptionVisitSource, type ReceptionVisitView, type User,
+  type ReceptionLanguage, type ReceptionSettings, type ReceptionSummary, type ReceptionVisit, type ReceptionVisitSource, type ReceptionVisitView, type User,
 } from '@m2office/shared';
 import type { Repository } from '../repository/types.js';
 import type { CalendarConnector, CalendarEvent } from '../connectors/types.js';
 import type { SecretBox } from '../secrets/box.js';
 import { silentLogger, type Logger } from '../log/logger.js';
+import { renderSheet } from '../files/sheet.js';
+import {
+  RECEPTION_EXPORT_COLUMNS, RECEPTION_SUMMARY_MONTHS, receptionExportRow, receptionMonthOf, receptionMonthRange, receptionMonths, receptionShiftMonth, summarizeReception,
+} from './summary.js';
 import type { CheckinQuery, ReceptionStore, StoredVisit, VisitPatch } from './store.js';
 import type { ContactStore } from '../cards/store.js';
 import type { ReservationStore } from '../reservations/store.js';
@@ -102,6 +106,10 @@ export interface ResponseInput {
 const MINUTE = 60_000;
 const DAY = 86_400_000;
 const JST = 9 * 3_600_000;
+/** 削除した利用者の名前の代わり。 */
+const GONE = '（削除された利用者）';
+/** 書き出しと振り返りで、1 度に読む記録の数。 */
+const PAGE = 500;
 
 /** 日本時間の日付（YYYY-MM-DD）。 */
 export function receptionDayOf(d: Date): string {
@@ -313,7 +321,7 @@ export class ReceptionService {
     const latest = new Map((await this.deps.store.checkinsForVisits(tenantId, list.map((v) => v.id))).map((c) => [c.visitId!, c]));
     return list.map((v) => ({
       ...this.toVisit(v),
-      hostNames: v.hostUserIds.map((id) => names.get(id) ?? '（削除された利用者）'),
+      hostNames: v.hostUserIds.map((id) => names.get(id) ?? GONE),
       checkinId: latest.get(v.id)?.id ?? null,
       outcome: latest.get(v.id)?.outcome ?? null,
     }));
@@ -422,7 +430,7 @@ export class ReceptionService {
       visitorName: str(input.visitorName, RECEPTION_LIMITS.nameChars) || visit?.visitorName || '',
       partySize: Number.isInteger(input.partySize) && input.partySize! >= 1 ? Math.min(input.partySize!, RECEPTION_LIMITS.partyMax) : visit?.partySize ?? 1,
       hostUserIds: hosts, purpose, summary: str(input.summary, RECEPTION_LIMITS.summaryChars), via: input.via, outcome: 'pending', response: null,
-      notifiedUserIds: [], escalatedAt: null, createdBy: input.actorUserId ?? null, deviceId: input.deviceId ?? null, transcript: null,
+      notifiedUserIds: [], escalatedAt: null, createdBy: input.actorUserId ?? null, deviceId: input.deviceId ?? null, transcript: null, leftAt: null,
     };
     // 相手が分からない・約束の無い配達などは、代わりの人に知らせる（第56.8節）
     const targets = hosts.length > 0 ? hosts : (await this.deskUsers(tenantId)).map((u) => u.id);
@@ -471,15 +479,24 @@ export class ReceptionService {
 
   /** 記録に、相手と返事をした人の名前、予定の時刻と案内の指示を添える。 */
   private async checkinView(tenantId: string, c: ReceptionCheckin): Promise<ReceptionCheckinView> {
+    return (await this.checkinViews(tenantId, [c]))[0]!;
+  }
+
+  /** {@link checkinView} を何件かまとめて（名前と予定は 1 度に引く）。 */
+  private async checkinViews(tenantId: string, list: ReceptionCheckin[]): Promise<ReceptionCheckinView[]> {
     const names = await this.names(tenantId);
-    const visit = c.visitId ? await this.deps.store.getVisit(tenantId, c.visitId) : null;
-    return {
-      ...c,
-      hostNames: c.hostUserIds.map((id) => names.get(id) ?? '（削除された利用者）'),
-      responderName: c.response ? names.get(c.response.by) ?? '（削除された利用者）' : null,
-      visitStartAt: visit?.startAt ?? null,
-      instruction: visit?.instruction ?? '',
-    };
+    const ids = [...new Set(list.flatMap((c) => (c.visitId ? [c.visitId] : [])))];
+    const visits = new Map((await this.deps.store.visitsByIds(tenantId, ids)).map((v) => [v.id, v]));
+    return list.map((c) => {
+      const visit = c.visitId ? visits.get(c.visitId) : undefined;
+      return {
+        ...c,
+        hostNames: c.hostUserIds.map((id) => names.get(id) ?? GONE),
+        responderName: c.response ? names.get(c.response.by) ?? GONE : null,
+        visitStartAt: visit?.startAt ?? null,
+        instruction: visit?.instruction ?? '',
+      };
+    });
   }
 
   /** その人が記録を見られるか（相手・知らせを受けた人・受け付けた人・受付の担当）。 */
@@ -513,7 +530,9 @@ export class ReceptionService {
     const kind = kinds.find((k) => k === input.kind);
     if (!kind) return { error: '返事を選んでください' };
     const minutes = kind === 'wait' ? Math.max(1, Math.min(120, Math.round(Number(input.minutes) || 5))) : null;
-    const response = { kind, minutes, note: str(input.note, RECEPTION_LIMITS.summaryChars), by: who.userId, at: this.now().toISOString() };
+    const at = this.now().toISOString();
+    // 押し直しても、最初の返事の時刻は変えない（返事までの時間を数えるため。第56.30.2節）
+    const response = { kind, minutes, note: str(input.note, RECEPTION_LIMITS.summaryChars), by: who.userId, at, firstAt: c.response?.firstAt ?? c.response?.at ?? at };
     const outcome: ReceptionOutcome = kind === 'wait' ? 'waiting' : kind === 'decline' ? 'declined' : 'handled';
     await this.deps.store.updateCheckin(who.tenantId, id, { response, outcome });
     const next = { ...c, response, outcome };
@@ -537,11 +556,83 @@ export class ReceptionService {
   async checkins(who: ReceptionActor, q: CheckinQuery = {}): Promise<{ checkins: ReceptionCheckinView[]; total: number } | null> {
     if (!(await this.access(who.tenantId, who.userId))) return null;
     const desk = await this.isDesk(who.tenantId, who.userId);
-    const query: CheckinQuery = { ...q, userId: desk ? undefined : who.userId, limit: Math.min(q.limit ?? 50, 200) };
+    const query: CheckinQuery = { ...this.todayIfInside(q), userId: desk ? undefined : who.userId, limit: Math.min(q.limit ?? 50, 200) };
     const [list, total] = await Promise.all([this.deps.store.listCheckins(who.tenantId, query), this.deps.store.countCheckins(who.tenantId, query)]);
-    const out: ReceptionCheckinView[] = [];
-    for (const c of list) out.push(await this.checkinView(who.tenantId, c));
-    return { checkins: out, total };
+    return { checkins: await this.checkinViews(who.tenantId, list), total };
+  }
+
+  /** 「いま社内にいるお客様」は、今日来た人だけを見る（第56.30.3節）。 */
+  private todayIfInside(q: CheckinQuery): CheckinQuery {
+    return q.inside ? { ...q, from: receptionDayRange(receptionDayOf(this.now())).from, to: undefined } : q;
+  }
+
+  /** 条件に合う記録を、すべて読む（新しい順）。 */
+  private async allCheckins(tenantId: string, q: CheckinQuery): Promise<ReceptionCheckin[]> {
+    const out: ReceptionCheckin[] = [];
+    for (;;) {
+      const page = await this.deps.store.listCheckins(tenantId, { ...q, limit: PAGE, offset: out.length });
+      out.push(...page);
+      if (page.length < PAGE || out.length >= RECEPTION_LIMITS.exportMax) return out;
+    }
+  }
+
+  /**
+   * 来訪の記録を CSV にする（第56.30.1節）。見られる範囲は一覧（{@link checkins}）と同じ。受付の会話は入れない。
+   *
+   * @returns 使えない人なら `null`
+   *
+   * @remarks 監査ログには件数だけを残す（来訪者の名前と、絞り込んだ言葉は残さない）
+   */
+  async exportCheckins(who: ReceptionActor, q: CheckinQuery = {}): Promise<{ error: string } | { csv: Uint8Array; count: number } | null> {
+    if (!(await this.access(who.tenantId, who.userId))) return null;
+    const desk = await this.isDesk(who.tenantId, who.userId);
+    const now = this.now().toISOString();
+    // 読んでいる間に増えた記録で、頁がずれないようにする
+    const query: CheckinQuery = { ...this.todayIfInside(q), userId: desk ? undefined : who.userId };
+    query.to = query.to && query.to < now ? query.to : new Date(Date.parse(now) + 1).toISOString();
+    if ((await this.deps.store.countCheckins(who.tenantId, query)) > RECEPTION_LIMITS.exportMax) {
+      return { error: `一度に書き出せるのは ${RECEPTION_LIMITS.exportMax.toLocaleString('ja-JP')} 件までです。期間を絞ってください` };
+    }
+    const list = await this.checkinViews(who.tenantId, await this.allCheckins(who.tenantId, query));
+    const csv = await renderSheet('来訪の記録', RECEPTION_EXPORT_COLUMNS, list.map(receptionExportRow), 'csv');
+    await this.deps.repo.appendAudit({
+      id: randomUUID(), tenantId: who.tenantId, actorType: 'user', actorId: who.userId, action: 'reception.export',
+      targetType: 'tenant', targetId: who.tenantId, detail: { count: list.length }, occurredAt: now,
+    });
+    return { csv, count: list.length };
+  }
+
+  /**
+   * 来訪の数の振り返り（第56.30.2節）。見られる範囲は一覧と同じ。
+   *
+   * @param month 中身を出す月（YYYY-MM）。無い・並べていない月なら、いちばん新しい月
+   * @returns 使えない人なら `null`
+   */
+  async summary(who: ReceptionActor, month?: string): Promise<ReceptionSummary | null> {
+    const settings = await this.access(who.tenantId, who.userId);
+    if (!settings) return null;
+    const userId = (await this.isDesk(who.tenantId, who.userId)) ? undefined : who.userId;
+    const now = this.now();
+    const first = receptionMonthRange(receptionShiftMonth(receptionMonthOf(now), 1 - RECEPTION_SUMMARY_MONTHS)).from;
+    const rows = await this.deps.store.monthlyCheckins(who.tenantId, { from: first, userId });
+    const months = receptionMonths(rows, now, new Date(now.getTime() - (settings.retentionDays || 365) * DAY));
+    const shown = months.find((m) => m.month === month)?.month ?? months.at(-1)?.month ?? receptionMonthOf(now);
+    const [list, names] = await Promise.all([this.allCheckins(who.tenantId, { ...receptionMonthRange(shown), userId }), this.names(who.tenantId)]);
+    return summarizeReception(shown, months, list, (id) => names.get(id) ?? GONE);
+  }
+
+  /**
+   * お客様が帰った時刻を残す・取り消す（社内の画面から。第56.30.3節）。時刻を後から推測で埋めないよう、今日来た記録だけを受ける。
+   *
+   * @param left 帰ったなら true、間違いの取り消しなら false
+   */
+  async setLeft(who: ReceptionActor, id: string, left: boolean): Promise<{ error: string } | { checkin: ReceptionCheckinView }> {
+    const c = await this.deps.store.getCheckin(who.tenantId, id);
+    if (!c || !(await this.enabledFor(who, c)) || !(await this.canSeeCheckin(who, c))) return { error: '来訪の記録が見つかりません' };
+    if (receptionDayOf(new Date(c.arrivedAt)) !== receptionDayOf(this.now())) return { error: 'お帰りの時刻は、来られた日のうちだけ残せます' };
+    const leftAt = left ? c.leftAt ?? this.now().toISOString() : null;
+    await this.deps.store.updateCheckin(who.tenantId, id, { leftAt });
+    return { checkin: await this.checkinView(who.tenantId, { ...c, leftAt }) };
   }
 
   // ---- 設定（第56.15節） ----------------------------------------------------------------------
@@ -549,6 +640,7 @@ export class ReceptionService {
   /** 代わりの人・案内・記録を残す日数を変える（管理者と受付の担当）。 */
   async updateSettings(who: ReceptionActor, input: {
     fallbackUserIds?: unknown; guidance?: unknown; retentionDays?: unknown; voice?: unknown; speakingStyle?: unknown; dailyVoiceLimit?: unknown; persona?: unknown;
+    language?: unknown; farewell?: unknown;
   }): Promise<{ error: string } | { settings: ReceptionSettings }> {
     if (!(await this.access(who.tenantId, who.userId)) || !(await this.isDesk(who.tenantId, who.userId))) {
       return { error: '受付の設定を変えられるのは、管理者と受付の担当だけです' };
@@ -564,6 +656,7 @@ export class ReceptionService {
       for (const k of ['waiting', 'directions', 'fallback'] as const) {
         if (g[k] !== undefined) next.guidance[k] = typeof g[k] === 'string' ? (g[k] as string).trim().slice(0, RECEPTION_LIMITS.guidanceChars) : '';
       }
+      if (g['extension'] !== undefined) next.guidance.extension = str(g['extension'], RECEPTION_LIMITS.extensionChars);
     }
     if (input.retentionDays !== undefined) {
       const d = Math.round(Number(input.retentionDays));
@@ -591,6 +684,11 @@ export class ReceptionService {
       if (typeof input.persona !== 'string' || !RECEPTIONIST_PRESETS.some((p) => p.id === input.persona)) return { error: 'その受付係は選べません' };
       next.persona = input.persona;
     }
+    if (input.language !== undefined) {
+      if (typeof input.language !== 'string' || !Object.hasOwn(RECEPTION_LANGUAGE_LABELS, input.language)) return { error: 'その言葉は選べません' };
+      next.language = input.language as ReceptionLanguage;
+    }
+    if (input.farewell !== undefined) next.farewell = input.farewell === true;
     await repo.saveTenantSettings(who.tenantId, 'reception', next, who.userId);
     await repo.appendAudit({
       id: randomUUID(), tenantId: who.tenantId, actorType: 'user', actorId: who.userId, action: 'reception.settings',
@@ -598,6 +696,7 @@ export class ReceptionService {
       detail: {
         fallback: next.fallbackUserIds.length, retentionDays: next.retentionDays, guidance: Object.values(next.guidance).filter(Boolean).length,
         voice: next.voice || null, dailyVoiceLimit: next.dailyVoiceLimit, persona: next.persona,
+        language: next.language, farewell: next.farewell,
       },
       occurredAt: this.now().toISOString(),
     });

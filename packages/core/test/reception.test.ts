@@ -366,7 +366,7 @@ test('秘書のツールで予定を入れる（相手の名前から社内の�
 // 本物の PostgreSQL の置き場（リポジトリが日時を文字で受け取る設定を全体に入れるので、リポジトリを先に作ってから確かめる）
 const APP = process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office';
 
-dbTest('置き場（PostgreSQL）: 予定と記録を読み書きし、カレンダーの予定を 1 つにまとめ、ほかの会社からは見えない', { url: APP, migration: 240, ready: async (c) => { await c.query('select visitor_email from reception_visits limit 0'); await c.query('select device_id, transcript from reception_checkins limit 0'); } }, async () => {
+dbTest('置き場（PostgreSQL）: 予定と記録を読み書きし、カレンダーの予定を 1 つにまとめ、ほかの会社からは見えない', { url: APP, migration: 306, ready: async (c) => { await c.query('select visitor_email from reception_visits limit 0'); await c.query('select device_id, transcript, left_at from reception_checkins limit 0'); } }, async () => {
   const repo = new PostgresRepository(APP);
   const store = new PostgresReceptionStore(APP);
   const tenant = 't-alpha';
@@ -400,7 +400,7 @@ dbTest('置き場（PostgreSQL）: 予定と記録を読み書きし、カレン
     const checkin = {
       id: `${tag}-c1`, visitId: `${tag}-v1`, arrivedAt: '2030-01-07T05:01:00.000Z', visitorCompany: 'ベータ商事', visitorName: '山田 100%', partySize: 2,
       hostUserIds: ['u-host'], purpose: 'appointment' as const, summary: '打ち合わせ', via: 'kiosk' as const, outcome: 'pending' as const, response: null,
-      notifiedUserIds: ['u-host'], escalatedAt: null, createdBy: null, deviceId: null, transcript: null,
+      notifiedUserIds: ['u-host'], escalatedAt: null, createdBy: null, deviceId: null, transcript: null, leftAt: null,
     };
     await store.createCheckin(tenant, checkin);
     assert.ok((await store.openCheckins(tenant)).some((c) => c.id === `${tag}-c1`));
@@ -414,6 +414,22 @@ dbTest('置き場（PostgreSQL）: 予定と記録を読み書きし、カレン
     assert.equal(await store.countCheckins(tenant, { ...q, userId: 'u-other' }), 0);
     assert.deepEqual((await store.checkinsForVisits(tenant, [`${tag}-v1`])).map((c) => c.id), [`${tag}-c1`]);
     assert.equal(await store.getCheckin('t-beta', `${tag}-c1`), null);
+    // 帰った時刻と、いま社内にいる人・月ごとの数（第56.30節）
+    assert.deepEqual((await store.visitsByIds(tenant, [`${tag}-v1`, 'none'])).map((v) => v.id), [`${tag}-v1`]);
+    assert.deepEqual(await store.visitsByIds('t-beta', [`${tag}-v1`]), []);
+    const inside = async () => (await store.listCheckins(tenant, { ...q, inside: true })).length;
+    assert.equal(await inside(), 1);
+    await store.updateCheckin(tenant, `${tag}-c1`, { leftAt: '2030-01-07T06:00:00.000Z' });
+    assert.equal((await store.getCheckin(tenant, `${tag}-c1`))!.leftAt, '2030-01-07T06:00:00.000Z');
+    assert.equal(await inside(), 0);
+    await store.updateCheckin(tenant, `${tag}-c1`, { leftAt: null });
+    assert.equal(await inside(), 1, '取り消せる');
+    // 日本時間で月を分ける（1/31 15:30 UTC は 2 月）。途中で終わったものは数えない
+    await store.createCheckin(tenant, { ...checkin, id: `${tag}-c2`, visitId: null, arrivedAt: '2030-01-31T15:30:00.000Z', partySize: 1, hostUserIds: [`${tag}-h`] });
+    await store.createCheckin(tenant, { ...checkin, id: `${tag}-c3`, visitId: null, arrivedAt: '2030-01-31T14:30:00.000Z', partySize: 3, hostUserIds: [`${tag}-h`] });
+    await store.createCheckin(tenant, { ...checkin, id: `${tag}-c4`, visitId: null, arrivedAt: '2030-01-31T14:30:00.000Z', outcome: 'abandoned', hostUserIds: [`${tag}-h`] });
+    assert.deepEqual(await store.monthlyCheckins(tenant, { from: '2030-01-01T00:00:00.000Z', userId: `${tag}-h` }),
+      [{ month: '2030-01', count: 1, people: 3 }, { month: '2030-02', count: 1, people: 1 }]);
   } finally {
     const c = new pg.Client({ connectionString: APP });
     await c.connect();

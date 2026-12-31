@@ -160,7 +160,7 @@ type View =
   | { kind: 'sales'; itemId: string | null }
   | { kind: 'reservations' }
   | { kind: 'subsidies' }
-  | { kind: 'reception'; tab: 'records' | 'settings' | null; checkinId: string | null }
+  | { kind: 'reception'; tab: 'records' | 'summary' | 'settings' | null; checkinId: string | null }
   | { kind: 'accounting'; tab: Exclude<AccountingTab, 'shares' | 'statement' | 'income'> | null }
   | { kind: 'soleAccounting'; tab: SoleAccountingTab | null }
   | { kind: 'expenses'; tab: 'review' | 'people' | 'export' | 'settings' | null }
@@ -1088,7 +1088,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
             <>
               <ViewTitle>受付 <HelpTip article="start-reception">来訪の予定を入れておくと、来訪者が来たときに担当者へすぐ知らせます。秘書に「明日 14 時に A 社の山田さんが来る」と頼めます。</HelpTip></ViewTitle>
               <Reception tab={view.tab} changeKey={receptionChangeKey}
-                onTab={(tab) => setView({ kind: 'reception', tab: tab === 'records' || tab === 'settings' ? tab : null, checkinId: null })}
+                onTab={(tab) => setView({ kind: 'reception', tab: tab === 'records' || tab === 'summary' || tab === 'settings' ? tab : null, checkinId: null })}
                 onOpenCheckin={(checkinId) => setView({ kind: 'reception', tab: null, checkinId })} />
             </>
           ))}
