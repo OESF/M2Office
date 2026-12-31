@@ -1,6 +1,6 @@
 ---
 title: M2Office 仕様書
-version: 0.861.2
+version: 0.862.0
 status: draft
 created: 2026-09-20
 updated: 2026-12-31
@@ -11,7 +11,7 @@ tags: [M2Office, specification, ai-agent, sme, saas, platform, google-workspace,
 # M2Office 仕様書
 
 > 本書は M2Office の単一の正となる仕様書（Single Source of Truth）です。
-> 全 10 部・63 章と付録で構成し、検討が進むたびに各章を更新していきます。
+> 全 10 部・64 章と付録で構成し、検討が進むたびに各章を更新していきます。
 > まだ決めていないことは、第26章「未決事項」に番号（Q-NN）を付けて一覧にします。
 
 ## 0. 文書管理
@@ -34,7 +34,7 @@ tags: [M2Office, specification, ai-agent, sme, saas, platform, google-workspace,
 | VII 実装 | 19〜20 | 何をどう作るか | [19](spec/19-data-model.md)・[20](spec/20-tech-stack.md) |
 | VIII 事業と運用 | 21〜23 | どう売り、どう運ぶか | [21](spec/21-business-model.md)・[22](spec/22-operations.md)・[23](spec/23-backyard.md) |
 | IX 計画 | 24〜26 | これからどう進めるか | [24](spec/24-roadmap.md)・[25](spec/25-risks.md)・[26](spec/26-open-questions.md) |
-| X 業務の拡張 | 27〜 | 中小企業が共通して使う業務を、拡張として 1 つずつ定める（第 0.139.0 版） | [27 名刺管理](spec/27-business-cards.md)・[28 契約書チェック](spec/28-contract-review.md)・[29 在庫管理](spec/29-inventory.md)・[30 人事・給与](spec/30-hr-payroll.md)・[31 サイネージ](spec/31-signage.md)・[32 Web のコラム](spec/32-web-columns.md)・[33 問い合わせの記録](spec/33-inquiries.md)・[34 Webの分析](spec/34-web-review.md)・[35 お知らせの作成](spec/35-announcements.md)・[36 競合の分析](spec/36-competitors.md)・[37 会議室・社用車・備品の予約](spec/37-reservations.md)・[38 契約の管理](spec/38-contracts.md)・[39 補助金・助成金の案内](spec/39-subsidies.md)・[40 会員とポイント](spec/40-members.md)・[41 販促物の作成](spec/41-print-designs.md)・[42 販売の書類と受注](spec/42-sales-documents.md)・[43 意思決定支援](spec/43-decisions.md)・[44 ナレッジの整理](spec/44-library.md)・[45 サイトの更新](spec/45-site-updates.md)・[46 会社の見た目](spec/46-company-design.md)・[47 会社のサイトの接続](spec/47-site-connections.md)・[48 接続の業務の実行環境](spec/48-connection-runtime.md)・[49 推論に任せることと、M2Office が確かめること](spec/49-ai-judgment-and-records.md)・[50 宣言で作る拡張機能](spec/50-declared-apps.md)・[51 サイトの問い合わせの窓口](spec/51-site-chat.md)・[52 画面の報告の書き出し](spec/52-report-export.md)・[53 業務の窓口係](spec/53-mail-agents.md)（案）・[54 拡張機能で業務アプリを作り、配る](spec/54-skill-platform.md)・[55 別の AI による点検](spec/55-independent-review.md)・[56 AI の受付](spec/56-reception.md)・[57 経費の精算](spec/57-expenses.md)・[58 法人会計](spec/58-accounting.md)（ベータ版）・[59 制度の見張り](spec/59-law-watch.md)・[60 お客様との関係（CRM）](spec/60-crm.md)・[61 個人事業会計](spec/61-sole-accounting.md)（ベータ版）・[62 プロジェクト管理](spec/62-projects.md)・[63 会社の決まりづくり](spec/63-company-rules.md) |
+| X 業務の拡張 | 27〜 | 中小企業が共通して使う業務を、拡張として 1 つずつ定める（第 0.139.0 版） | [27 名刺管理](spec/27-business-cards.md)・[28 契約書チェック](spec/28-contract-review.md)・[29 在庫管理](spec/29-inventory.md)・[30 人事・給与](spec/30-hr-payroll.md)・[31 サイネージ](spec/31-signage.md)・[32 Web のコラム](spec/32-web-columns.md)・[33 問い合わせの記録](spec/33-inquiries.md)・[34 Webの分析](spec/34-web-review.md)・[35 お知らせの作成](spec/35-announcements.md)・[36 競合の分析](spec/36-competitors.md)・[37 会議室・社用車・備品の予約](spec/37-reservations.md)・[38 契約の管理](spec/38-contracts.md)・[39 補助金・助成金の案内](spec/39-subsidies.md)・[40 会員とポイント](spec/40-members.md)・[41 販促物の作成](spec/41-print-designs.md)・[42 販売の書類と受注](spec/42-sales-documents.md)・[43 意思決定支援](spec/43-decisions.md)・[44 ナレッジの整理](spec/44-library.md)・[45 サイトの更新](spec/45-site-updates.md)・[46 会社の見た目](spec/46-company-design.md)・[47 会社のサイトの接続](spec/47-site-connections.md)・[48 接続の業務の実行環境](spec/48-connection-runtime.md)・[49 推論に任せることと、M2Office が確かめること](spec/49-ai-judgment-and-records.md)・[50 宣言で作る拡張機能](spec/50-declared-apps.md)・[51 サイトの問い合わせの窓口](spec/51-site-chat.md)・[52 画面の報告の書き出し](spec/52-report-export.md)・[53 業務の窓口係](spec/53-mail-agents.md)（案）・[54 拡張機能で業務アプリを作り、配る](spec/54-skill-platform.md)・[55 別の AI による点検](spec/55-independent-review.md)・[56 AI の受付](spec/56-reception.md)・[57 経費の精算](spec/57-expenses.md)・[58 法人会計](spec/58-accounting.md)（ベータ版）・[59 制度の見張り](spec/59-law-watch.md)・[60 お客様との関係（CRM）](spec/60-crm.md)・[61 個人事業会計](spec/61-sole-accounting.md)（ベータ版）・[62 プロジェクト管理](spec/62-projects.md)・[63 会社の決まりづくり](spec/63-company-rules.md)・[64 画像と動画の作成](spec/64-media-studio.md) |
 | 付録 | A〜D | 更新方針・参考資料・出典・改訂履歴 | [A](spec/appendix-a-update-policy.md)・[B](spec/appendix-b-references.md)・[C](spec/appendix-c-data-sources.md)・[D](spec/appendix-d-history.md) |
 
 ### 0.2 どこから読むか
@@ -184,6 +184,8 @@ M2Office のプロジェクトと本番（m2office.net）の運営主体は **Ma
 <!-- include: spec/62-projects.md -->
 
 <!-- include: spec/63-company-rules.md -->
+
+<!-- include: spec/64-media-studio.md -->
 <!-- include: spec/appendix-a-update-policy.md -->
 <!-- include: spec/appendix-b-references.md -->
 <!-- include: spec/appendix-c-data-sources.md -->
