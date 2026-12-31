@@ -18,6 +18,7 @@ import { INQUIRIES_EXTENSION_ID } from './inquiries.js';
 import { INVENTORY_EXTENSION_ID } from './inventory.js';
 import { MEMBERS_EXTENSION_ID } from './members.js';
 import { PRINT_DESIGNS_EXTENSION_ID } from './print-designs.js';
+import { MEDIA_STUDIO_EXTENSION_ID } from './media-studio.js';
 import { RESERVATIONS_EXTENSION_ID } from './reservations.js';
 import { RECEPTION_EXTENSION_ID } from './reception.js';
 import { EXPENSES_EXTENSION_ID } from './expenses.js';
@@ -427,7 +428,7 @@ export const AGENT_AREAS: readonly AgentArea[] = [
   { id: 'customers', name: '問い合わせの記録', categories: [], extensions: [INQUIRIES_EXTENSION_ID] },
   { id: 'members', name: '会員とポイント', categories: [], extensions: [MEMBERS_EXTENSION_ID] },
   { id: 'columns', name: 'コラムの作成', categories: [], extensions: [WEB_COLUMNS_EXTENSION_ID] },
-  { id: 'promotion', name: 'お知らせと販促', categories: [], extensions: [ANNOUNCEMENTS_EXTENSION_ID, SITE_UPDATES_EXTENSION_ID, PRINT_DESIGNS_EXTENSION_ID, SIGNAGE_EXTENSION_ID] },
+  { id: 'promotion', name: 'お知らせと販促', categories: [], extensions: [ANNOUNCEMENTS_EXTENSION_ID, SITE_UPDATES_EXTENSION_ID, PRINT_DESIGNS_EXTENSION_ID, MEDIA_STUDIO_EXTENSION_ID, SIGNAGE_EXTENSION_ID] },
   { id: 'market', name: 'Webと競合の分析', categories: [], extensions: [WEB_REVIEW_EXTENSION_ID, COMPETITORS_EXTENSION_ID] },
   {
     id: 'admin', name: '契約と総務', categories: [],

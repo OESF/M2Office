@@ -604,7 +604,7 @@ export function meterLlm(tenantId: string, inner: LlmProvider, meter: AiUsageMet
     wrapped.generateImage = async (req) => {
       await guard();
       const out = await inner.generateImage!(req);
-      log({ model: 'image', inputTokens: 0, outputTokens: 0, units: out ? 1 : 0, costJpy: local || !out ? 0 : yenOf(imageUsd(req.model)) });
+      log({ model: 'image', inputTokens: 0, outputTokens: 0, units: out ? 1 : 0, costJpy: local || !out ? 0 : yenOf(imageUsd(req.model, req.size)) });
       return out;
     };
   }

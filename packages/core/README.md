@@ -176,6 +176,10 @@ src/projects/    プロジェクト管理（内蔵の拡張。第62章の段 1�
                  付属の業務「プロジェクトの相談」「表をプロジェクトにする」「週の報告を Chat に流す」「協力者に問い合わせる」（agents.ts。Chat への投稿と協力者へのメールは承認の後）
 src/design/      会社の見た目（第46章）。値の形と明るさの差の確かめ（tokens.ts）、DESIGN.md の読み書き（designmd.ts）、見本の画像（preview.ts）、置き場（store.ts。company_designs）、
                  会社のサイトの見た目の手がかり（site-signals.ts）、クラシックのテーマに貼る CSS（site-css.ts）、挿絵の雰囲気と文の調子の頼み（hints.ts）、作る・取り込む・直す・戻す・書き出す（service.ts）、ツール（tools.ts）、業務「会社の見た目」（agents.ts）
+src/media-studio/ 画像と動画の作成（内蔵の拡張。第64章）。頼みから字と情景を決める案（plan.ts。頼みに無い数字の字を外す・推論が使えないときの組み方・直しの読み取り）、
+                 画像の組み版（compose.ts。絵か写真を画面の向きに切り抜き、見出し・ひとこと・値段・期間を M2Office の書体で置く）、
+                 作る・直す・版・サイネージに送る・月の上限・部品の片付け（service.ts）、サイネージへの橋渡し（signage.ts）、表（store.ts）、
+                 ツール（tools.ts。media.create・revise・find・signage）、付属の業務（agents.ts）。動画はまだ作れない
 src/print-designs/ 販促物の作成（内蔵の拡張。第41章の段 1）。型 12 種と組み版（templates.ts。mm の SVG・塗り足し・配色 3 通り・字の大きさを枠に合わせる）、
                  書き出し（render.ts。案の小さな画像・印刷の解像度の PNG・実寸と入稿用の PDF）、点検（checks.ts。曜日・連絡先・入りきらない文・推論の誤字と表示の決まり）、
                  置き場（store.ts）、処理（service.ts。3 案・会話で直す・文面を直す・作り直す・書き出し・掲示の期間の見張り）、

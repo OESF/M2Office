@@ -261,7 +261,12 @@ export interface LlmImageGenerateRequest {
   aspectRatio: string;
   /** 使うモデル（例: `gemini-nano-banana-2.1`。既定は `imageModel()`）。 */
   model: string;
+  /** 絵の大きさ。画面いっぱいに映すものは `2K`（既定は `1K`。2K は 1.5 倍の費用）。 */
+  size?: LlmImageSize;
 }
+
+/** 作る絵の大きさ（長い辺がおよそ 1,000 画素か 2,000 画素）。 */
+export type LlmImageSize = '1K' | '2K';
 
 /**
  * 文を少しずつ受け取りながら推論する。提供者が少しずつ返せなければ、{@link LlmProvider.complete} で全文を受け取り、まとめて 1 回渡す。

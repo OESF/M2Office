@@ -246,9 +246,14 @@ const IMAGE_PRICES: Record<string, number> = {
   'gemini-3-pro-image': 0.134,
 };
 
+/** 2K の大きさの値段（米ドル）。表に無いモデルは、少なく見せないよう 1K の 2 倍で数える。 */
+const IMAGE_PRICES_2K: Record<string, number> = { 'gemini-nano-banana-2.1': 0.0504 };
+
 /** 画像 1 枚の費用の目安（米ドル）。 */
-export function imageUsd(model: string): number {
-  return IMAGE_PRICES[model.replace(/^models\//, '')] ?? Math.max(...Object.values(IMAGE_PRICES));
+export function imageUsd(model: string, size: '1K' | '2K' = '1K'): number {
+  const id = model.replace(/^models\//, '');
+  const base = IMAGE_PRICES[id] ?? Math.max(...Object.values(IMAGE_PRICES));
+  return size === '2K' ? IMAGE_PRICES_2K[id] ?? base * 2 : base;
 }
 
 /**

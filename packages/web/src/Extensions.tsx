@@ -18,7 +18,7 @@ import { JinglePlayer } from './signage-audio.js';
 import { api, ApiError, describeError, importLossOf, type ImportedExtension, type ImportLoss, type AccessOptions, type CommunityExtensionView, type CrewFilesView, type ExtCompanySettings, type ExtensionTemplateView, type ExtensionView, type HrProposalField, type ScopeValue, type TemplateShareDraftView, type WebReviewSetupView } from './api.js';
 import {
   INVENTORY_FEATURES, SIGNAGE_DEFAULT_COLOR, SIGNAGE_JINGLES, type HrSettings, type InventoryBookingSource, type InventoryFeature, type InventorySettings,
-  type SignageSettings, type SignageSound, COLUMN_INDUSTRIES, COLUMN_RULE_SET_LABELS, COLUMN_PLAN_FREQUENCY_LABELS, type ColumnPlanFrequency, type ColumnBgmTrack, type WebColumnSettings, COMPETITORS_AUTO_RANGE, COMPETITORS_NOTIFY_MAX, CRM_IMPORT_KIND_LABELS, CRM_MANAGERS_MAX, type CrmImport, type CrmImportState, COMPETITOR_WATCH_LABELS, competitorAutoMax, competitorWatch, competitorsMax, type CompetitorSettings, type AnnouncementSettings, type ContractSettings, type SalesDocsSettings, type MemberSettings, type WebReviewSettings, crewFileKind, crewFileStarter, guessCrewIcon, isCrewIcon, type CrewStarterContext } from '@m2office/shared';
+  type SignageSettings, type SignageSound, COLUMN_INDUSTRIES, COLUMN_RULE_SET_LABELS, COLUMN_PLAN_FREQUENCY_LABELS, type ColumnPlanFrequency, type ColumnBgmTrack, type WebColumnSettings, COMPETITORS_AUTO_RANGE, MEDIA_LIMITS, COMPETITORS_NOTIFY_MAX, CRM_IMPORT_KIND_LABELS, CRM_MANAGERS_MAX, type CrmImport, type CrmImportState, COMPETITOR_WATCH_LABELS, competitorAutoMax, competitorWatch, competitorsMax, type CompetitorSettings, type AnnouncementSettings, type ContractSettings, type SalesDocsSettings, type MemberSettings, type WebReviewSettings, crewFileKind, crewFileStarter, guessCrewIcon, isCrewIcon, type CrewStarterContext } from '@m2office/shared';
 import { HelpTip, Markdown } from './help.js';
 import { Icon } from './nav.js';
 import { SITE_CHAT_STATUS_LABEL } from './SiteChat.js';
@@ -749,6 +749,7 @@ function InstalledCard({ item: x, busy, focused = false, options, onChanged, onT
       {x.contracts && on && <ContractStorageFields settings={x.contracts} busy={busy} onChanged={onChanged} />}
       {x.salesDocs && on && <SalesDocsFields settings={x.salesDocs} busy={busy} onChanged={onChanged} />}
       {x.decisions && on && <DecisionFields publicData={x.decisions.publicData} busy={busy} onChanged={onChanged} />}
+      {x.mediaStudio && on && <MediaStudioFields monthlyImages={x.mediaStudio.monthlyImages} busy={busy} onChanged={onChanged} />}
       {x.crm && on && <CrmFields managers={x.crm.managers} survey={x.crm.survey} busy={busy} onChanged={onChanged} />}
       {x.subsidies && on && <SubsidyFields settings={x.subsidies} busy={busy} onChanged={onChanged} />}
       {x.members && on && <MemberFields settings={x.members} busy={busy} onChanged={onChanged} />}
@@ -1770,6 +1771,23 @@ function DecisionFields({ publicData, busy, onChanged }: { publicData: boolean; 
   return (
     <div className="small ext-inventory">
       <label className="check"><input type="checkbox" checked={publicData} disabled={busy} onChange={(e) => use(e.target.checked)} />国の統計と、お題に書かれた公開のページを使う</label>
+      {error && <p className="error">{error}</p>}
+    </div>
+  );
+}
+
+/** 画像と動画の作成の設定: 月に描ける絵の数（仕様書 第64.10節）。欄を離れたときに保存する。 */
+function MediaStudioFields({ monthlyImages, busy, onChanged }: { monthlyImages: number; busy: boolean; onChanged: () => void }) {
+  const [error, setError] = useState<string | null>(null);
+  const save = (n: number) => {
+    if (n === monthlyImages) return;
+    api.admin.setMediaMonthlyImages(n).then(() => { setError(null); onChanged(); }).catch((e) => setError(describeError(e, '変えられませんでした')));
+  };
+  return (
+    <div className="small ext-inventory">
+      <label className="row">AI の絵の上限
+        <input key={monthlyImages} type="number" min={0} max={MEDIA_LIMITS.monthlyImagesMax} step={10} defaultValue={monthlyImages} disabled={busy} style={{ width: '6em' }} onBlur={(e) => save(Number(e.target.value))} />枚／月
+      </label>
       {error && <p className="error">{error}</p>}
     </div>
   );

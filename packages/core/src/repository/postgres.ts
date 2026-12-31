@@ -1140,6 +1140,7 @@ export class PostgresRepository implements Repository {
       decisions: Partial<TenantSettings['decisions']> | null;
       members: Partial<TenantSettings['members']> | null;
       print_designs: Partial<TenantSettings['printDesigns']> | null;
+      media_studio: Partial<TenantSettings['mediaStudio']> | null;
       library: Partial<TenantSettings['library']> | null;
       site_updates: Partial<TenantSettings['siteUpdates']> | null;
       reception: Partial<TenantSettings['reception']> | null;
@@ -1149,7 +1150,7 @@ export class PostgresRepository implements Repository {
       projects: Partial<TenantSettings['projects']> | null;
       ai_limits: Partial<TenantSettings['aiLimits']> | null;
       extension_settings: TenantSettings['extensionSettings'] | null;
-    }>(tenantId, `select company, writing_style, automation, agents, effect, onboarding, access, slides, knowledge, privacy, dashboard, invoice, cards, inventory, hr, signage, ai_policy, web_columns, inquiries, competitors, announcements, web_review, contracts, sales_docs, reservations, subsidies, decisions, members, print_designs, library, site_updates, reception, expenses, accounting, crm, projects, ai_limits, extension_settings
+    }>(tenantId, `select company, writing_style, automation, agents, effect, onboarding, access, slides, knowledge, privacy, dashboard, invoice, cards, inventory, hr, signage, ai_policy, web_columns, inquiries, competitors, announcements, web_review, contracts, sales_docs, reservations, subsidies, decisions, members, print_designs, media_studio, library, site_updates, reception, expenses, accounting, crm, projects, ai_limits, extension_settings
                     from tenant_settings where tenant_id = $1`,
       [tenantId]);
     const r = rows[0];
@@ -1216,6 +1217,7 @@ export class PostgresRepository implements Repository {
       decisions: { ...d.decisions, ...(r?.decisions ?? {}) },
       members: { ...d.members, ...(r?.members ?? {}) },
       printDesigns: { ...d.printDesigns, ...(r?.print_designs ?? {}) },
+      mediaStudio: { ...d.mediaStudio, ...(r?.media_studio ?? {}) },
       library: { ...d.library, ...(r?.library ?? {}) },
       siteUpdates: { ...d.siteUpdates, ...(r?.site_updates ?? {}) },
       expenses: { ...d.expenses, ...(r?.expenses ?? {}) },
@@ -1235,7 +1237,7 @@ export class PostgresRepository implements Repository {
       company: 'company', writingStyle: 'writing_style', automation: 'automation', agents: 'agents',
       effect: 'effect', onboarding: 'onboarding', access: 'access', slides: 'slides', knowledge: 'knowledge', privacy: 'privacy',
       dashboard: 'dashboard', invoice: 'invoice', cards: 'cards', inventory: 'inventory', hr: 'hr', signage: 'signage',
-      aiPolicy: 'ai_policy', webColumns: 'web_columns', inquiries: 'inquiries', competitors: 'competitors', announcements: 'announcements', webReview: 'web_review', contracts: 'contracts', salesDocs: 'sales_docs', reservations: 'reservations', subsidies: 'subsidies', decisions: 'decisions', members: 'members', printDesigns: 'print_designs', library: 'library', siteUpdates: 'site_updates', reception: 'reception', expenses: 'expenses', accounting: 'accounting', crm: 'crm', projects: 'projects', aiLimits: 'ai_limits', extensionSettings: 'extension_settings',
+      aiPolicy: 'ai_policy', webColumns: 'web_columns', inquiries: 'inquiries', competitors: 'competitors', announcements: 'announcements', webReview: 'web_review', contracts: 'contracts', salesDocs: 'sales_docs', reservations: 'reservations', subsidies: 'subsidies', decisions: 'decisions', members: 'members', printDesigns: 'print_designs', mediaStudio: 'media_studio', library: 'library', siteUpdates: 'site_updates', reception: 'reception', expenses: 'expenses', accounting: 'accounting', crm: 'crm', projects: 'projects', aiLimits: 'ai_limits', extensionSettings: 'extension_settings',
     } as const)[section];
     // 列名は上の固定の対応表からのみ取る。利用者の入力を SQL に埋め込まない
     await this.q(tenantId,

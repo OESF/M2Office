@@ -138,6 +138,26 @@ export function stripPhotoInfo(bytes: Uint8Array): Uint8Array {
   return out;
 }
 
+/**
+ * 写真の向きの記録（Exif の 1〜8。5 以上は縦横が入れ替わる）を読む。記録が無いか JPEG でなければ 1（そのままの向き）。
+ *
+ * @remarks 画素を描く部品は向きの記録を見ないので、スマホの写真を組み込む側が、この値で回す（仕様書 第64.5節）
+ */
+export function photoOrientation(bytes: Uint8Array): number {
+  if (bytes[0] !== 0xff || bytes[1] !== 0xd8) return 1;
+  let i = 2;
+  while (i + 4 <= bytes.length && bytes[i] === 0xff) {
+    const marker = bytes[i + 1]!;
+    if (marker === 0xda || marker === 0xd9) break;
+    const size = (bytes[i + 2]! << 8) | bytes[i + 3]!;
+    if (size < 2 || i + 2 + size > bytes.length) break;
+    const o = marker === 0xe1 ? orientationOf(bytes.subarray(i, i + 2 + size)) : null;
+    if (o) return o;
+    i += 2 + size;
+  }
+  return 1;
+}
+
 /** Exif の区切りから、写真の向き（1〜8）を読む。 */
 function orientationOf(seg: Uint8Array): number | null {
   if (String.fromCharCode(...seg.subarray(4, 8)) !== 'Exif' || seg.length < 18) return null;

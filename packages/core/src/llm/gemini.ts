@@ -477,7 +477,7 @@ export class OpenAiCompatibleProvider implements LlmProvider {
       headers: { 'content-type': 'application/json', 'x-goog-api-key': this.apiKey },
       body: JSON.stringify({
         contents: [{ role: 'user', parts: [{ text: req.prompt }] }],
-        generationConfig: { responseModalities: ['IMAGE'], imageConfig: { aspectRatio: req.aspectRatio } },
+        generationConfig: { responseModalities: ['IMAGE'], imageConfig: { aspectRatio: req.aspectRatio, ...(req.size ? { imageSize: req.size } : {}) } },
       }),
     });
     if (!res.ok) {

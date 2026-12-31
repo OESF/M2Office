@@ -261,6 +261,7 @@ export {
   type ClosingStore, type TenantClosing, type ExportPart, type ExportPartView, type ReadyMade, type ZipEntry,
 } from './closing/index.js';
 export * from './print-designs/index.js';
+export * from './media-studio/index.js';
 export * from './library/index.js';
 export * from './site-updates/index.js';
 export * from './reception/index.js';

@@ -122,10 +122,16 @@ export const widthOf = (s: string) => [...s].reduce((n, ch) => n + charWidth(ch)
  */
 export function wrapAt(text: string, perLine: number): string[] {
   const words: string[] = [];
+  let before = '';
   for (const { segment } of new Intl.Segmenter('ja', { granularity: 'word' }).segment(text)) {
-    // 句読点・空白・助詞（「の」「を」など）は前の言葉に付ける（行の頭に置かない）
-    if (words.length > 0 && (NO_START.test(segment) || /^\s+$/.test(segment) || PARTICLE.test(segment))) words[words.length - 1] += segment;
+    const last = words.length - 1;
+    // 句読点・空白・助詞（「の」「を」など）は前の言葉に付ける（行の頭に置かない）。「お」「ご」は次の言葉に付ける
+    const joined = NO_START.test(segment) || /^\s+$/.test(segment) || PARTICLE.test(segment) || /^[おご]$/.test(before)
+      // 助詞の後ではない、ひらがなだけの続きは、動きの終わりとみなす（「そろい／ました」「営業／しております」と割らない）
+      || (/^[ぁ-ん]+$/.test(segment) && !/^[おご]$/.test(segment) && /[ぁ-んァ-ヶー一-龠々]$/.test(before) && (segment.length === 1 || !PARTICLE.test(before)));
+    if (last >= 0 && joined && (widthOf(words[last]! + segment) <= perLine || !/^[ぁ-ん]+$/.test(segment) || PARTICLE.test(segment))) words[last] += segment;
     else words.push(segment);
+    before = segment;
   }
   // 1 行に収まらない言葉は字で割る
   const pieces = words.flatMap((w) => (widthOf(w) <= perLine ? [w] : wrapChars(w, perLine)));
@@ -245,7 +251,7 @@ export function coverSvg(c: CoverInput): string {
 export function brightness(img: { bytes: Uint8Array; mimeType: string }): number | null {
   try {
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="34"><image href="${dataUrl(img)}" width="64" height="34" preserveAspectRatio="xMidYMid slice"/></svg>`;
-    const px = new Resvg(svg, { fitTo: { mode: 'width', value: 64 } }).render().pixels;
+    const px = new Resvg(svg, { fitTo: { mode: 'width', value: 64 }, font: { loadSystemFonts: false } }).render().pixels;
     let sum = 0;
     let n = 0;
     for (let i = 0; i + 3 < px.length; i += 4) {

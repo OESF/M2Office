@@ -149,7 +149,7 @@ function useThumbs() {
 /**
  * サイネージの管理の画面。
  */
-export function Signage() {
+export function Signage({ onMakeImage }: { /** 「AI で作る」を押したとき（画像と動画の作成を使える人だけ。第64.2節） */ onMakeImage?: () => void } = {}) {
   const [data, setData] = useState<SignageOverview | null>(null);
   const [assets, setAssets] = useState<SignageAssetView[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
@@ -278,7 +278,7 @@ export function Signage() {
         </div>
       )}
       <RecentInterrupts recent={recent} screens={data.screens} assets={assets} onChanged={load} onError={setError} />
-      <AssetList assets={assets} screens={data.screens} usage={data.usage} sounds={sounds} thumbs={thumbs} onFiles={(fs) => void addFiles(fs, null)} onChanged={load} onError={setError} />
+      <AssetList assets={assets} screens={data.screens} usage={data.usage} sounds={sounds} thumbs={thumbs} onFiles={(fs) => void addFiles(fs, null)} onChanged={load} onError={setError} onMakeImage={onMakeImage} />
     </div>
   );
 }
@@ -553,9 +553,9 @@ function FlowEditor({ screen, screens, assets, thumbs, defaultSeconds, onFiles, 
 }
 
 /** 会社の素材の一覧と、使っている容量。 */
-function AssetList({ assets, screens, usage, sounds, thumbs, onFiles, onChanged, onError }: {
+function AssetList({ assets, screens, usage, sounds, thumbs, onFiles, onChanged, onError, onMakeImage }: {
   assets: SignageAssetView[]; screens: SignageScreen[]; usage: { bytes: number; limit: number }; sounds: SignageSound[]; thumbs: ReturnType<typeof useThumbs>;
-  onFiles: (files: File[]) => void; onChanged: () => void; onError: (m: string) => void;
+  onFiles: (files: File[]) => void; onChanged: () => void; onError: (m: string) => void; onMakeImage: (() => void) | undefined;
 }) {
   const file = useRef<HTMLInputElement>(null);
   useEffect(() => { for (const a of assets) thumbs.want(a.id); }, [assets, thumbs]);
@@ -564,6 +564,7 @@ function AssetList({ assets, screens, usage, sounds, thumbs, onFiles, onChanged,
     <div className="card signage-assets" onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); const fs = Array.from(e.dataTransfer.files); if (fs.length) onFiles(fs); }}>
       <div className="row"><strong className="grow">素材</strong>
         <span className="small muted">{fmtBytes(usage.bytes)} / {fmtBytes(usage.limit)}</span>
+        {onMakeImage && <button className="btn ghost small" onClick={onMakeImage}>AI で作る</button>}
         <button className="btn ghost small" onClick={() => file.current?.click()}>ファイルを選ぶ</button>
         <input ref={file} type="file" multiple hidden accept="image/jpeg,image/png,video/mp4,.html,.htm,.zip,.css,.js,.svg,.gif,.webp,.woff,.woff2,.ttf,.otf,.pptx,.ppsx,.ppt"
           onChange={(e) => { const fs = Array.from(e.target.files ?? []); e.target.value = ''; if (fs.length) onFiles(fs); }} />
@@ -582,7 +583,7 @@ function AssetList({ assets, screens, usage, sounds, thumbs, onFiles, onChanged,
             <input className="signage-asset-name" defaultValue={a.name} maxLength={60} aria-label="素材の名前" draggable={false}
               onDragStart={(e) => { e.preventDefault(); e.stopPropagation(); }}
               onBlur={(e) => { const v = e.target.value.trim(); if (v && v !== a.name) void api.signage.renameAsset(a.id, v).then(onChanged).catch((er) => onError(describeError(er, '直せませんでした'))); }} />
-            <span className="small muted">{a.kind === 'video' ? `動画 ${a.durationMs ? fmtDuration(a.durationMs) : ''}` : a.kind === 'html' ? 'HTML' : '画像'}・{fmtBytes(a.bytes)}{a.screens.length ? `・${names(a.screens)}` : ''}</span>
+            <span className="small muted">{a.kind === 'video' ? `動画 ${a.durationMs ? fmtDuration(a.durationMs) : ''}` : a.kind === 'html' ? 'HTML' : '画像'}・{fmtBytes(a.bytes)}{a.screens.length ? `・${names(a.screens)}` : ''}{a.aiMade ? '・AI で作った' : ''}</span>
             {a.kind !== 'video' && (
               <label className="check small"><input type="checkbox" checked={a.isInterrupt}
                 onChange={(e) => void api.signage.setAssetInterrupt(a.id, { isInterrupt: e.target.checked }).then(onChanged).catch((er) => onError(describeError(er, '変えられませんでした')))} /> 割り込みに使う</label>

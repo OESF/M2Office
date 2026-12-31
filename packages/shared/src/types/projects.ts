@@ -235,7 +235,7 @@ export interface ProjectEvent {
  * 会社で共有の業務のものだけ。人事・会員・メール・意思決定支援など、本人や限られた人だけのものは結ばない（第62.12節）。
  */
 export const PROJECT_REF_KINDS: Record<string, string> = {
-  sales: '販売の書類と受注', contracts: '契約', 'print-designs': '販促物', library: '資料', announcements: 'お知らせ',
+  sales: '販売の書類と受注', contracts: '契約', 'print-designs': '販促物', media: '画像と動画', library: '資料', announcements: 'お知らせ',
   columns: 'コラム', inquiries: '問い合わせ', crm: 'お客様', google: 'Google のファイル',
 };
 

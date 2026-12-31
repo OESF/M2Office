@@ -331,7 +331,7 @@ S1（道具の約束）の下調べとして、組み込みの道具をすべて
 | 販売の書類と見積 | `sales.documents`・`sales.orders`・`quote.search` |
 | ナレッジ | `library.search`・`library.read` |
 | 補助金 | `subsidies.find`・`subsidies.search` |
-| お知らせ・販促物 | `announcements.list`・`announcements.closures`・`print.find` |
+| お知らせ・販促物 | `announcements.list`・`announcements.closures`・`print.find`・`media.find` |
 | 競合・Web の分析 | `competitors.list`・`competitors.facts`・`competitors.report`・`web_review.ask`・`web_review.findings`・`web_review.report`・`web_review.status` |
 | そのほか | `report.find`・`recruit.check_text`・`company_design.show` |
 

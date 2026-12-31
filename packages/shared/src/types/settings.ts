@@ -22,6 +22,7 @@ import { DEFAULT_SUBSIDY_SETTINGS, type SubsidySettings } from './subsidies.js';
 import { DEFAULT_DECISION_SETTINGS, type DecisionSettings } from './decisions.js';
 import { DEFAULT_MEMBER_SETTINGS, type MemberSettings } from './members.js';
 import { DEFAULT_PRINT_DESIGN_SETTINGS, type PrintDesignSettings } from './print-designs.js';
+import { DEFAULT_MEDIA_STUDIO_SETTINGS, type MediaStudioSettings } from './media-studio.js';
 import { DEFAULT_LIBRARY_SETTINGS, type LibrarySettings } from './library.js';
 import { DEFAULT_RECEPTION_SETTINGS, type ReceptionSettings } from './reception.js';
 import { DEFAULT_EXPENSES_SETTINGS, type ExpensesSettings } from './expenses.js';
@@ -356,6 +357,8 @@ export interface TenantSettings {
   members: MemberSettings;
   /** 販促物の作成（内蔵の拡張。第41章） */
   printDesigns: PrintDesignSettings;
+  /** 画像と動画の作成（内蔵の拡張。仕様書 第64章）。入り切りと、月に描ける絵の数。 */
+  mediaStudio: MediaStudioSettings;
   /** 資料（内蔵の拡張。仕様書 第44章）。既定は切り。 */
   library: LibrarySettings;
   /** サイトの更新（内蔵の拡張。仕様書 第45章）。既定は切り。 */
@@ -466,6 +469,7 @@ export const DEFAULT_TENANT_SETTINGS: TenantSettings = {
   // 会員とポイントは既定で切り（第40.2節）
   members: DEFAULT_MEMBER_SETTINGS,
   printDesigns: DEFAULT_PRINT_DESIGN_SETTINGS,
+  mediaStudio: DEFAULT_MEDIA_STUDIO_SETTINGS,
   library: DEFAULT_LIBRARY_SETTINGS,
   siteUpdates: DEFAULT_SITE_UPDATES_SETTINGS,
   reception: DEFAULT_RECEPTION_SETTINGS,

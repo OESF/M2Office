@@ -53,5 +53,5 @@ export function pieChartSvg(values: number[], colors: SlideRgb[], gap: SlideRgb 
  * @returns PNG のバイト列
  */
 export function pieChartPng(values: number[], colors: SlideRgb[], gap?: SlideRgb): Uint8Array {
-  return new Uint8Array(new Resvg(pieChartSvg(values, colors, gap), { fitTo: { mode: 'width', value: SIZE } }).render().asPng());
+  return new Uint8Array(new Resvg(pieChartSvg(values, colors, gap), { fitTo: { mode: 'width', value: SIZE }, font: { loadSystemFonts: false } }).render().asPng());
 }

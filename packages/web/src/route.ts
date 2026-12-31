@@ -59,6 +59,7 @@ export type Route =
   | { kind: 'members'; memberId: string | null }
   /** 販促物の作成（仕様書 第41章）。`designId` があれば 1 つ。 */
   | { kind: 'printDesigns'; designId: string | null }
+  | { kind: 'media'; workId: string | null }
   | { kind: 'library'; itemId: string | null }
   /** メール（仕様書 第9.5.1.1節）。`threadId` があれば 1 件を開く。 */
   | { kind: 'mail'; threadId: string | null }
@@ -151,6 +152,7 @@ export function parseRoute(pathname: string): Route {
     case 'members': return second === undefined ? { kind: 'members', memberId: null } : id(second) ? { kind: 'members', memberId: id(second) } : { kind: 'unknown' };
     case 'library': return second === undefined ? { kind: 'library', itemId: null } : id(second) ? { kind: 'library', itemId: id(second) } : { kind: 'unknown' };
     case 'mail': return second === undefined ? { kind: 'mail', threadId: null } : id(second) ? { kind: 'mail', threadId: id(second) } : { kind: 'unknown' };
+    case 'media': return second === undefined ? { kind: 'media', workId: null } : id(second) ? { kind: 'media', workId: id(second) } : { kind: 'unknown' };
     case 'print-designs': return second === undefined ? { kind: 'printDesigns', designId: null } : id(second) ? { kind: 'printDesigns', designId: id(second) } : { kind: 'unknown' };
     case 'web-review': return second === undefined ? { kind: 'webReview', month: null } : /^\d{4}-(0[1-9]|1[0-2])$/.test(second) ? { kind: 'webReview', month: second } : { kind: 'unknown' };
     case 'columns': return second === undefined ? { kind: 'columns', columnId: null } : id(second) ? { kind: 'columns', columnId: id(second) } : { kind: 'unknown' };
@@ -192,6 +194,7 @@ export function routePath(route: Route): string {
     case 'members': return route.memberId ? `/members/${enc(route.memberId)}` : '/members';
     case 'library': return route.itemId ? `/library/${enc(route.itemId)}` : '/library';
     case 'mail': return route.threadId ? `/mail/${enc(route.threadId)}` : '/mail';
+    case 'media': return route.workId ? `/media/${enc(route.workId)}` : '/media';
     case 'printDesigns': return route.designId ? `/print-designs/${enc(route.designId)}` : '/print-designs';
     case 'webReview': return route.month ? `/web-review/${enc(route.month)}` : '/web-review';
     case 'extApp': return `/x/${enc(route.extensionId)}${route.table ? `/${enc(route.table)}${route.recordId ? `/${enc(route.recordId)}` : ''}` : ''}`;

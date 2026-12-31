@@ -137,6 +137,8 @@ export interface AssetUpload {
   caption?: string | null;
   /** ナレーション付きの動画か（スケジュールに足すとはじめから音あり。第32.18.6節 段 3）。 */
   narration?: boolean;
+  /** 生成 AI の絵を使ったものか（素材に「AI で作った」印を付ける。第64.11節）。 */
+  aiMade?: boolean;
 }
 
 /** 再生のページに渡す素材（中身の場所は ID で引く）。 */
@@ -436,7 +438,7 @@ export class SignageService {
     }
     // 字幕は動画だけ（2 行・80 字まで）
     const caption = kind === 'video' && up.caption ? up.caption.split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 2).join('\n').slice(0, 80) || null : null;
-    await this.deps.store.insertAsset(tenantId, { id, kind, name, mime, bytes: up.bytes, sha256: up.sha256, width, height, durationMs, thumbnail: thumb, caption, narration: kind === 'video' && up.narration === true }, userId);
+    await this.deps.store.insertAsset(tenantId, { id, kind, name, mime, bytes: up.bytes, sha256: up.sha256, width, height, durationMs, thumbnail: thumb, caption, narration: kind === 'video' && up.narration === true, aiMade: up.aiMade === true }, userId);
     await this.audit(tenantId, userId, 'signage.asset.add', id, { name, kind, bytes: up.bytes, sha256: up.sha256 });
     return { asset: (await this.deps.store.getAsset(tenantId, id))!, existing: false };
   }
@@ -696,6 +698,37 @@ export class SignageService {
       ok = ok && done;
     }
     return ok;
+  }
+
+  /**
+   * 素材を、画面のいつもの流れとすべての時間帯の流れの最後に足す（画像と動画の作成。第64.11節）。もう入っている流れには足さない。
+   *
+   * @param replace 入れ替える前の素材。どれかの流れに入っていれば、入っている所だけを同じ場所で替える（秒数と「止めている」は引き継ぐ）
+   * @returns 足せなかった理由。足せたか、もう流していれば `null`
+   */
+  async putInFlows(tenantId: string, userId: string, screenId: string, assetId: string, replace: string | null = null): Promise<{ error: string } | null> {
+    const first = await this.flow(tenantId, screenId);
+    if (!first) return { error: '画面が見つかりません' };
+    const bands = [null, ...first.bands.map((b) => b.id)];
+    const has = async (id: string) => (await this.deps.store.listAllEntries(tenantId, screenId)).some((e) => e.assetId === id);
+    const swap = replace !== null && replace !== assetId && await has(replace) ? replace : null;
+    for (const band of bands) {
+      let problem: { error: string } | null = null;
+      // ほかの人が同時に直していたら、1 回だけ読み直す
+      for (let i = 0; i < 2; i += 1) {
+        const f = await this.flow(tenantId, screenId, band);
+        if (!f) break;
+        const next = swap
+          ? f.entries.map((e) => (e.assetId === swap ? { ...e, assetId } : e))
+          : f.entries.some((e) => e.assetId === assetId) ? f.entries : [...f.entries, { assetId, seconds: null }];
+        if (next === f.entries || (swap && !f.entries.some((e) => e.assetId === swap))) { problem = null; break; }
+        const r = await this.replaceFlow(tenantId, userId, screenId, next, f.version, band);
+        problem = 'error' in r ? { error: r.error } : null;
+        if (!problem) break;
+      }
+      if (problem) return problem;
+    }
+    return null;
   }
 
   /** 画面の鍵から画面を引く（再生のページ）。外した画面・違う会社の鍵は `null`。 */

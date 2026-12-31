@@ -12,7 +12,7 @@ import { LawGapNote } from './law-gap.js';
 import { SalesDocs } from './SalesDocs.js';
 import { QUOTE_AGENT_ID, QuoteList } from './quotes.js';
 import { DOCUMENT_AGENT_ID, RECORDING_AGENT_ID, SHEET_AGENT_ID, SLIDES_AGENT_ID, SlideDeckList } from './slide-decks.js';
-import { LIBRARY_EXTENSION_ID, SITE_UPDATES_EXTENSION_ID, CARDS_EXTENSION_ID, HR_EXTENSION_ID, INVENTORY_EXTENSION_ID, SIGNAGE_EXTENSION_ID, WEB_COLUMNS_EXTENSION_ID, INQUIRIES_EXTENSION_ID, COMPETITORS_EXTENSION_ID, ANNOUNCEMENTS_EXTENSION_ID, CONTRACTS_EXTENSION_ID, SALES_DOCS_EXTENSION_ID, RESERVATIONS_EXTENSION_ID, SUBSIDIES_EXTENSION_ID, DECISIONS_EXTENSION_ID, MEMBERS_EXTENSION_ID, PRINT_DESIGNS_EXTENSION_ID, WEB_REVIEW_EXTENSION_ID, RECEPTION_EXTENSION_ID, EXPENSES_EXTENSION_ID, ACCOUNTING_EXTENSION_ID, SOLE_ACCOUNTING_EXTENSION_ID, CRM_EXTENSION_ID, PROJECTS_EXTENSION_ID, ACCOUNTING_NAME, SOLE_ACCOUNTING_NAME, SECRETARY_FILES_MAX, SECRETARY_MESSAGE_MAX, MAIL_MENU_ID, isCrewIcon, readingSideOf, roleLabel, showsCaptions, type Notification, type UserSettings } from '@m2office/shared';
+import { LIBRARY_EXTENSION_ID, SITE_UPDATES_EXTENSION_ID, CARDS_EXTENSION_ID, HR_EXTENSION_ID, INVENTORY_EXTENSION_ID, SIGNAGE_EXTENSION_ID, WEB_COLUMNS_EXTENSION_ID, INQUIRIES_EXTENSION_ID, COMPETITORS_EXTENSION_ID, ANNOUNCEMENTS_EXTENSION_ID, CONTRACTS_EXTENSION_ID, SALES_DOCS_EXTENSION_ID, RESERVATIONS_EXTENSION_ID, SUBSIDIES_EXTENSION_ID, DECISIONS_EXTENSION_ID, MEMBERS_EXTENSION_ID, PRINT_DESIGNS_EXTENSION_ID, MEDIA_STUDIO_EXTENSION_ID, WEB_REVIEW_EXTENSION_ID, RECEPTION_EXTENSION_ID, EXPENSES_EXTENSION_ID, ACCOUNTING_EXTENSION_ID, SOLE_ACCOUNTING_EXTENSION_ID, CRM_EXTENSION_ID, PROJECTS_EXTENSION_ID, ACCOUNTING_NAME, SOLE_ACCOUNTING_NAME, SECRETARY_FILES_MAX, SECRETARY_MESSAGE_MAX, MAIL_MENU_ID, isCrewIcon, readingSideOf, roleLabel, showsCaptions, type Notification, type UserSettings } from '@m2office/shared';
 import {
   addCategory, assignCategory, checkCategoryName, groupMenu, removeCategory, swapCategories, togglePinned, type MenuSection,
 } from './menu.js';
@@ -60,6 +60,7 @@ import { Subsidies } from './Subsidies.js';
 import { SiteUpdates } from './SiteUpdates.js';
 import { Decisions } from './Decisions.js';
 import { PrintDesigns } from './PrintDesigns.js';
+import { MediaStudio } from './MediaStudio.js';
 import { Library } from './Library.js';
 import { Members } from './Members.js';
 import { ExtensionApp } from './ExtensionApps.js';
@@ -171,6 +172,7 @@ type View =
   | { kind: 'decisions'; decisionId: string | null }
   | { kind: 'members'; memberId: string | null }
   | { kind: 'printDesigns'; designId: string | null }
+  | { kind: 'media'; workId: string | null }
   | { kind: 'library'; itemId: string | null }
   | { kind: 'mail'; threadId: string | null }
   | { kind: 'webReview'; month: string | null }
@@ -197,6 +199,7 @@ function viewPath(v: View): string {
     case 'library': return routePath({ kind: 'library', itemId: v.itemId });
     case 'mail': return routePath({ kind: 'mail', threadId: v.threadId });
     case 'printDesigns': return routePath({ kind: 'printDesigns', designId: v.designId });
+    case 'media': return routePath({ kind: 'media', workId: v.workId });
     case 'webReview': return routePath({ kind: 'webReview', month: v.month });
     case 'decisions': return routePath({ kind: 'decisions', decisionId: v.decisionId });
     case 'expenses': return routePath({ kind: 'expenses', tab: v.tab });
@@ -236,6 +239,7 @@ function viewOf(r: Route): View | null {
     case 'library': return { kind: 'library', itemId: r.itemId };
     case 'mail': return { kind: 'mail', threadId: r.threadId };
     case 'printDesigns': return { kind: 'printDesigns', designId: r.designId };
+    case 'media': return { kind: 'media', workId: r.workId };
     case 'webReview': return { kind: 'webReview', month: r.month };
     case 'decisions': return { kind: 'decisions', decisionId: r.decisionId };
     case 'expenses': return { kind: 'expenses', tab: r.tab };
@@ -453,6 +457,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
   const subsidyChangeKey = history.filter((h) => h.job?.agentId?.startsWith('subsidies:') && ['completed', 'failed'].includes(h.run.status)).map((h) => `${h.run.id}:${h.run.status}`).join(',');
   // 秘書が会員のポイントや特典を直したら、会員の画面を読み直す
   const libraryChangeKey = history.filter((h) => h.job?.agentId?.startsWith('library:') && ['completed', 'failed'].includes(h.run.status)).map((h) => `${h.run.id}:${h.run.status}`).join(',');
+  const mediaChangeKey = history.filter((h) => h.job?.agentId?.startsWith('media-studio:') && ['completed', 'failed'].includes(h.run.status)).map((h) => `${h.run.id}:${h.run.status}`).join(',');
   const printChangeKey = history.filter((h) => h.job?.agentId?.startsWith('print-designs:') && ['completed', 'failed'].includes(h.run.status)).map((h) => `${h.run.id}:${h.run.status}`).join(',');
   // 宣言で作る拡張機能の画面は、秘書や業務が動き終えたら読み直す（記録を足した・拡張機能を作った・直したかもしれない）
   const doneKey = history.filter((h) => ['completed', 'failed'].includes(h.run.status)).slice(0, 5).map((h) => `${h.run.id}:${h.run.status}`).join(',');
@@ -588,6 +593,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
     // ナレッジの整理（仕様書 第44章）。会社で入れていて利用範囲の人にだけ出す
     ...(me.library ? [{ id: LIBRARY_EXTENSION_ID, name: 'ナレッジの整理', description: 'メールの添付や PC のファイルを集め、AI が整理してつながる知識にする', icon: 'folder' as IconName, agent: null }] : []),
     // 販促物の作成（仕様書 第41章）。会社で入れていて利用範囲の人にだけ出す
+    ...(me.mediaStudio ? [{ id: MEDIA_STUDIO_EXTENSION_ID, name: '画像と動画の作成', description: '画面に映す画像を、頼むだけで作ってサイネージに送る', icon: 'slides' as IconName, agent: null }] : []),
     ...(me.printDesigns ? [{ id: PRINT_DESIGNS_EXTENSION_ID, name: '販促物の作成', description: 'ポップ・チラシ・パンフレット・案内・ポスターを、頼むだけで作る', icon: 'slides' as IconName, agent: null }] : []),
     ...(me.decisions ? [{ id: DECISIONS_EXTENSION_ID, name: '意思決定支援', description: '経営の判断について、慎重と推進の AI が社内の材料で討論し、見立てと論点を報告する', icon: 'report' as IconName, agent: null }] : []),
     // サイトの更新（仕様書 第45章）。会社で入れていて利用範囲の人にだけ出す
@@ -640,6 +646,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
                   : m.id === DECISIONS_EXTENSION_ID ? setView({ kind: 'decisions', decisionId: null })
                   : m.id === MEMBERS_EXTENSION_ID ? setView({ kind: 'members', memberId: null })
                   : m.id === PRINT_DESIGNS_EXTENSION_ID ? setView({ kind: 'printDesigns', designId: null })
+                  : m.id === MEDIA_STUDIO_EXTENSION_ID ? setView({ kind: 'media', workId: null })
                   : m.id === LIBRARY_EXTENSION_ID ? setView({ kind: 'library', itemId: null })
                   : m.id === WEB_REVIEW_EXTENSION_ID ? setView({ kind: 'webReview', month: null }) : setView({ kind: 'cards', contactId: null }));
   const isOpen = (m: MenuItem) => (m.agent ? view.kind === 'agent' && view.agent.id === m.id
@@ -647,7 +654,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
     : m.id === MAIL_MENU_ID ? view.kind === 'mail'
     : m.id === INVENTORY_EXTENSION_ID ? view.kind === 'inventory' : m.id === HR_EXTENSION_ID ? view.kind === 'hr'
       : m.id === SIGNAGE_EXTENSION_ID ? view.kind === 'signage' : m.id === WEB_COLUMNS_EXTENSION_ID ? view.kind === 'columns'
-        : m.id === ACCOUNTING_EXTENSION_ID ? view.kind === 'accounting' : m.id === SOLE_ACCOUNTING_EXTENSION_ID ? view.kind === 'soleAccounting' : m.id === INQUIRIES_EXTENSION_ID ? view.kind === 'inquiries' : m.id === COMPETITORS_EXTENSION_ID ? view.kind === 'competitors' : m.id === ANNOUNCEMENTS_EXTENSION_ID ? view.kind === 'announcements' : m.id === CONTRACTS_EXTENSION_ID ? view.kind === 'contracts' : m.id === SALES_DOCS_EXTENSION_ID ? view.kind === 'sales' : m.id === RESERVATIONS_EXTENSION_ID ? view.kind === 'reservations' : m.id === RECEPTION_EXTENSION_ID ? view.kind === 'reception' : m.id === EXPENSES_EXTENSION_ID ? view.kind === 'expenses' : m.id === CRM_EXTENSION_ID ? view.kind === 'crm' : m.id === PROJECTS_EXTENSION_ID ? view.kind === 'projects' : m.id === SUBSIDIES_EXTENSION_ID ? view.kind === 'subsidies' : m.id === SITE_UPDATES_EXTENSION_ID ? view.kind === 'siteUpdates' : m.id === DECISIONS_EXTENSION_ID ? view.kind === 'decisions' : m.id === MEMBERS_EXTENSION_ID ? view.kind === 'members' : m.id === PRINT_DESIGNS_EXTENSION_ID ? view.kind === 'printDesigns' : m.id === LIBRARY_EXTENSION_ID ? view.kind === 'library' : m.id === WEB_REVIEW_EXTENSION_ID ? view.kind === 'webReview' : view.kind === 'cards');
+        : m.id === MEDIA_STUDIO_EXTENSION_ID ? view.kind === 'media' : m.id === ACCOUNTING_EXTENSION_ID ? view.kind === 'accounting' : m.id === SOLE_ACCOUNTING_EXTENSION_ID ? view.kind === 'soleAccounting' : m.id === INQUIRIES_EXTENSION_ID ? view.kind === 'inquiries' : m.id === COMPETITORS_EXTENSION_ID ? view.kind === 'competitors' : m.id === ANNOUNCEMENTS_EXTENSION_ID ? view.kind === 'announcements' : m.id === CONTRACTS_EXTENSION_ID ? view.kind === 'contracts' : m.id === SALES_DOCS_EXTENSION_ID ? view.kind === 'sales' : m.id === RESERVATIONS_EXTENSION_ID ? view.kind === 'reservations' : m.id === RECEPTION_EXTENSION_ID ? view.kind === 'reception' : m.id === EXPENSES_EXTENSION_ID ? view.kind === 'expenses' : m.id === CRM_EXTENSION_ID ? view.kind === 'crm' : m.id === PROJECTS_EXTENSION_ID ? view.kind === 'projects' : m.id === SUBSIDIES_EXTENSION_ID ? view.kind === 'subsidies' : m.id === SITE_UPDATES_EXTENSION_ID ? view.kind === 'siteUpdates' : m.id === DECISIONS_EXTENSION_ID ? view.kind === 'decisions' : m.id === MEMBERS_EXTENSION_ID ? view.kind === 'members' : m.id === PRINT_DESIGNS_EXTENSION_ID ? view.kind === 'printDesigns' : m.id === LIBRARY_EXTENSION_ID ? view.kind === 'library' : m.id === WEB_REVIEW_EXTENSION_ID ? view.kind === 'webReview' : view.kind === 'cards');
   // ピン止めとカテゴリーは個人設定（メニュー）に保存し、端末をまたいで同じにする。保存に失敗したら読み直す
   const saveMenu = (saved: UserSettings['menu']) => {
     setMenu(saved);
@@ -1054,6 +1061,12 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
               <Library itemId={view.itemId} onOpen={(itemId) => setView({ kind: 'library', itemId })} changeKey={libraryChangeKey} />
             </>
           )}
+          {view.kind === 'media' && (
+            <>
+              <ViewTitle>画像と動画の作成 <HelpTip article="start-media-studio">サイネージに映す画像を、頼むだけで作ります。字は M2Office が組み、絵は AI が描くか、渡した写真を使います。</HelpTip></ViewTitle>
+              <MediaStudio workId={view.workId} onOpen={(workId) => setView({ kind: 'media', workId })} changeKey={mediaChangeKey} />
+            </>
+          )}
           {view.kind === 'printDesigns' && (
             <>
               <ViewTitle>販促物の作成 <HelpTip article="start-print-designs">ポップ・チラシ・パンフレット・案内・ポスター・ショップカードの案を 3 つ作り、頼みのとおりに直します。印刷用の PDF と画像を書き出します。</HelpTip></ViewTitle>
@@ -1176,7 +1189,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
           {view.kind === 'signage' && (
             <>
               <ViewTitle>サイネージ <HelpTip article="start-signage">店頭や待合の画面に、画像と動画を繰り返し流します。</HelpTip></ViewTitle>
-              <Signage />
+              <Signage {...(me.mediaStudio ? { onMakeImage: () => setView({ kind: 'media', workId: null }) } : {})} />
             </>
           )}
           {view.kind === 'attendance' && (
@@ -1386,6 +1399,7 @@ function screenOf(v: View): SecretaryScreen {
       case 'decisions': return v.decisionId ? { kind: 'decision', id: v.decisionId } : null;
       case 'members': return v.memberId ? { kind: 'member', id: v.memberId } : null;
       case 'printDesigns': return v.designId ? { kind: 'printDesign', id: v.designId } : null;
+      case 'media': return v.workId ? { kind: 'mediaWork', id: v.workId } : null;
       case 'help': return v.articleId ? { kind: 'help', id: v.articleId } : null;
       default: return null;
     }
@@ -1426,6 +1440,7 @@ const VIEW_LABELS: Record<string, string> = {
   decisions: '意思決定支援',
   members: '会員',
   printDesigns: '販促物の作成',
+  media: '画像と動画の作成',
   library: 'ナレッジの整理',
   webReview: 'Webの分析',
   settings: '個人設定',

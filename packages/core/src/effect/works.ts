@@ -79,6 +79,7 @@ export const EFFECT_WORKS: Readonly<Record<string, EffectWork>> = {
   'announcements:draft': w('出す先ごとに、長さと書き方を変えて文を書く', 40, 10),
   'announcements:publish': w('Web サイト・LINE・サイネージに、1 つずつ載せる', 22, 2),
   'print-designs:desk': w('チラシやポップの案を考え、文と画像を並べて作る', 80, 20),
+  'media-studio:desk': w('画面に映す画像の素材を探し、字を入れて画面に登録する', 45, 5),
   'site-updates:edit': w('直すページを探し、文を書き直して見比べる', 20, 5),
   'site-updates:apply': w('WordPress を開いてページを直し、表示を確かめる', 6, 1),
   // Web と競合の分析

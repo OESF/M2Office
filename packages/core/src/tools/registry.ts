@@ -32,6 +32,7 @@ import type { SubsidyToolContext } from '../subsidies/tools.js';
 import type { DecisionToolContext } from '../decisions/tools.js';
 import type { MemberToolContext } from '../members/tools.js';
 import type { PrintDesignToolContext } from '../print-designs/tools.js';
+import type { MediaStudioToolContext } from '../media-studio/tools.js';
 import type { LibraryToolContext } from '../library/tools.js';
 import type { ReceptionToolContext } from '../reception/tools.js';
 import type { ExpenseToolContext } from '../expenses/tools.js';
@@ -228,6 +229,8 @@ export interface ToolContext {
   deliveries?: DeliveryToolContext;
   /** 販促物の作成（内蔵の拡張。仕様書 第41章）。使えるかどうかは、ツールが呼ぶたびに確かめる。 */
   printDesigns?: PrintDesignToolContext;
+  /** 画像と動画の作成（内蔵の拡張。仕様書 第64章）。使えるかどうかは、ツールが呼ぶたびに確かめる。 */
+  mediaStudio?: MediaStudioToolContext;
   /** 資料（内蔵の拡張。仕様書 第44章）。使えるかどうかは、ツールが呼ぶたびに確かめる。 */
   library?: LibraryToolContext;
   /** AI の受付（内蔵の拡張。仕様書 第56章）。使えるかどうかは、処理が呼ぶたびに確かめる。 */

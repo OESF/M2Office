@@ -24,7 +24,7 @@ import {
   alwaysRequiresApproval, canDecide, canUseAgent, writeInternalNeedsApproval,
   answerTagsToMarkdown, briefKindOf, omittedSections, tidyBrief, type AutomationPolicy, type TenantSettings, type WritingStyle,
   type AgentDefinition, type AgentStep, type ApprovalStep, type Approval, type Job, type Run,
-  type RunStep, type Step, type ContactScope, type InventorySettings, type WebColumnSettings, type InquirySettings, type CompetitorSettings, type AnnouncementSettings, type WebReviewSettings, type ContractSettings, type SalesDocsSettings, type TaxRateEntry, type SubsidySettings, type DecisionSettings, type MemberSettings, type PrintDesignSettings, type LibrarySettings, type ReservationSettings, type SiteUpdatesSettings,
+  type RunStep, type Step, type ContactScope, type InventorySettings, type WebColumnSettings, type InquirySettings, type CompetitorSettings, type AnnouncementSettings, type WebReviewSettings, type ContractSettings, type SalesDocsSettings, type TaxRateEntry, type SubsidySettings, type DecisionSettings, type MemberSettings, type PrintDesignSettings, type MediaStudioSettings, type LibrarySettings, type ReservationSettings, type SiteUpdatesSettings,
 } from '@m2office/shared';
 import type { Repository } from '../repository/types.js';
 import type { LlmMessage, LlmProvider, LlmResponse } from '../llm/provider.js';
@@ -84,6 +84,7 @@ import type { DecisionService } from '../decisions/service.js';
 import type { MemberService } from '../members/service.js';
 import type { DeliveryService } from '../deliveries/service.js';
 import type { PrintDesignService } from '../print-designs/service.js';
+import type { MediaStudioService } from '../media-studio/service.js';
 import type { LibraryService } from '../library/service.js';
 import type { ReceptionService } from '../reception/service.js';
 import type { ExpenseService } from '../expenses/service.js';
@@ -330,6 +331,11 @@ export interface RunEngineDeps {
   printDesigns?: {
     service: PrintDesignService;
     access(tenantId: string, userId: string): Promise<PrintDesignSettings | null>;
+  };
+  /** 画像と動画の作成（内蔵の拡張。仕様書 第64章）。ツールに渡す。 */
+  mediaStudio?: {
+    service: MediaStudioService;
+    access(tenantId: string, userId: string): Promise<MediaStudioSettings | null>;
   };
   /** 資料（内蔵の拡張。仕様書 第44章）。ツールに渡し、終わった実行の成果物を依頼した本人の資料に載せる（第44.3節）。 */
   library?: {
@@ -2134,6 +2140,9 @@ export class RunEngine {
       } : {}),
       ...(this.deps.printDesigns ? {
         printDesigns: { service: this.deps.printDesigns.service, access: () => this.deps.printDesigns!.access(run.tenantId, requestedBy) },
+      } : {}),
+      ...(this.deps.mediaStudio ? {
+        mediaStudio: { service: this.deps.mediaStudio.service, access: () => this.deps.mediaStudio!.access(run.tenantId, requestedBy) },
       } : {}),
       // 予約（第37.18節。会議と一緒に会議室を取る）
       ...(this.deps.reservations ? {

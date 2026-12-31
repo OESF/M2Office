@@ -17,7 +17,7 @@ import { randomUUID } from 'node:crypto';
 import { bodyLimit } from 'hono/body-limit';
 import { Hono, type Context } from 'hono';
 import { SOLE_ACCOUNTING_EXTENSION_ID, maskClientId,
-  CARDS_EXTENSION_ID, HR_EXTENSION_ID, INVENTORY_EXTENSION_ID, INVENTORY_FEATURES, SIGNAGE_EXTENSION_ID, SIGNAGE_JINGLES, WEB_COLUMNS_EXTENSION_ID, INQUIRIES_EXTENSION_ID, COMPETITORS_EXTENSION_ID, ANNOUNCEMENTS_EXTENSION_ID, WEB_REVIEW_EXTENSION_ID, CONTRACTS_EXTENSION_ID, SALES_DOCS_EXTENSION_ID, CRM_EXTENSION_ID, DECISIONS_EXTENSION_ID, SUBSIDIES_EXTENSION_ID, SITE_UPDATES_EXTENSION_ID, MEMBERS_EXTENSION_ID, WEB_REVIEW_SCOPES, COLUMN_INDUSTRIES, type WebColumnSettings, type HrSettings, type InventorySettings, type RiskLevel, type SignageSettings,
+  CARDS_EXTENSION_ID, HR_EXTENSION_ID, INVENTORY_EXTENSION_ID, INVENTORY_FEATURES, SIGNAGE_EXTENSION_ID, SIGNAGE_JINGLES, WEB_COLUMNS_EXTENSION_ID, INQUIRIES_EXTENSION_ID, COMPETITORS_EXTENSION_ID, ANNOUNCEMENTS_EXTENSION_ID, WEB_REVIEW_EXTENSION_ID, CONTRACTS_EXTENSION_ID, SALES_DOCS_EXTENSION_ID, CRM_EXTENSION_ID, DECISIONS_EXTENSION_ID, MEDIA_STUDIO_EXTENSION_ID, MEDIA_LIMITS, SUBSIDIES_EXTENSION_ID, SITE_UPDATES_EXTENSION_ID, MEMBERS_EXTENSION_ID, WEB_REVIEW_SCOPES, COLUMN_INDUSTRIES, type WebColumnSettings, type HrSettings, type InventorySettings, type RiskLevel, type SignageSettings,
 } from '@m2office/shared';
 import { type BookingSourceRecord, type ReimportLoss,
   builtinSection, decodeFiles, isBuiltExtension, isDemoTenantId, unpackExtension, EXTENSION_FILE_MAX_BYTES, type AdaptSignals, type ExtensionFiles,
@@ -208,6 +208,8 @@ export function extensionsRoute(deps: AppDeps) {
         // 補助金・助成金の案内: 会社の関心と業種（第39.3節）
         // 会員とポイント: 来店のポイント・購入の率・有効期限・LINE の会員証（第40.4節）
         ...(e.pkg.manifest.id === MEMBERS_EXTENSION_ID ? { members: settings.members } : {}),
+        // 画像と動画の作成: 月に描ける絵の数（第64.10節）
+        ...(e.pkg.manifest.id === MEDIA_STUDIO_EXTENSION_ID ? { mediaStudio: { monthlyImages: settings.mediaStudio.monthlyImages } } : {}),
         ...(e.pkg.manifest.id === SUBSIDIES_EXTENSION_ID ? { subsidies: { interest: settings.subsidies.interest, industry: settings.subsidies.industry, profile: settings.subsidies.profile } } : {}),
       })),
     });
@@ -1367,6 +1369,22 @@ export function extensionsRoute(deps: AppDeps) {
     await deps.repo.appendAudit({
       id: randomUUID(), tenantId: tenant.id, actorType: 'user', actorId: user.id, action: 'extension.settings', targetType: 'extension', targetId: DECISIONS_EXTENSION_ID,
       detail: { publicData: body.publicData }, occurredAt: new Date().toISOString(),
+    });
+    return c.json({ ok: true });
+  });
+
+  /** 画像と動画の作成で、月に描ける絵の数を変える（管理者だけ。第64.10節）。 */
+  app.put(`/${MEDIA_STUDIO_EXTENSION_ID}/settings`, async (c) => {
+    const { tenant, user } = c.get('ctx');
+    const { monthlyImages } = await c.req.json<{ monthlyImages?: unknown }>().catch(() => ({} as { monthlyImages?: unknown }));
+    if (!Number.isInteger(monthlyImages) || (monthlyImages as number) < 0 || (monthlyImages as number) > MEDIA_LIMITS.monthlyImagesMax) {
+      return c.json({ error: `monthlyImages は 0 から ${MEDIA_LIMITS.monthlyImagesMax} までの整数にしてください` }, 400);
+    }
+    const { mediaStudio } = await deps.repo.getTenantSettings(tenant.id);
+    await deps.repo.saveTenantSettings(tenant.id, 'mediaStudio', { ...mediaStudio, monthlyImages: monthlyImages as number }, user.id);
+    await deps.repo.appendAudit({
+      id: randomUUID(), tenantId: tenant.id, actorType: 'user', actorId: user.id, action: 'extension.settings', targetType: 'extension', targetId: MEDIA_STUDIO_EXTENSION_ID,
+      detail: { monthlyImages }, occurredAt: new Date().toISOString(),
     });
     return c.json({ ok: true });
   });

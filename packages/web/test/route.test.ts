@@ -19,6 +19,8 @@ test('ワークスペースの画面と URL は行き来できる', () => {
     ['/notifications', { kind: 'notifications' }],
     ['/schedules', { kind: 'schedules' }],
     ['/inventory', { kind: 'inventory', itemId: null }],
+    ['/media', { kind: 'media', workId: null }],
+    ['/media/mdw-3c982953-a432-4011-bc8b-469c0f991e15', { kind: 'media', workId: 'mdw-3c982953-a432-4011-bc8b-469c0f991e15' }],
     ['/inventory/3c982953-a432-4011-bc8b-469c0f991e15', { kind: 'inventory', itemId: '3c982953-a432-4011-bc8b-469c0f991e15' }],
     ['/accounting', { kind: 'accounting', tab: null }],
     ['/accounting/close', { kind: 'accounting', tab: 'close' }],

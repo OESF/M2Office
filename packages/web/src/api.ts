@@ -18,7 +18,7 @@ import type { BkSoleAnswers, BkSoleChecks, BkSoleStatementView } from '@m2office
 import type { Project, ProjectAlert, ProjectCalendarChoice, ProjectEvent, ProjectForEmployee, ProjectImpact, ProjectLink, ProjectLinkedInfo, ProjectMember, ProjectPartner, ProjectStatus, ProjectTask, ProjectTaskRef, ProjectTaskStatus, ProjectVisibility } from '@m2office/shared';
 import type { AnyCompanyRuleKind, CompanyRuleAnswer, CompanyRuleDocKind, CompanyRuleDraftView, CompanyRuleReading, CompanyRulesOverview, RuleTermsCheck, WorkRulesForm } from '@m2office/shared';
 import type { ExportExternalView, ExportOptionsView, ExportRequest, ExportResultView, ExportSourceKind } from '@m2office/shared';
-import type { RuntimeEnvironment, RuntimeNetTotal, RuntimeSampleDays, RuntimeSamplePoint, RunQueueReport, NodeSecurityNotice, DeliveryView, DataRecipient, InventoryMarketCheck, InventoryUsageRow, InventoryWeeklyUsage, CardCorners, CardEnglish, LibraryFacets, LibraryItem, LibraryGraph, LibraryItemPage, LibraryItemView, LibraryMailState, LibraryProgress, LibraryShareScope, PrintDesign, PrintDesignDetailView, PrintKind, PrintSize, PrintState,
+import type { RuntimeEnvironment, RuntimeNetTotal, RuntimeSampleDays, RuntimeSamplePoint, RunQueueReport, NodeSecurityNotice, DeliveryView, DataRecipient, InventoryMarketCheck, InventoryUsageRow, InventoryWeeklyUsage, CardCorners, CardEnglish, LibraryFacets, LibraryItem, LibraryGraph, LibraryItemPage, LibraryItemView, LibraryMailState, LibraryProgress, LibraryShareScope, MediaScreen, MediaSide, MediaText, MediaVersion, MediaWork, MediaWorkDetail, PrintDesign, PrintDesignDetailView, PrintKind, PrintSize, PrintState,
   Approval, Artifact, Brief, InventoryOrder, Notification, Run, RunStep, Schedule, ScheduleRule, Tenant,
   TenantSettings, User, UserSettings, CardFields, Contact, ContactChange, ContactScope,
   InventoryItem, InventoryItemKind, InventoryItemView, InventoryLocation, InventoryMove, InventoryMoveKind, InventoryOutPurpose, InventorySettings, InventoryStockRow, InventoryTaxReview,
@@ -754,6 +754,8 @@ export interface Me {
   members?: boolean;
   /** 販促物の作成を使えるか（会社の入り切りと利用範囲。仕様書 第41章）。 */
   printDesigns?: boolean;
+  /** 画像と動画の作成を使えるか（会社の入り切りと利用範囲。仕様書 第64章）。 */
+  mediaStudio?: boolean;
   library?: boolean;
   /** サイトの更新を使えるか（第45章）。 */
   siteUpdates?: boolean;
@@ -1580,6 +1582,8 @@ export interface ExtensionView {
   crm?: { managers: string[]; survey: boolean };
   /** 意思決定支援: 公開の統計とページを使うか（第43.20.9節） */
   decisions?: { publicData: boolean };
+  /** 画像と動画の作成: 月に描ける絵の数（第64.10節）。 */
+  mediaStudio?: { monthlyImages: number };
   /** 補助金・助成金の案内の設定（会社の関心と業種。第39.3節）。補助金・助成金の案内のときだけある。 */
   subsidies?: { interest: string; industry: string; profile: SubsidyProfile | null };
   /** 会員とポイントの設定（第40.4節）。会員とポイントのときだけある。 */
@@ -3169,6 +3173,24 @@ export const api = {
       startThreads: () => call<LibraryMailState & { gmail: boolean }>('/library/mail/threads/start', { method: 'POST', body: '{}' }),
     },
   },
+  /** 画像と動画の作成（仕様書 第64章）。 */
+  media: {
+    /** 一覧（新しく直した順）の 1 ページと、今月描いた絵の数・上限・1 枚の費用の目安。 */
+    list: (offset = 0) => call<{ items: (MediaWork & { version: MediaVersion | null })[]; total: number; usage: { used: number; limit: number; imageJpy: number } }>(`/media${offset ? `?offset=${offset}` : ''}`),
+    /** 1 つと版、送れる画面（サイネージを使えなければ null）。 */
+    get: (id: string) => call<MediaWorkDetail & { screens: MediaScreen[] | null; usage: { used: number; limit: number; imageJpy: number }; admin: boolean }>(`/media/${encodeURIComponent(id)}`),
+    create: (input: { request: string; sides?: MediaSide[]; photoFileId?: string }) => call<MediaWorkDetail>('/media', { method: 'POST', body: JSON.stringify(input) }),
+    /** 会話で直す（新しい版になる）。 */
+    revise: (id: string, instruction: string, photoFileId?: string) => call<MediaWorkDetail>(`/media/${encodeURIComponent(id)}/revise`, { method: 'POST', body: JSON.stringify({ instruction, ...(photoFileId ? { photoFileId } : {}) }) }),
+    /** 字をその場で直す（新しい版になる）。 */
+    editText: (id: string, text: MediaText) => call<MediaWorkDetail>(`/media/${encodeURIComponent(id)}/text`, { method: 'PATCH', body: JSON.stringify(text) }),
+    restore: (id: string, versionId: string) => call<MediaWorkDetail>(`/media/${encodeURIComponent(id)}/restore`, { method: 'POST', body: JSON.stringify({ versionId }) }),
+    rename: (id: string, title: string) => call<{ ok: true }>(`/media/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ title }) }),
+    /** サイネージに送る（`screenIds` が空なら、素材に登録するだけ）。 */
+    send: (id: string, input: { screenIds: string[]; replace: boolean }) => call<{ screens: string[]; problems: string[] }>(`/media/${encodeURIComponent(id)}/signage`, { method: 'POST', body: JSON.stringify(input) }),
+    remove: (id: string) => call<{ ok: true }>(`/media/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    imageUrl: (id: string, versionId: string, side: MediaSide, opts: { small?: boolean } = {}) => `/v1/media/${encodeURIComponent(id)}/versions/${encodeURIComponent(versionId)}/${side}${opts.small ? '?small=1' : ''}`,
+  },
   printDesigns: {
     /** 一覧（新しく直した順。掲示の状態つき）の `offset` から 1 ページ分と、絞ったすべての数・状態ごとの数（第6.8節 原則 u14）、今日と、本人が管理者か。 */
     list: (q: { state?: PrintState; offset?: number } = {}) => {
@@ -4402,6 +4424,8 @@ export const api = {
     /** 営業の責任者を決める（空なら会社の管理者が受け持つ。第60.18.8節）。 */
     setCrmManagers: (managers: string[]) => call<{ ok: true }>('/admin/extensions/crm/settings', { method: 'PUT', body: JSON.stringify({ managers }) }),
     /** 意思決定支援で、公開の統計とページを使うか（仕様書 第43.20.9節）。 */
+    /** 画像と動画の作成で、月に描ける絵の数を変える（仕様書 第64.10節）。 */
+    setMediaMonthlyImages: (monthlyImages: number) => call<{ ok: true }>('/admin/extensions/media-studio/settings', { method: 'PUT', body: JSON.stringify({ monthlyImages }) }),
     setDecisionPublicData: (publicData: boolean) => call<{ ok: true }>('/admin/extensions/decisions/settings', { method: 'PUT', body: JSON.stringify({ publicData }) }),
     /** お客様に満足度を聞くか（第60.19.5節）。 */
     setCrmSurvey: (survey: boolean) => call<{ ok: true }>('/admin/extensions/crm/settings', { method: 'PUT', body: JSON.stringify({ survey }) }),

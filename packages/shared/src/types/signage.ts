@@ -173,6 +173,8 @@ export interface SignageAsset {
   caption: string | null;
   /** ナレーション付きの動画か（コラムのナレーション付きスライド。スケジュールに足すとはじめから音あり。第32.18.6節 段 3、Q-233）。 */
   narration: boolean;
+  /** 生成 AI の絵を使ったものか（画像と動画の作成から送った素材。第64.11節）。 */
+  aiMade: boolean;
   createdAt: string;
 }
 

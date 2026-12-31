@@ -2782,6 +2782,24 @@ fieldset.law-eyes legend { padding: 0 0 4px; }
   .prd-pages.is-large img { max-height: 480px; }
 }
 
+/* 画像と動画の作成（仕様書 第64.15節）。一覧と右の欄は販促物の作成（.prd-*）と同じ */
+.mds-grid { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
+.mds-grid .prd-tile img { aspect-ratio: 16 / 9; }
+.mds-actions { margin-left: auto; align-items: center; }
+.mds-main { grid-template-columns: minmax(0, 3fr) minmax(240px, 1fr); }
+.mds-picture { position: relative; display: flex; justify-content: center; background: var(--neutral-soft); border-radius: 6px; overflow: hidden; }
+.mds-picture img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: contain; }
+.mds-picture.is-portrait img { width: auto; max-width: 100%; height: min(72vh, 720px); aspect-ratio: 9 / 16; }
+.mds-busy { position: absolute; inset: auto 12px 12px; margin: auto; width: fit-content; padding: 6px 12px; border-radius: 999px; background: var(--panel); box-shadow: 0 1px 4px rgba(0, 0, 0, .25); }
+.mds-made { margin: 0; }
+.mds-save { margin-top: 8px; }
+.prd-revise.card { padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+.mds-send { padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+@media (max-width: 760px) {
+  .mds-main { grid-template-columns: 1fr; }
+  .mds-actions { margin-left: 0; }
+}
+
 /* AI の利用の上限に対する使った割合（管理者ページの利用状況。仕様書 第6.6.2節） */
 .meter { height: 8px; background: var(--line); border-radius: 4px; overflow: hidden; margin: calc(8px * var(--space-scale)) 0 calc(12px * var(--space-scale)); }
 .meter > span { display: block; height: 100%; background: var(--accent); }

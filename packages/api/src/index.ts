@@ -54,6 +54,7 @@ import { decisionsRoute } from './routes/decisions.js';
 import { membersRoute } from './routes/members.js';
 import { memberCardRoute } from './routes/member-card.js';
 import { printDesignsRoute } from './routes/print-designs.js';
+import { mediaStudioRoute } from './routes/media-studio.js';
 import { libraryRoute } from './routes/library.js';
 import { receptionRoute, receptionInviteRoute } from './routes/reception.js';
 import { expensesRoute } from './routes/expenses.js';
@@ -327,6 +328,7 @@ app.get('/v1/me', async (c) => {
     members: !!(await deps.members.access(ctx.tenant.id, ctx.user.id)),
     // 販促物の作成を使えるか（会社の入り切りと利用範囲。仕様書 第41章）
     printDesigns: !!(await deps.printDesigns.access(ctx.tenant.id, ctx.user.id)),
+    mediaStudio: !!(await deps.mediaStudio.access(ctx.tenant.id, ctx.user.id)),
     library: !!(await deps.library.access(ctx.tenant.id, ctx.user.id)),
     // サイトの更新を使えるか（会社の入り切りと利用範囲。仕様書 第45章）
     siteUpdates: !!(await deps.siteUpdates.access(ctx.tenant.id, ctx.user.id)),
@@ -403,6 +405,7 @@ app.route('/v1/subsidies', subsidiesRoute(deps));
 app.route('/v1/decisions', decisionsRoute(deps));
 app.route('/v1/members', membersRoute(deps));
 app.route('/v1/print-designs', printDesignsRoute(deps));
+app.route('/v1/media', mediaStudioRoute(deps));
 app.route('/v1/library', libraryRoute(deps));
 app.route('/v1/reception', receptionRoute(deps));
 app.route('/v1/expenses', expensesRoute(deps));

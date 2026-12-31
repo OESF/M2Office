@@ -40,6 +40,7 @@ export * from './types/subsidies.js';
 export * from './types/decisions.js';
 export * from './types/decision-follow.js';
 export * from './types/print-designs.js';
+export * from './types/media-studio.js';
 export * from './types/library.js';
 export * from './types/reception.js';
 export * from './types/expenses.js';

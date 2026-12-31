@@ -31,7 +31,8 @@ export function thumbnailPng(bytes: Uint8Array): Uint8Array | null {
     const h = Math.max(1, Math.round(size.height * s));
     try {
       const png = new Uint8Array(new Resvg(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><image href="${data}" width="${w}" height="${h}" preserveAspectRatio="none"/></svg>`,
-        { fitTo: { mode: 'width', value: w } }).render().asPng());
+        // 字は描かないので、機械に入っている字の形を読ませない（読むと 1 枚に 3 秒ほどかかる）
+        { fitTo: { mode: 'width', value: w }, font: { loadSystemFonts: false } }).render().asPng());
       if (png.length <= SIGNAGE_LIMITS.thumbnailBytes) return png;
     } catch {
       return null;
