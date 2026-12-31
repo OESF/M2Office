@@ -704,9 +704,9 @@ export function stepTextSize(from: TextSize, dir: 1 | -1): TextSize {
 }
 
 /**
- * 項目を使える人を決める、業務の名前（`/v1/me` の項目と同じ名前）。使えない人の設定の画面には、その項目を並べない。
+ * 項目を使える人を決める、業務の名前（`/v1/me` の項目と同じ名前。`accounting` は経理の担当、`books` は帳簿を見られる人）。使えない人の設定の画面には、その項目を並べない。
  */
-export type BriefNeed = 'inventory' | 'hr' | 'accounting' | 'inquiries' | 'subsidies' | 'salesDocs' | 'crm' | 'projects' | 'decisions' | 'cards' | 'webReview';
+export type BriefNeed = 'inventory' | 'hr' | 'accounting' | 'books' | 'inquiries' | 'subsidies' | 'salesDocs' | 'crm' | 'projects' | 'decisions' | 'cards' | 'webReview';
 
 /** ブリーフの、選べる項目 1 つ。 */
 export interface BriefSectionDef<Id extends string> {
@@ -720,7 +720,7 @@ export interface BriefSectionDef<Id extends string> {
 /** 朝のブリーフで外せる項目（仕様書 第9.5.5.1.1節）。社内のお知らせは外せない。 */
 export type BriefSection =
   | 'memo' | 'weather' | 'schedule' | 'tasks' | 'mail' | 'approvals' | 'inventory' | 'labor' | 'tax' | 'inquiries'
-  | 'subsidies' | 'sales' | 'customers' | 'projects' | 'decisions' | 'topics' | 'news';
+  | 'subsidies' | 'sales' | 'customers' | 'projects' | 'decisions' | 'topics' | 'news' | 'numbers';
 
 /** 外せる項目と、その呼び方。**この並びが、朝のブリーフの項目の順になる**（第9.5.5.1.5節）。 */
 export const BRIEF_SECTIONS: readonly BriefSectionDef<BriefSection>[] = [
@@ -730,6 +730,7 @@ export const BRIEF_SECTIONS: readonly BriefSectionDef<BriefSection>[] = [
   { id: 'tasks', label: 'ToDo' },
   { id: 'mail', label: '返事の要りそうなメール' },
   { id: 'approvals', label: '承認待ち' },
+  { id: 'numbers', label: '会社の数字', needs: 'books' },
   { id: 'inventory', label: '在庫', needs: 'inventory' },
   { id: 'labor', label: '労務の期限', needs: 'hr' },
   { id: 'tax', label: '税の申告と届出の期限', needs: 'accounting' },
@@ -753,6 +754,7 @@ export const WEEKLY_SECTIONS: readonly BriefSectionDef<WeeklySection>[] = [
   { id: 'projects', label: 'プロジェクトの作業', needs: 'projects' },
   { id: 'mail', label: '返事の要りそうなメール' },
   { id: 'approvals', label: '承認待ち' },
+  { id: 'numbers', label: '会社の数字', needs: 'books' },
   { id: 'inquiries', label: '問い合わせ', needs: 'inquiries' },
   { id: 'sales', label: '受注と請求書', needs: 'salesDocs' },
   { id: 'customers', label: 'お客様のフォロー', needs: 'crm' },

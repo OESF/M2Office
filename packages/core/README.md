@@ -142,7 +142,7 @@ src/accounting/ 会計（内蔵の拡張。第58章の段 1 と決算）と、�
                  経営の相談（advice.ts。材料を作り、文の中の数字を材料と突き合わせて、無い数字のある文を落とす。突き合わせは ../llm/grounding.ts）、元帳（ledger.ts）、書き出し（export.ts。弥生会計・マネーフォワード・
                  Excel・PDF・ZIP）、処理（service.ts。見られる人・取り込み・締め・開け直し・年度を閉じる）、置き場（store.ts。PostgreSQL とメモリ。貸借と締めた月はデータベースの引き金でも守る）、
                  年度の見込み（残りの月の見積もり outlook.ts・特例の比べ measures.ts・賃上げの控除 wage-credit.ts・特例の率と期間の表 law/measures.ts・処理 outlook-service.ts）、
-                 科目の一覧の読み込み（読む・合わせる account-import.ts・入れる・元に戻す account-service.ts）、意思決定支援へ渡す材料（decision-material.ts。会社の数字・月ごとの推移・お題の「もしも」の表と損得の境目。取引先の名前を落とす）、
+                 科目の一覧の読み込み（読む・合わせる account-import.ts・入れる・元に戻す account-service.ts）、ブリーフに載せる締めた月の数字（brief-numbers.ts。第9.5.5.1.6節）、意思決定支援へ渡す材料（decision-material.ts。会社の数字・月ごとの推移・お題の「もしも」の表と損得の境目。取引先の名前を落とす）、
                  届出と申告の期限（日と要る会社の計算 deadlines.ts・決まりと境目の表 law/deadlines.ts・一覧と知らせ deadline-service.ts。日は保存せず、毎回計算する）、
                  申告（returns/。消費税の欄の計算 consumption.ts・帳簿から集める books.ts・食料品の税率が下がるときの特例の比べ food.ts・還付申告に関する明細書 refund.ts・e-Tax に読み込むデータ xtx.ts・控え pdf.ts・処理 service.ts。様式の版と対象の期間は xtx.ts と books.ts。法人税は、別表の計算 corporate.ts・別表十六 corporate-assets.ts・帳簿から集める corporate-books.ts・申告のデータ corporate-xtx.ts と欄の対応 corporate-forms.ts・勘定科目内訳明細書 corporate-details.ts・法人事業概況説明書 corporate-overview.ts と、その 2 つを申告のデータにする corporate-attach.ts・決算書の CSV statements-csv.ts・処理 corporate-service.ts。両方で使うもの etax.ts・common.ts）、決算書の標準の科目の名前（law/etax-accounts.ts）、税務署の一覧（law/tax-offices.ts）、
                  決算（closing-service.ts・closing.ts。9 つの項目の様子・答え・仕訳）、固定資産と償却（assets.ts）、税額の見込み（tax-estimate.ts）、決算の書類（closing-docs.ts）、在庫の額（stock.ts）、
@@ -300,9 +300,10 @@ src/secretary/   秘書。3 層の応答振り分け（層 1 は頼みの全体�
                  在庫の依頼の見分けと、在庫の数の問いへのその場の答え（inventory.ts。第29.15節）
                  最初の画面の一言（home.ts。今日の様子と次の頼みの候補を AI に作らせる指示と答えの読み方・会話の例の取り出し。第6.1.5節）
                  秘書に渡すいまの日時と曜日（clock.ts。文字の会話・音声・最初の画面の一言で同じ形。第10.3.1節）
-src/weather/     天気（気象庁の公開の予報）。区域の決め方と予報の読み取り（jma.ts。受付係も使う）、天気の番号と言葉（words.ts）、
-                 ブリーフの場所のまとめ方（brief.ts。会社・自宅・出張先。第9.5.5.1.3節）、ツール weather.forecast（tools.ts）
-src/brief/       朝のブリーフの人ごとの中身（第9.5.5.1.1節）。秘書が最初の関心の分野を選ぶ・会話で直す（settings.ts）、外した項目の道具を推論に渡さない（sections.ts）・リンク（links.ts）、ツール brief.settings
+src/weather/     天気（国内は気象庁、海外はノルウェー気象局の公開の予報）。区域の決め方と予報の読み取り（jma.ts。受付係も使う）、天気の番号と言葉（words.ts）、
+                 ブリーフの場所のまとめ方（brief.ts。会社・自宅・出張先。第9.5.5.1.3節）、海外の都市の表を引く（cities.ts。表は assets/places）・
+                 海外の予報を現地の日付でまとめる（overseas.ts。第9.5.5.1.7節）、ツール weather.forecast（tools.ts）
+src/brief/       朝のブリーフの人ごとの中身（第9.5.5.1.1節）。秘書が最初の関心の分野を選ぶ・会話で直す（settings.ts）、外した項目の道具を推論に渡さない（sections.ts）・リンク（links.ts）・海外の天気の出どころ（credit.ts）、ツール brief.settings
 src/memos/       秘書のメモと催促（第10.17節）。置き場（PostgreSQL とメモリ）、推論の答えの読み取り（時刻の直し・期限の前の知らせ。read.ts）、残す・並べる・直す・知らせる・90 日で消す（service.ts）、ツール memo.add・memo.list・memo.update。秘書の会話は secretary/memos.ts。
 src/exports/     画面の報告の書き出し（第52章）。報告の種類ごとの中身の組み立て（地図の情報を外す・「不明」を入れる）、書き出しの置き場（PostgreSQL とメモリ。移行 221）、サービス（既定の置き場・社外に届く置き場の確かめ・作り直しと手直しの見分け・Google の変換）、見た目（会社の見た目の主の色での配色・題名の帯つきの文書の HTML。`look.ts`。第52.3.1節）、報告の引き方、道具 `report.find`・`report.export`、付属の業務「報告の書き出し」
 src/extension-tables/ 宣言で作る拡張機能（第50章）。表と画面の宣言の読み取りと確かめ（declaration）、記録の置き場（PostgreSQL とメモリ。

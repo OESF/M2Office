@@ -50,6 +50,7 @@ cpSync(join(root, 'packages/web/dist'), join(out, 'web'), { recursive: true });
 // 3. 実行中に読むファイル
 const copy = (from, filter) => { if (existsSync(join(root, from))) cpSync(join(root, from), join(out, from), { recursive: true, filter }); };
 copy('assets/fonts');
+copy('assets/places');
 copy('docs/help', (p) => !p.endsWith('.pdf'));
 copy('docs/manual', (p) => !p.endsWith('.pdf'));
 // 運営者のヘルプ（仕様書 第23.8.16節）。運営の API が読む

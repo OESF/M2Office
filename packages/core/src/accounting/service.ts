@@ -37,7 +37,8 @@ import { buildStatements } from './statements.js';
 import { checkMonth, recurringOut } from './checks.js';
 import { bkByName, accountKey } from './account-import.js';
 import { AccountingAccounts } from './account-service.js';
-import { decisionBooks } from './decision-material.js';
+import { briefNumbersOf, type BriefNumbers } from './brief-numbers.js';
+import { decisionBooks, partyWords } from './decision-material.js';
 import type { DecisionBooksPort } from '../decisions/books.js';
 import { AccountingDeadlines } from './deadline-service.js';
 import type { DeadlineNotice } from './deadlines.js';
@@ -1638,6 +1639,27 @@ export class AccountingService {
       this.log.warn('帳簿の数字を読めませんでした', { tenantId: who.tenantId, err });
       return { error: '数字を読めませんでした。AI の接続を確かめて、もう一度試してください' };
     }
+  }
+
+  /**
+   * ブリーフに載せる、締めた月の数字（第9.5.5.1.6節）。見られる人だけに返す。
+   *
+   * @param since この日時より後に締めた月だけを返す（本人の前のブリーフの日時）
+   * @returns 会計を使っていない・見られない・新しく締めた月が無い・見本の帳簿なら `null`
+   * @remarks 年度を閉じると締めた日時が書き換わるので、閉じた月は新しく締めたものとみなさない
+   */
+  async briefNumbers(who: BkUser, since: string): Promise<BriefNumbers | null> {
+    if (!(await this.canView(who))) return null;
+    const c = await this.load(who.tenantId);
+    const last = c?.periods.at(-1);
+    if (!c || c.sample || last?.status !== 'closed' || last.closedAt <= since) return null;
+    const { month } = last;
+    const results = monthResults(await this.books(c, month), monthsBetween(c.start, month), new Set(c.periods.map((p) => p.month)), this.cashAccounts(c));
+    const advice = await this.deps.store.getAdvice(who.tenantId, month);
+    const words = advice?.closed ? partyWords((await this.docs(who.tenantId)).map((d) => d.party.name)) : [];
+    // 取引先の名前の入った題名は載せない。次に大事なものを出す
+    const change = advice?.closed ? advice.changes.find((x) => !words.some((w) => x.title.includes(w)))?.title ?? '' : '';
+    return briefNumbersOf(results, month, c.form, change);
   }
 
   /**

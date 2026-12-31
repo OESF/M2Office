@@ -24,10 +24,14 @@ const num = (v: unknown): number => { const n = Number(v); return Number.isFinit
 /** 会社の種類の言葉を除いた名前（「株式会社青葉」を「青葉」とも書くため）。 */
 const coreName = (n: string): string => n.replace(/(株式会社|有限会社|合同会社|合資会社|合名会社|一般社団法人|医療法人|[(（][株有同][)）]|御中|様)/g, '').trim();
 
+/** 文に出てくれば取引先の名前とみなす言葉（長い順）。 */
+export const partyWords = (parties: readonly string[]): string[] =>
+  [...new Set(parties.flatMap((p) => [p, coreName(p)]).filter((p) => p.length > 1))].sort((a, b) => b.length - a.length);
+
 /** 相談の材料の文から、取引先の名前を消す。いちばん多い取引先だけは、そうと分かる言い方にする。 */
 export function withoutParties(facts: BkFact[], sales: SalesMaterial | null): string[] {
   const parties = [...new Set((sales?.sales ?? []).map((s) => s.party).filter(Boolean))];
-  const words = [...new Set(parties.flatMap((p) => [p, coreName(p)]).filter((p) => p.length > 1))].sort((a, b) => b.length - a.length);
+  const words = partyWords(parties);
   return facts.map((f) => {
     let t = f.text;
     for (const p of parties) t = t.split(`いちばん多い取引先「${p}」`).join('いちばん多い取引先').split(`取引先「${p}」`).join('ある取引先');

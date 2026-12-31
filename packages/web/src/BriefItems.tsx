@@ -13,6 +13,8 @@ function canUse(me: Me, need: BriefNeed | undefined): boolean {
   if (!need) return true;
   // 帳簿を見るだけの人には、税の期限を伝えない（第58.23.4節）
   if (need === 'accounting') return !!me.accounting && (me.accounting.officer || me.accounting.form === 'sole');
+  // 会社の数字は、担当が帳簿を見ることを許した人にも伝える（第9.5.5.1.6節）
+  if (need === 'books') return !!me.accounting && (me.accounting.officer || me.accounting.viewer);
   return me[need] === true;
 }
 

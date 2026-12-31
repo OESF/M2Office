@@ -91,6 +91,11 @@ export function buildDataRecipients(f: DataRecipientFacts): DataRecipient[] {
       data: '予報の区域の番号だけ（住所や名前、予定の中身、人の情報は渡さない）', location: '日本（気象庁の設備）', contract: 'operator', active: true,
     },
     {
+      // 海外の出張先の天気（第9.5.5.1.7節）。予定に海外の出張があるときだけ送る
+      id: 'met-norway', name: 'ノルウェー気象局（海外の天気予報）', purpose: 'ブリーフで海外の出張先の天気を伝える',
+      data: '出張先の都市の中心の緯度と経度と、M2Office の版だけ（会社の名前、予定の中身、人の情報は渡さない）', location: 'ノルウェー（ノルウェー気象局の設備）', contract: 'operator', active: true,
+    },
+    {
       id: 'estat', name: '総務省（政府統計の総合窓口 e-Stat）', purpose: '意思決定支援の材料に、国の統計の数字を引く',
       data: '統計・表・品目や業種・地域の番号だけ（会社の名前・お題・金額・人の情報は渡さない）', location: '日本（政府の設備）', contract: 'operator', active: !!f.estat,
     },

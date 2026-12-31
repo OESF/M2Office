@@ -9,5 +9,8 @@ the ones recorded inside each VRM file. They were made with VRoid Studio and
 contain materials whose copyright belongs to pixiv Inc.
 
 Except for those models, this product is licensed under the Apache License, Version 2.0 (see LICENSE).
+The table of cities (assets/places/cities.tsv) is derived from GeoNames (https://www.geonames.org/),
+licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Fields were selected and reformatted.
+
 It includes third-party software; see the license files of each dependency
 (package.json and node_modules/*/LICENSE*) for their terms.

@@ -26,7 +26,7 @@ import {
   type FileStore, type TenantExtensions, type HelpArticle, type ManualMeta, type LlmProvider, type Logger, type Repository, type WorkspaceConnector, aiUsageMeterFromEnv, setEnqueueAiGuard, appPath,
   siteHandOff, userSites, outputSiteOf, siteChildFinished,
   ExpenseService, PostgresExpenseStore, CrmService, PostgresCrmSurveyStore, type InquiryCustomerContext, PostgresCrmStore, PostgresGoogleCopies, crmSourcesFrom, crmContactsPortFrom, crmPersonPortFrom, decisionSales, ProjectService, PostgresProjectStore, COMPANY_RULES_MAIL, ruleHrFactsFrom, ruleHrDiffsFrom, ruleTermsFrom, ruleExpenseDriftsFrom, extensionRulesFrom, overtimeUntilFrom, CompanyRuleService, PostgresCompanyRuleStore, PROJECTS_PARTNER_ASK, projectSourceOf, projectDecisionsFrom, projectStaffFrom, projectCardsFrom, expensePeopleFrom, expensePayrollFrom, AccountingService, PostgresAccountingStore, buildSampleBooks, stockValueFrom,
-  ReceptionService, PostgresReceptionStore, receptionCardOf, receptionAddressOf, receptionPlacesOf, ReceptionDevices, PostgresDeviceStore, ReceptionKiosk, JmaWeather, receptionMoment,
+  ReceptionService, PostgresReceptionStore, receptionCardOf, receptionAddressOf, receptionPlacesOf, ReceptionDevices, PostgresDeviceStore, ReceptionKiosk, JmaWeather, OverseasWeather, receptionMoment,
 } from '@m2office/core';
 import {
   ReportExportService, PostgresReportExportStore, exportSources, exportCatalog, plainTableContent, exportRows, serviceReport, monthRange,
@@ -1326,7 +1326,7 @@ export function buildDeps(): AppDeps {
   };
   const engine = new RunEngine({
     googleQuestions: googleAgent.questions,
-    weather: jma,
+    weather: jma, overseasWeather: new OverseasWeather({ version: appVersion(), contactUrl: process.env['CRAWLER_CONTACT_URL'] }),
     reportExport: reportExports,
     repo, llm, registry, connector, files, logger: log, research, cards, notices, memos, extensionTables, extensionBuilder, mailEntrance, chatEntrance, formEntrance, callEntrance, extensionSettings, communityCatalog, counterparts, inventory, columns, inquiries, competitors, announcements, webReview, contracts, salesDocs, subsidies, decisions, members, printDesigns, mediaStudio, library, reservations, siteUpdates, companyDesign, siteChat, reception: { service: reception }, expenses: { service: expenses }, crm: { service: crm }, projects: { service: projects }, companyRules: { service: companyRules }, lawBulletins: { service: lawBulletins },
     mail: { store: mailStore, freshen: (o) => mailWatch.freshen(o) },

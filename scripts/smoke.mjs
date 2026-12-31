@@ -11011,5 +11011,64 @@ console.log('\n■ 162. 本人の受信トレイに届いたものを、会社�
   }
 }
 
+console.log('\n■ 163. ブリーフの会社の数字（締めた月の数字を、帳簿を見られる人にだけ 1 度載せる。第9.5.5.1.6節、ADR-0236）');
+{
+  const { default: pg } = await import('pg');
+  const owner = new pg.Client({ connectionString: process.env.MIGRATION_DATABASE_URL ?? 'postgres://m2office:m2office@localhost:3105/m2office' });
+  await owner.connect();
+  const { rows: saved } = await owner.query(`select accounting, company, hr from tenant_settings where tenant_id = 't-alpha'`);
+  const { rows: used } = await owner.query(`select 1 from bk_periods where tenant_id = 't-alpha' union all select 1 from bk_entries where tenant_id = 't-alpha' limit 1`);
+  const month = new Date(Date.now() + 9 * 3_600_000 - new Date(Date.now() + 9 * 3_600_000).getUTCDate() * 86_400_000).toISOString().slice(0, 7);
+  const post = (path, body, method = 'POST') => call('a', `/v1/accounting${path}`, { method, body: JSON.stringify(body) });
+  const runs = [];
+  const start = async (who) => {
+    const runId = (await call('a', '/v1/jobs', { method: 'POST', body: JSON.stringify({ agentId: 'morning-brief', input: {}, origin: 'menu' }) }, who)).body?.runId;
+    runs.push([runId, who]);
+    return runId;
+  };
+  const read = async (runId, who) => {
+    const deadline = Date.now() + 60_000;
+    while (Date.now() < deadline) {
+      const body = (await call('a', `/v1/briefs/${runId}`, {}, who)).body?.brief?.body;
+      if (typeof body === 'string') return body;
+      await sleep(500);
+    }
+    return null;
+  };
+  try {
+    if (used.length > 0) console.log('  －  会社 a に帳簿があるため、会社の数字は確かめていない');
+    else {
+      await call('a', '/v1/admin/extensions/accounting/enabled', { method: 'PUT', body: JSON.stringify({ enabled: true }) });
+      const set = await post('/settings', { startMonth: month, taxpayer: 'exempt' }, 'PUT');
+      const entry = await post('/entries', { date: `${month}-01`, direction: 'in', accountId: 'sales', amount: 734_210, tax: 'none' });
+      const closed = await post('/close', { month });
+      const [adminRun, memberRun] = await Promise.all([start('admin'), start('member')]);
+      const [mine, theirs] = await Promise.all([read(adminRun, 'admin'), read(memberRun, 'member')]);
+      const again = await read(await start('admin'), 'admin');
+      const { rows: steps } = await owner.query(`select output::text as o from run_steps where run_id = $1`, [adminRun]);
+      const { rows: notes } = await owner.query(`select user_id, body from notifications where tenant_id = 't-alpha' and body like '%734,210%'`);
+      const inRecord = steps.some((x) => x.o.includes('734,210') || x.o.includes('734210'));
+      set.status === 200 && entry.status === 201 && closed.status === 200
+        && /## 会社の数字/.test(mine ?? '') && /\*\*売上\*\* 734,210 円/.test(mine) && /ベータ版・評価用/.test(mine) && /決算の前の数字/.test(mine)
+        ? ok('月を締めると、帳簿を見られる人の次のブリーフに、締めた月の数字が載る')
+        : ng('会社の数字が載らない', JSON.stringify({ set: set.body, entry: entry.body?.error, closed: closed.body, mine: mine?.slice(0, 400) }).slice(0, 900));
+      theirs !== null && !/会社の数字|734,210/.test(theirs) && !inRecord && notes.every((n) => n.user_id === 'u-a-admin')
+        ? ok('帳簿を見られない人には載らず、管理者が見る実行の記録と、ほかの人の通知にも額が無い')
+        : ng('会社の数字が、見られない所に出ている', JSON.stringify({ theirs: theirs?.slice(0, 300), inRecord, notes: notes.map((n) => n.user_id) }));
+      again !== null && !/会社の数字/.test(again) ? ok('同じ月の数字は、次のブリーフには載らない') : ng('同じ月の数字が 2 度載った', String(again).slice(0, 300));
+    }
+  } catch (err) {
+    ng('会社の数字の確認が途中で止まった', String(err?.stack ?? err));
+  } finally {
+    for (const [runId, who] of runs) if (runId) await call('a', `/v1/briefs/${runId}`, { method: 'DELETE' }, who);
+    if (used.length === 0) {
+      for (const t of ['bk_advice', 'bk_periods', 'bk_entries', 'bk_events']) await owner.query(`delete from ${t} where tenant_id = 't-alpha'`).catch(() => undefined);
+      const json = (v) => (v ? JSON.stringify(v) : null);
+      await owner.query(`update tenant_settings set accounting = $1, company = $2, hr = $3 where tenant_id = 't-alpha'`, [json(saved[0]?.accounting), json(saved[0]?.company), json(saved[0]?.hr)]).catch(() => undefined);
+    }
+    await owner.end();
+  }
+}
+
 console.log('');
 console.log(process.exitCode ? '\x1b[31m一部の確認に失敗しました\x1b[0m' : '\x1b[32mすべての確認を通過しました\x1b[0m');

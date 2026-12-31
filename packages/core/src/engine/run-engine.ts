@@ -34,6 +34,8 @@ import { ConnectorUnavailableError, type WorkspaceConnector } from '../connector
 import type { FileStore } from '../files/store.js';
 import type { ResearchProvider } from '../research/provider.js';
 import type { JmaWeather } from '../weather/jma.js';
+import { withWeatherCredit } from '../brief/credit.js';
+import type { OverseasWeather } from '../weather/overseas.js';
 import { silentLogger, type Logger } from '../log/logger.js';
 import { checkToolReturns } from '../tools/returns.js';
 import { toolGaps, type ToolGapKind } from '../tools/gaps.js';
@@ -105,6 +107,7 @@ import type { LaborCalendar } from '../hr/calendar-service.js';
 import { answerOfSteps } from '../memory/work.js';
 import { TOOL_LINK_NOTE, collectLinks, restoreLinks, shortenLinks, usesToolLinks } from '../brief/links.js';
 import { briefStepTools, emptySections } from '../brief/sections.js';
+import { BRIEF_NUMBERS_FAILED, BRIEF_NUMBERS_FIRST_DAYS, numbersNotice, putNumbers, type BriefNumbers } from '../accounting/brief-numbers.js';
 import { substituteArguments } from '../extensions/skill.js';
 import { AI_NOT_CONFIGURED_MESSAGE, aiAvailable } from '../llm/unconfigured.js';
 import { GoogleQuestionError, type GoogleQuestion } from '../google/agent/errors.js';
@@ -378,6 +381,8 @@ export interface RunEngineDeps {
   closedOn?(tenantId: string, day: string): Promise<boolean>;
   /** 天気の予報（気象庁。第9.5.5.1.3節）。ブリーフのツールに渡す */
   weather?: Pick<JmaWeather, 'place' | 'days'>;
+  /** 海外の出張先の予報（ノルウェー気象局。第9.5.5.1.7節）。ブリーフのツールに渡す */
+  overseasWeather?: Pick<OverseasWeather, 'days'>;
   /** 消費税の税率の表（運営が直したもの。第15.1.1.1節）。ツールに渡す */
   taxTable?(): Promise<TaxRateEntry[]>;
   /** Webの分析（内蔵の拡張。仕様書 第34章）。ツールに渡す。 */
@@ -1123,7 +1128,10 @@ export class RunEngine {
     // ブリーフ（朝のブリーフなど）は、完了ではなくブリーフとして、中身ごと知らせる（第6.5.5.1節・第9.5.5.1節、ADR-0047）。
     // 画面を開いていなくても通知から読めるように。「実行の完了」を切っている人にも届くように
     if (kind === 'run' && def?.category === 'briefing') {
-      const text = answerOfSteps(await repo.listRunSteps(run.tenantId, run.id));
+      let text = answerOfSteps(await repo.listRunSteps(run.tenantId, run.id));
+      const part = briefKindOf(job.agentId);
+      const numbers = text && part ? await this.briefNumbers(run, job.agentId, job.requestedBy, part) : null;
+      if (part && numbers) text = putNumbers(text, part, numbers);
       const day = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric' }).format(new Date(at));
       // 本文は本人の成果物として残し、ブリーフの画面で過去の分も読めるようにする（第9.5.5.1.2節、Q-246）。
       // 集めた段の中身は 7 日で消えるが、ここに残した本文は消さない。残せなくても通知は届ける
@@ -1141,6 +1149,26 @@ export class RunEngine {
       title: kind === 'run' ? `業務が終わりました: ${name}` : `業務が終わりませんでした: ${name}`,
       body, runId: run.id, at,
     });
+  }
+
+  /**
+   * ブリーフに載せる会社の数字（第9.5.5.1.6節）。本人の前のブリーフより後に締めた月があるときだけ。
+   *
+   * @returns 載せないなら `null`。読めなかったときは、取得できなかったと伝える文
+   */
+  private async briefNumbers(run: Run, agentId: string, userId: string, kind: 'morning' | 'weekly'): Promise<BriefNumbers | null> {
+    const { repo, accounting } = this.deps;
+    if (!accounting) return null;
+    const who = { tenantId: run.tenantId, userId };
+    try {
+      if (omittedSections((await repo.getUserSettings(run.tenantId, userId)).brief, kind).includes('numbers')) return null;
+      const last = (await repo.listBriefs(run.tenantId, userId, agentId, { limit: 2 })).find((b) => b.runId !== run.id);
+      return await accounting.service.briefNumbers(who, last?.createdAt ?? new Date(Date.now() - BRIEF_NUMBERS_FIRST_DAYS * 86_400_000).toISOString());
+    } catch (err) {
+      this.log.warn('ブリーフに載せる会社の数字を読めませんでした', { tenantId: run.tenantId, runId: run.id, err });
+      // 見られる人にだけ、取れなかったと伝える
+      return (await accounting.service.canView(who).catch(() => false)) ? BRIEF_NUMBERS_FAILED : null;
+    }
   }
 
   /**
@@ -1768,6 +1796,11 @@ export class RunEngine {
           const kind = briefKindOf(def.id);
           const found = [...previous.flatMap((s) => ((s.output as { tools?: unknown } | null)?.tools as unknown[] | undefined) ?? []), ...toolResults];
           text = tidyBrief(text, kind, kind ? [...omittedSections(briefPrefs, kind), ...emptySections(found)] : []);
+          // 会社の数字は、ここでは出ていることだけを書く。額は届けるときに本人の本文にだけ入れる（第9.5.5.1.6節）
+          if (kind) {
+            const numbers = await this.briefNumbers(run, def.id, requestedBy, kind);
+            text = withWeatherCredit(putNumbers(text, kind, numbers && numbersNotice(numbers)), found);
+          }
         }
       }
 
@@ -2036,6 +2069,7 @@ export class RunEngine {
       // お知らせで出した休業の期間（予定の候補で休業日を避ける。第35.7節）
       ...(this.deps.closedOn ? { closedOn: (day: string) => this.deps.closedOn!(run.tenantId, day) } : {}),
       ...(this.deps.weather ? { weather: this.deps.weather } : {}),
+      ...(this.deps.overseasWeather ? { overseasWeather: this.deps.overseasWeather } : {}),
       ...(this.deps.taxTable ? { taxTable: this.deps.taxTable } : {}),
       approvalsAhead, allowedTools: def.tools, ...(origin ? { extensionOrigin: origin } : {}), isGoogleTool: (name) => !!registry.get(name)?.google,
       // 画像から文字を読む手段。推論が持っていなければ渡さない（第9.4.1節、Q-56）

@@ -1,11 +1,13 @@
 /**
- * @file ブリーフに載せる場所ごとの天気（仕様書 第9.5.5.1.3節、ADR-0176）。
+ * @file ブリーフに載せる場所ごとの天気（仕様書 第9.5.5.1.3節・第9.5.5.1.7節、ADR-0176・ADR-0236）。
  *
  * 会社（勤務地）と自宅を別に扱い、予報の区域が同じときだけ 1 つにまとめる。予定から読み取った出張先を足す。
  * 場所の決め方・まとめ方・出す日は、ここの決まったプログラムが決める。推論は予定から地名と日付を読み取るだけ。
  */
 
+import { findCity } from './cities.js';
 import type { JmaDay, JmaPlace, JmaWeather } from './jma.js';
+import type { OverseasDay, OverseasWeather } from './overseas.js';
 
 /** 一度に伝える出張先の数。 */
 const TRIPS_MAX = 5;
@@ -13,8 +15,12 @@ const DAY = 86_400_000;
 
 /** 予定から読み取った出張先。 */
 export interface BriefTrip {
-  /** 都道府県と市区町村（「福岡県福岡市」） */
+  /** 都道府県と市区町村（「福岡県福岡市」）。海外なら、見出しに出す日本語の都市の名前（「シンガポール」） */
   place: string;
+  /** 海外なら、国か地域の 2 文字の記号・英語の都市の名前・州の名前。国内なら無い */
+  country?: string;
+  city?: string;
+  region?: string;
   /** 行く日（YYYY-MM-DD） */
   from: string;
   /** 終わる日（YYYY-MM-DD。その日を含む） */
@@ -40,9 +46,12 @@ export interface BriefWeatherPlace {
   name: string;
   /** 予報の区域（「東京地方」） */
   area: string;
-  /** 予報が取れなければ空 */
-  days: JmaDay[];
+  /** 予報が取れなければ空。海外は降る量を持つ */
+  days: (JmaDay | OverseasDay)[];
 }
+
+/** 日本の外への出張か。 */
+export const isOverseas = (t: Pick<BriefTrip, 'country'>): boolean => !['', 'JP'].includes((t.country ?? '').trim().toUpperCase());
 
 /** ブリーフに載せる天気。 */
 export interface BriefWeather {
@@ -82,7 +91,7 @@ export async function briefWeather(jma: Pick<JmaWeather, 'place' | 'days'>, inpu
   // 朝のブリーフでは、前の日の朝から（荷物の準備に間に合うように）
   const until = input.range === 'today' ? addDays(input.today, 1) : last;
   const trips = input.trips
-    .filter((t) => isDate(t.from) && isDate(t.to) && t.from <= t.to && t.to >= input.today && t.from <= until)
+    .filter((t) => !isOverseas(t) && isDate(t.from) && isDate(t.to) && t.from <= t.to && t.to >= input.today && t.from <= until)
     .sort((a, b) => a.from.localeCompare(b.from));
   for (const t of trips) {
     const place = await jma.place(t.place);
@@ -100,4 +109,41 @@ export async function briefWeather(jma: Pick<JmaWeather, 'place' | 'days'>, inpu
     days: ((await jma.days(s.place)) ?? []).filter((d) => d.date >= s.from && d.date <= s.to),
   })));
   return { places, undecided };
+}
+
+/** その場所の、いまの日付。 */
+const dayIn = (zone: string, now: Date): string => new Intl.DateTimeFormat('sv-SE', { timeZone: zone }).format(now);
+
+/**
+ * 海外の出張先の天気をまとめる（第9.5.5.1.7節）。出す日の決まりは国内と同じで、日付は現地の日付で区切る。
+ *
+ * @param find 都市の名前から位置を引く口（試しでは小さい表を渡す）
+ * @returns `undecided` は、表に無いか 1 つに決まらなかった出張先（「出張先（ポートランド）」）
+ */
+export async function overseasTrips(
+  weather: Pick<OverseasWeather, 'days'>, input: Pick<BriefWeatherInput, 'range' | 'today' | 'trips'>, now: Date = new Date(), find: typeof findCity = findCity,
+): Promise<BriefWeather> {
+  const until = addDays(input.today, input.range === 'today' ? 1 : 6);
+  const undecided = new Set<string>();
+  const spots = new Map<string, { name: string; city: NonNullable<Awaited<ReturnType<typeof findCity>>>; from: string; to: string }>();
+  const trips = input.trips
+    // 日本より遅れた所では、日本の昨日がまだ今日なので、終わりは 1 日余裕を見る
+    .filter((t) => isOverseas(t) && isDate(t.from) && isDate(t.to) && t.from <= t.to && t.to >= addDays(input.today, -1) && t.from <= until)
+    .sort((a, b) => a.from.localeCompare(b.from));
+  for (const t of trips) {
+    const name = `出張先（${(t.place || t.city || '').slice(0, 40)}）`;
+    const city = await find(t.country ?? '', t.city ?? '', t.region ?? '');
+    if (!city) { undecided.add(name); continue; }
+    const same = spots.get(city.label);
+    if (same) { if (t.to > same.to) same.to = t.to; continue; }
+    if (spots.size < TRIPS_MAX) spots.set(city.label, { name, city, from: t.from, to: t.to });
+  }
+  const places: BriefWeatherPlace[] = [];
+  for (const s of spots.values()) {
+    const from = [s.from, dayIn(s.city.zone, now)].sort().at(-1)!;
+    const to = input.range === 'week' && s.to > until ? until : s.to;
+    if (from > to) continue;
+    places.push({ name: s.name, area: s.city.label, days: ((await weather.days(s.city)) ?? []).filter((d) => d.date >= from && d.date <= to) });
+  }
+  return { places, undecided: [...undecided] };
 }

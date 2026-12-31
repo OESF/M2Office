@@ -366,6 +366,28 @@ test('5 日を過ぎても前の月を締めていなければ、月に 1 回だ
   assert.equal((await s.service.tick('t1')).read, false);
 });
 
+test('ブリーフの会社の数字: 見られる人にだけ、前のブリーフより後に締めた月を 1 度だけ返す。取引先の名前の入った題名は載せない', async () => {
+  const s = setup();
+  s.docs.push(invoice('a'));
+  ok(await s.service.addEntry(who('acc'), { date: '2026-11-10', direction: 'in', accountId: 'sales', amount: 11000, tax: 'standard' }));
+  ok(await s.service.refresh(who('acc')));
+  s.setClock('2026-12-05T01:00:00Z');
+  const before = '2026-12-04T22:30:00.000Z';
+  assert.equal(await s.service.briefNumbers(who('ceo'), before), null, '締めていない月は返さない');
+  ok(await s.service.close(who('acc'), '2026-11'));
+  const party = s.docs[0]!.party.name;
+  s.data.answer = { changes: [{ title: `${party}への売上が増えた`, body: '売上が立ちました。' }, { title: '売上が立った', body: '売上が立ちました。' }], actions: [], questions: [], taxQuestions: [] };
+  assert.equal((await s.service.tick('t1')).read, true);
+  const n = (await s.service.briefNumbers(who('ceo'), before))!;
+  assert.equal(n.month, '2026-11');
+  assert.match(n.body, /\*\*売上\*\* [\d,]+ 円/);
+  assert.match(n.body, /大事な変化\*\* 売上が立った/);
+  assert.ok(!n.body.includes(party));
+  assert.ok(await s.service.briefNumbers(who('acc'), before));
+  for (const id of ['boss', 'staff']) assert.equal(await s.service.briefNumbers(who(id), before), null, `${id} には返さない`);
+  assert.equal(await s.service.briefNumbers(who('ceo'), '2026-12-05T01:00:01.000Z'), null, '次のブリーフには載せない');
+});
+
 test('秘書のツールは、締める・書き出すものを持たず、見られない人には数字を返さない', async () => {
   const s = setup();
   const tools = BUILTIN_TOOLS.filter((t) => t.name.startsWith('accounting.'));

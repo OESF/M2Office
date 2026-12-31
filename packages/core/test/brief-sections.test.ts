@@ -31,7 +31,8 @@ test('一覧と作り手の見出しがそろっている: どの見出しも選
       assert.ok(id, `「${h}」が、選べる項目に当たらない`);
       return id;
     });
-    assert.deepEqual(ids, list.map((s) => s.id), `${def.id} の並び`);
+    // 会社の数字は、推論ではなくプログラムが書く（第9.5.5.1.6節）
+    assert.deepEqual(ids, list.map((s) => s.id).filter((id) => id !== 'numbers'), `${def.id} の並び`);
   }
 });
 

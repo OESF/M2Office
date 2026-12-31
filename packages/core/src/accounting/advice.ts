@@ -37,9 +37,11 @@ export interface FactInput {
   recurring: { count: number; amount: number };
 }
 
-const yen = (n: number): string => `${Math.round(n).toLocaleString('ja-JP')} 円`;
+/** 額の書き方。 */
+export const yen = (n: number): string => `${Math.round(n).toLocaleString('ja-JP')} 円`;
 const pct = (n: number): string => `${Math.round(n * 1000) / 10}%`;
-const diffText = (now: number, before: number): string => {
+/** 前の額との差の言い方（「100,000 円（10%）多い」）。比べるもとが 0 以下なら、率は書かない。 */
+export const diffText = (now: number, before: number): string => {
   const d = now - before;
   return d === 0 ? '同じ' : `${yen(Math.abs(d))}${before > 0 ? `（${pct(Math.abs(d) / before)}）` : ''}${d > 0 ? '多い' : '少ない'}`;
 };

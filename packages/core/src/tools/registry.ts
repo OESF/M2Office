@@ -5,6 +5,7 @@
  */
 
 import type { JmaWeather } from '../weather/jma.js';
+import type { OverseasWeather } from '../weather/overseas.js';
 import type { SlideDeckService } from '../slides/decks.js';
 import type { SlideThemeService } from '../slides/themes.js';
 import type { RiskLevel, TaxRateEntry } from '@m2office/shared';
@@ -64,6 +65,8 @@ export interface ToolContext {
   closedOn?(day: string): Promise<boolean>;
   /** 天気の予報（気象庁。ブリーフの `weather.forecast`。第9.5.5.1.3節）。無ければ「準備がありません」と返す */
   weather?: Pick<JmaWeather, 'place' | 'days'>;
+  /** 海外の出張先の予報（ノルウェー気象局。第9.5.5.1.7節）。無ければ、海外の出張先は伝えない */
+  overseasWeather?: Pick<OverseasWeather, 'days'>;
   /** 消費税の税率の表（運営がマスター管理画面で直したもの。無ければ同梱の表。仕様書 第15.1.1.1節）。見積書が使う */
   taxTable?(): Promise<TaxRateEntry[]>;
   repo: Repository;
