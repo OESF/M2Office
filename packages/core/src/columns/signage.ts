@@ -16,7 +16,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  COLUMN_SIGNAGE_CAPTION_MAX, COLUMN_SIGNAGE_SLIDES_MAX, COLUMN_SIGNAGE_VIDEO_MONTHLY_LIMIT,
+  COLUMN_SIGNAGE_CAPTION_MAX, COLUMN_SIGNAGE_SLIDES_MAX,
   COLUMN_IMAGE_STYLE_DEFAULT, COLUMN_BGM_DEFAULT, COLUMN_BGM_NONE, COLUMN_BUILTIN_BGM, COLUMN_NARRATED_LIMITS, COLUMN_NARRATION_TTS_MODEL, COLUMN_NARRATION_VOICES, COLUMN_NARRATION_VOICE_DEFAULT,
   type ColumnBgmTrack, type ColumnImageStyle, type ColumnNarrationVoice, type ColumnRuleSet, type ColumnSignageVideoSeconds, type ColumnSignageKind, type ColumnSignageStatus, type ColumnSignageOutput, type ColumnSignageScene, type ColumnSignageSet, type WebColumn,
 } from '@m2office/shared';
@@ -35,6 +35,7 @@ import { readMp4 } from '../signage/mp4.js';
 import { soundMime } from '../signage/interrupts.js';
 import { thumbnailPng } from '../signage/thumbnail.js';
 import { imageModel, videoModel } from '../llm/models.js';
+import { jstMonthStart, videoBudget, type VideoSecondsSource } from '../media/video-budget.js';
 import { composeNarrated, ffmpegInfo, type FfmpegInfo, type NarratedInput } from '../media/compose.js';
 import { synthBgm } from '../media/bgm.js';
 import { spokenText, voiceStyle } from '../media/narrator.js';
@@ -105,6 +106,8 @@ export interface ColumnSignageDeps {
   files: FileStore;
   llmFor(tenantId: string): Promise<LlmProvider>;
   signage: ColumnSignageOutlet | null;
+  /** 画像と動画の作成の置き場。AI の動画の月の上限を、合わせて数える（第64.10節） */
+  otherVideos?: VideoSecondsSource;
   /** 読み上げのモデル（既定は `gemini-3.8-flash-tts`。`MODEL_TTS` で変えられる。段 3） */
   ttsModel?: string;
   /** 機械の ffmpeg を確かめる（段 3。自動テストで差し替える） */
@@ -115,7 +118,8 @@ export interface ColumnSignageDeps {
 }
 
 /** サイネージ用の画像を作れるコラムの状態（承認済み・予約・公開済み）。 */
-const SOURCE_STATUSES: WebColumn['status'][] = ['approved', 'scheduled', 'placed'];
+/** 店頭に出すものを作ってよいコラムの状態（確かめの済んだもの）。 */
+export const SOURCE_STATUSES: WebColumn['status'][] = ['approved', 'scheduled', 'placed'];
 
 const healthRules = (rules: readonly ColumnRuleSet[]) => rules.includes('medical') || rules.includes('health-products');
 
@@ -330,10 +334,8 @@ export function signageDigest(s: Pick<ColumnSignageSet, 'outputs' | 'scenes'>, s
   return createHash('sha256').update(JSON.stringify({ o: s.outputs.map((x) => x.fileId), c: s.scenes.map((x) => x.caption), n: s.scenes.map((x) => x.narration ?? ''), s: [...screenIds].sort() })).digest('hex').slice(0, 32);
 }
 
-const monthStartIso = (now = new Date()) => {
-  const jst = new Date(now.getTime() + 9 * 3_600_000);
-  return new Date(Date.UTC(jst.getUTCFullYear(), jst.getUTCMonth(), 1) - 9 * 3_600_000).toISOString();
-};
+/** 月の上限に足りないときの文。 */
+const videoLimitText = (left: number, limit: number) => (left > 0 ? `今月の AI の動画は、あと ${left} 秒です（上限は ${limit} 秒）` : `今月の AI の動画の上限（${limit} 秒）に達しました`);
 
 /**
  * コラムのサイネージ用の画像・動画・ナレーション付きスライドを作り、素材に登録する役。
@@ -343,7 +345,6 @@ const monthStartIso = (now = new Date()) => {
 export class ColumnSignageService {
   constructor(readonly deps: ColumnSignageDeps) {}
 
-  /** サイネージ用を作れるか。作れなければ理由。 */
   /**
    * ナレーション付きスライドを作れないときの理由（読み上げを作れない AI・ffmpeg の無い機械）。作れれば `null`。
    */
@@ -418,9 +419,8 @@ export class ColumnSignageService {
     if (!SOURCE_STATUSES.includes(c.status)) return { error: '承認済みのコラムからだけ作れます（確かめていない中身を店頭に出さないため）' };
     if (kind === 'video') {
       if (!(await this.deps.llmFor(who.tenantId)).generateVideo) return { error: 'この会社の AI では動画を作れません（Gemini の鍵が要ります）' };
-      if (await this.deps.store.videoAttemptsSince(who.tenantId, monthStartIso()) >= COLUMN_SIGNAGE_VIDEO_MONTHLY_LIMIT) {
-        return { error: `今月の動画の上限（${COLUMN_SIGNAGE_VIDEO_MONTHLY_LIMIT} 本）に達しました` };
-      }
+      const { left, limit } = await this.videoLeft(who.tenantId);
+      if (left < (opts.seconds === 15 ? 15 : 8)) return { error: videoLimitText(left, limit) };
     }
     let voice: ColumnNarrationVoice | null = null;
     let bgm: string | null = null;
@@ -439,6 +439,11 @@ export class ColumnSignageService {
     const id = await this.deps.store.create(who.tenantId, { columnId, kind, createdBy: who.userId, videoSeconds, imageStyle: style, voice, bgm });
     await this.audit(who, 'column.signage_make', id, { columnId, kind, style, ...(videoSeconds ? { seconds: videoSeconds } : {}), ...(voice ? { voice, bgm } : {}) });
     return { id };
+  }
+
+  /** 今月、AI の動画に使える秒数（画像と動画の作成と合わせて数える）。 */
+  private videoLeft(tenantId: string): Promise<{ left: number; limit: number }> {
+    return videoBudget(this.deps.repo, [this.deps.store, this.deps.otherVideos], tenantId);
   }
 
   /**
@@ -530,7 +535,7 @@ export class ColumnSignageService {
       let image: { bytes: Uint8Array; mimeType: string } | null = null;
       if (canAi) {
         for (let t = 0; t < COVER_AI_TRIES && !image; t++) {
-          const used = await this.deps.columns.aiAttemptsSince(tenantId, monthStartIso()) + attempts;
+          const used = await this.deps.columns.aiAttemptsSince(tenantId, jstMonthStart()) + attempts;
           if (used >= COVER_AI_MONTHLY_LIMIT) {
             if (!limitNoted) notes.push(`今月の AI の挿絵の上限（${COVER_AI_MONTHLY_LIMIT} 枚）に達したため、型の背景にしました`);
             limitNoted = true;
@@ -637,7 +642,7 @@ export class ColumnSignageService {
   /**
    * 動画を作る（段 2）。画面の多い向きで、1 枚目の絵を始まりの絵にして、選んだ長さ（8 秒か 15 秒）を 1 回で作る。確かめを通らなければ 1 回だけ作り直す。
    *
-   * @remarks 動画を作った回数は月の上限（会社で 10 本）に数える。始まりの絵は、素材の縮小画像にする 1 枚目（字を組んだもの）にも使う
+   * @remarks 動画を作った秒数は月の上限（第64.10節）に数える。始まりの絵は、素材の縮小画像にする 1 枚目（字を組んだもの）にも使う
    */
   private async buildVideo(tenantId: string, s: StoredColumnSignage, a: {
     title: string; scenes: ColumnSignageScene[]; rules: readonly ColumnRuleSet[]; aiOn: boolean; llm: LlmProvider;
@@ -655,7 +660,7 @@ export class ColumnSignageService {
     const style = s.imageStyle ?? COLUMN_IMAGE_STYLE_DEFAULT;
     if (a.aiOn && llm.generateImage) {
       for (let t = 0; t < COVER_AI_TRIES && !image; t++) {
-        if (await this.deps.columns.aiAttemptsSince(tenantId, monthStartIso()) + attempts >= COVER_AI_MONTHLY_LIMIT) break;
+        if (await this.deps.columns.aiAttemptsSince(tenantId, jstMonthStart()) + attempts >= COVER_AI_MONTHLY_LIMIT) break;
         attempts += 1;
         const img = await llm.generateImage({ model: imageModel(), aspectRatio: side === 'landscape' ? '16:9' : '9:16', prompt: scenePrompt({ title: a.title, picture: a.scenes[0]?.picture ?? a.title, rules: a.rules, side, style }) }).catch(() => null);
         if (!img) continue;
@@ -671,8 +676,9 @@ export class ColumnSignageService {
     // 作れなかった理由（作れなかったときに、これだけを知らせる）
     const why: string[] = [];
     for (let t = 0; t < 2 && !made; t++) {
-      if (await this.deps.store.videoAttemptsSince(tenantId, monthStartIso()) + videoAttempts >= COLUMN_SIGNAGE_VIDEO_MONTHLY_LIMIT) {
-        why.push(`今月の動画の上限（${COLUMN_SIGNAGE_VIDEO_MONTHLY_LIMIT} 本）に達しました`);
+      const { left, limit } = await this.videoLeft(tenantId);
+      if (left - videoAttempts * seconds < seconds) {
+        why.push(videoLimitText(left - videoAttempts * seconds, limit));
         break;
       }
       const r = await llm.generateVideo({

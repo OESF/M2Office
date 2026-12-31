@@ -32,8 +32,10 @@ export interface MovieJob<B = Uint8Array> {
   music: { data: B; format: 'wav' | 'mp3'; loop: boolean } | null;
   /** 場面ごとの、作る人のパソコンで描いた映像（MP4）。無ければ簡略版で描く */
   clips: (B | null)[];
-  /** 絵の隅に「イメージ」と出すか */
-  mark: boolean;
+  /** 場面ごとの、AI の動画（MP4）。`movie` の場面だけ */
+  films: (B | null)[];
+  /** 場面ごとに、絵か動画の隅に「イメージ」と出すか */
+  marks: boolean[];
 }
 
 /** 別のプロセスに渡す形。 */
@@ -60,7 +62,7 @@ export async function renderMovie(job: MovieJob, ffmpeg: FfmpegInfo, onProgress?
       const put = async (b: Uint8Array | null): Promise<string | null> => { if (!b) return null; const p = join(dir, `in-${seq++}`); await writeFile(p, b); return p; };
       const all = (list: (Uint8Array | null)[]) => Promise.all(list.map(put));
       const order: MovieOrder = {
-        ...job, logo: await put(job.logo), pictures: await Promise.all(job.pictures.map(async (x) => (await all(x)) as string[])), speech: await all(job.speech), clips: await all(job.clips),
+        ...job, logo: await put(job.logo), pictures: await Promise.all(job.pictures.map(async (x) => (await all(x)) as string[])), speech: await all(job.speech), clips: await all(job.clips), films: await all(job.films),
         music: job.music ? { ...job.music, data: (await put(job.music.data))! } : null, ffmpeg, dir, out: join(dir, 'out.mp4'), poster: join(dir, 'poster.png'),
       };
       const file = join(dir, 'order.json');
@@ -79,7 +81,12 @@ export async function renderMovie(job: MovieJob, ffmpeg: FfmpegInfo, onProgress?
         p.on('close', (code) => {
           clearTimeout(timer);
           if (code === 0) resolve();
-          else reject(new Error(`動画を描けませんでした（${code === null ? '時間がかかりすぎました' : err.trim().split('\n').slice(-3).join(' ').slice(0, 300) || `終了コード ${code}`}）`));
+          else {
+            const lines = err.trim().split('\n');
+            // 止まった理由の行。無ければ終わりの 3 行
+            const why = (lines.find((x) => /^\w*Error\b/.test(x)) ?? lines.slice(-3).join(' ')).slice(0, 300);
+            reject(new Error(`動画を描けませんでした（${code === null ? '時間がかかりすぎました' : why || `終了コード ${code}`}）`));
+          }
         });
       });
       return { mp4: new Uint8Array(await readFile(order.out)), poster: new Uint8Array(await readFile(order.poster)) };

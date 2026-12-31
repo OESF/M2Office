@@ -35,7 +35,7 @@ export function VideoBox({ video, url, poster, side, seek, onRetry, disabled }: 
 
 /** その型で使う欄。 */
 const uses = (s: MediaScene) => ({
-  head: s.kind !== 'barrage' || !!s.head, sub: s.kind === 'title' || s.kind === 'count' || s.kind === 'end' || !!s.sub, number: s.kind === 'count',
+  head: s.kind !== 'barrage' || !!s.head, sub: s.kind === 'title' || s.kind === 'count' || s.kind === 'movie' || s.kind === 'end' || !!s.sub, number: s.kind === 'count',
 });
 
 type Row = { from: number; scene: MediaScene };

@@ -28,6 +28,8 @@ export function sceneText(s: MediaScene): string {
 export function readingTime(s: MediaScene): number {
   const chars = [...sceneText(s).replace(/\s/g, '')].length;
   const read = chars / MEDIA_SCRIPT_LIMITS.charsPerSecond;
+  // 動画の場面は、動きが分かるだけの長さを取る（1 か所 3 秒から。第64.8節）
+  if (s.kind === 'movie') return Math.max(2.8, read + 0.6);
   if (!s.solid) return Math.max(1.6, read + 0.5);
   const big = s.kind === 'count' ? `${s.number}${s.unit}` : s.head;
   return Math.max(2.4, read + solidSettled({ lines: [{ text: big, strong: [] }] }) * 0.7) + (s.solid.move === 'fly' ? 0.65 : 0);

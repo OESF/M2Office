@@ -749,7 +749,7 @@ function InstalledCard({ item: x, busy, focused = false, options, onChanged, onT
       {x.contracts && on && <ContractStorageFields settings={x.contracts} busy={busy} onChanged={onChanged} />}
       {x.salesDocs && on && <SalesDocsFields settings={x.salesDocs} busy={busy} onChanged={onChanged} />}
       {x.decisions && on && <DecisionFields publicData={x.decisions.publicData} busy={busy} onChanged={onChanged} />}
-      {x.mediaStudio && on && <MediaStudioFields monthlyImages={x.mediaStudio.monthlyImages} busy={busy} onChanged={onChanged} />}
+      {x.mediaStudio && on && <MediaStudioFields limits={x.mediaStudio} busy={busy} onChanged={onChanged} />}
       {x.crm && on && <CrmFields managers={x.crm.managers} survey={x.crm.survey} busy={busy} onChanged={onChanged} />}
       {x.subsidies && on && <SubsidyFields settings={x.subsidies} busy={busy} onChanged={onChanged} />}
       {x.members && on && <MemberFields settings={x.members} busy={busy} onChanged={onChanged} />}
@@ -1776,17 +1776,20 @@ function DecisionFields({ publicData, busy, onChanged }: { publicData: boolean; 
   );
 }
 
-/** 画像と動画の作成の設定: 月に描ける絵の数（仕様書 第64.10節）。欄を離れたときに保存する。 */
-function MediaStudioFields({ monthlyImages, busy, onChanged }: { monthlyImages: number; busy: boolean; onChanged: () => void }) {
+/** 画像と動画の作成の設定: 月に描ける絵の数と、AI の動画の秒数（仕様書 第64.10節）。欄を離れたときに保存する。 */
+function MediaStudioFields({ limits, busy, onChanged }: { limits: { monthlyImages: number; monthlyVideoSeconds: number }; busy: boolean; onChanged: () => void }) {
   const [error, setError] = useState<string | null>(null);
-  const save = (n: number) => {
-    if (n === monthlyImages) return;
-    api.admin.setMediaMonthlyImages(n).then(() => { setError(null); onChanged(); }).catch((e) => setError(describeError(e, '変えられませんでした')));
+  const save = (k: keyof typeof limits, n: number) => {
+    if (n === limits[k]) return;
+    api.admin.setMediaLimits({ [k]: n }).then(() => { setError(null); onChanged(); }).catch((e) => setError(describeError(e, '変えられませんでした')));
   };
   return (
     <div className="small ext-inventory">
       <label className="row">AI の絵の上限
-        <input key={monthlyImages} type="number" min={0} max={MEDIA_LIMITS.monthlyImagesMax} step={10} defaultValue={monthlyImages} disabled={busy} style={{ width: '6em' }} onBlur={(e) => save(Number(e.target.value))} />枚／月
+        <input key={limits.monthlyImages} type="number" min={0} max={MEDIA_LIMITS.monthlyImagesMax} step={10} defaultValue={limits.monthlyImages} disabled={busy} style={{ width: '6em' }} onBlur={(e) => save('monthlyImages', Number(e.target.value))} />枚／月
+      </label>
+      <label className="row">AI の動画の上限（コラムの動画を含む）
+        <input key={limits.monthlyVideoSeconds} type="number" min={0} max={MEDIA_LIMITS.monthlyVideoSecondsMax} step={10} defaultValue={limits.monthlyVideoSeconds} disabled={busy} style={{ width: '6em' }} onBlur={(e) => save('monthlyVideoSeconds', Number(e.target.value))} />秒／月
       </label>
       {error && <p className="error">{error}</p>}
     </div>

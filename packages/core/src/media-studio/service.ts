@@ -17,8 +17,9 @@ import type { FileStore } from '../files/store.js';
 import { loadFile } from '../files/service.js';
 import { designImageHint, designVoiceLine } from '../design/hints.js';
 import type { LlmProvider } from '../llm/provider.js';
-import { imageModel, imageUsd, usdJpy } from '../llm/models.js';
+import { VIDEO_USD_PER_SECOND, imageModel, imageUsd, usdJpy } from '../llm/models.js';
 import { silentLogger, type Logger } from '../log/logger.js';
+import { jstMonthStart } from '../media/video-budget.js';
 import { canInfer } from '../competitors/analyze.js';
 import { brandColor, checkBeforeAfter, fallbackColor, readableColor } from '../columns/cover.js';
 import { stripPhotoInfo } from '../expenses/receipt.js';
@@ -59,12 +60,6 @@ const fileKey = (versionId: string, side: MediaSide, small = false) => `media-${
 const partKey = (partId: string) => `media-part-${partId}`;
 const s = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 const jstDay = (d: Date) => new Date(d.getTime() + 9 * 3_600_000).toISOString().slice(0, 10);
-
-/** 日本時間の月の初め。 */
-function monthStart(now: Date): string {
-  const jst = new Date(now.getTime() + 9 * 3_600_000);
-  return new Date(Date.UTC(jst.getUTCFullYear(), jst.getUTCMonth(), 1) - 9 * 3_600_000).toISOString();
-}
 
 /** 画像 1 枚を描く費用の目安（円）。 */
 export const mediaImageJpy = () => imageUsd(imageModel(), '2K') * usdJpy();
@@ -166,7 +161,7 @@ export class MediaStudioService {
   }
 
   /** 作る向き。言われた向き → 会社の画面の向き → 横。 */
-  private async sidesFor(tenantId: string, asked: MediaSide[]): Promise<MediaSide[]> {
+  async sidesFor(tenantId: string, asked: MediaSide[]): Promise<MediaSide[]> {
     if (asked.length) return SIDES.filter((x) => asked.includes(x));
     const screens = await this.deps.signage?.screens(tenantId).catch(() => []) ?? [];
     const have = SIDES.filter((x) => screens.some((sc) => sc.orientation === x));
@@ -209,11 +204,12 @@ export class MediaStudioService {
    * 絵を 1 枚描く。月の上限・描けない AI・確かめに通らないときは、理由を返して絵なしで進める（止めない。第64.10節）。
    *
    * @param fresh 前と同じ頼みでも描き直すか（「別の案」）
+   * @param take 描き直した回数（動画の場面で使う）。同じ回数なら、前に描いた絵を使い回す
    */
-  async draw(tenantId: string, llm: LlmProvider, a: { prompt: string; shape: MediaSide | 'square'; health: boolean; limit: number; fresh: boolean }): Promise<{ part: MediaPart | null; reason: string; costJpy: number }> {
+  async draw(tenantId: string, llm: LlmProvider, a: { prompt: string; shape: MediaSide | 'square'; health: boolean; limit: number; fresh: boolean; take?: number }): Promise<{ part: MediaPart | null; reason: string; costJpy: number }> {
     if (!llm.generateImage || !canInfer(llm)) return { part: null, reason: 'この会社の AI では絵を描けない', costJpy: 0 };
     const model = imageModel();
-    const promptKey = createHash('sha256').update(JSON.stringify([model, a.shape, a.prompt])).digest('hex').slice(0, 40);
+    const promptKey = createHash('sha256').update(JSON.stringify([model, a.shape, a.prompt, ...(a.take ? [a.take] : [])])).digest('hex').slice(0, 40);
     if (!a.fresh) {
       const same = await this.deps.store.findPart(tenantId, promptKey);
       if (same) {
@@ -224,7 +220,7 @@ export class MediaStudioService {
     let costJpy = 0;
     let reason = '絵を描けなかった';
     for (let i = 0; i < DRAW_TRIES; i++) {
-      if (await this.deps.store.drawnSince(tenantId, monthStart(this.now())) >= a.limit) {
+      if (await this.deps.store.drawnSince(tenantId, jstMonthStart(this.now())) >= a.limit) {
         return { part: null, reason: `今月の絵の上限（${a.limit} 枚）に達した`, costJpy };
       }
       const img = await llm.generateImage({ model, size: '2K', aspectRatio: a.shape === 'landscape' ? '16:9' : a.shape === 'portrait' ? '9:16' : '1:1', prompt: a.prompt }).catch((err: unknown) => {
@@ -306,15 +302,16 @@ export class MediaStudioService {
    * @param input.sides 向き（無ければ、頼みの言葉か、会社の画面の向き）
    * @param input.kind 画像か動画か（無ければ、頼みの言葉から決める）
    * @param input.seconds 動画の長さ（無ければ、頼みの言葉から決める）
+   * @param material コラムやお知らせから渡された材料（動画だけ。見てよいかは、呼ぶ側が確かめる）
    * @returns 作ったものか、作れない理由
    */
-  async create(who: MediaViewer, input: { request?: unknown; photoFileId?: unknown; photoFileIds?: unknown; sides?: unknown; kind?: unknown; seconds?: unknown }): Promise<MediaWorkDetail | { error: string }> {
+  async create(who: MediaViewer, input: { request?: unknown; photoFileId?: unknown; photoFileIds?: unknown; sides?: unknown; kind?: unknown; seconds?: unknown }, material = ''): Promise<MediaWorkDetail | { error: string }> {
     const request = s(input.request, MEDIA_LIMITS.requestMax);
     if (!request) return { error: 'どんな画像か動画にするかを書いてください（例: 「焼きたてメロンパンの画像。1 個 380 円」）' };
     const photoIds = [input.photoFileId, ...(Array.isArray(input.photoFileIds) ? input.photoFileIds : [])].filter((x) => typeof x === 'string' && x);
     const asked = Array.isArray(input.sides) ? SIDES.filter((x) => (input.sides as unknown[]).includes(x)) : [];
     const seconds = Object.hasOwn(MEDIA_SECONDS, Number(input.seconds)) ? Number(input.seconds) as MediaSeconds : null;
-    const movie = () => this.video.create(who, { request, photoFileIds: photoIds, side: asked.length === 1 ? asked[0]! : null, seconds });
+    const movie = () => this.video.create(who, { request, photoFileIds: photoIds, sides: asked, seconds, material });
     if (input.kind === 'video' || (input.kind !== 'image' && seconds)) return movie();
     const { tenantId } = who;
     const llm = await this.deps.llmFor(tenantId);
@@ -383,8 +380,8 @@ export class MediaStudioService {
     const cur = await this.current(tenantId, workId);
     if (!cur) return { error: NOT_FOUND };
     const { work, versions, v } = cur;
-    if (v.video) return { error: '動画は、まだ会話では直せません。開いて、右の台本の字と読み上げを直してください' };
     const text = s(instruction, MEDIA_LIMITS.requestMax);
+    if (v.video) return this.video.revise(who, cur, text, photoFileId);
     const photo = await this.takePhoto(who, photoFileId);
     if (photo && 'error' in photo) return photo;
     if (!text && !photo) return { error: '直したいことを書いてください' };
@@ -534,25 +531,34 @@ export class MediaStudioService {
     return this.place(who, cur.work, v.id, assets, targets, input.replace === true, sg);
   }
 
-  /** 動画を送る。作っている途中なら、できあがったら送るように覚える。 */
-  private async sendVideo(who: MediaViewer, work: StoredWork, v: StoredMediaVersion, all: MediaScreen[], replace: boolean, sg: MediaSignage): Promise<{ screens: string[]; problems: string[]; later?: boolean } | { error: string }> {
-    const side = v.sides[0]!;
-    const targets = all.filter((t) => t.orientation === side);
-    const problems = all.filter((t) => t.orientation !== side).map((t) => `${t.name}: ${MEDIA_SIDES[t.orientation].label}の画面なので、${MEDIA_SIDES[side].label}の動画は送りませんでした`);
-    if (all.length && !targets.length) return { error: problems.join('。') };
-    if (v.video!.state === 'failed') return { error: `動画を作れていません（${v.video!.error ?? '理由は分かりません'}）` };
-    if (v.video!.state !== 'ready') {
-      if (!targets.length) return { error: 'まだ作っています。できあがってから登録してください' };
-      await this.deps.store.setVideo(who.tenantId, v.id, { video: { sendTo: targets.map((t) => t.id) } });
-      return { screens: targets.map((t) => t.name), problems, later: true };
+  /** 動画を送る。画面の向きのものを選ぶ。作っている途中か、その向きがまだ無ければ、できあがったら送るように覚える。 */
+  private async sendVideo(who: MediaViewer, work: StoredWork, v: StoredMediaVersion, targets: MediaScreen[], replace: boolean, sg: MediaSignage): Promise<{ screens: string[]; problems: string[]; later?: boolean } | { error: string }> {
+    const { tenantId, userId } = who;
+    const video = v.video!;
+    if (video.state === 'failed') return { error: `動画を作れていません（${video.error ?? '理由は分かりません'}）` };
+    const need = SIDES.filter((x) => targets.some((t) => t.orientation === x) && !v.sides.includes(x));
+    const ids = targets.map((t) => t.id);
+    if (need.length) {
+      // 無い向きは、足した版を描いてから、すべての画面に同じ版を送る
+      const e = await this.video.addSides(who, v, SIDES.filter((x) => v.sides.includes(x) || need.includes(x)), [...new Set([...video.sendTo, ...ids])]);
+      return e ?? { screens: targets.map((t) => t.name), problems: [], later: true };
     }
-    const mp4 = await this.deps.files.get(who.tenantId, fileKey(v.id, side));
-    if (!mp4) return { error: '動画を読めませんでした' };
-    const { voice, beat, track } = v.video!.script;
-    const r = await sg.addVideo(who.tenantId, who.userId, mp4, work.title, await this.deps.files.get(who.tenantId, fileKey(v.id, side, true)), { aiMade: v.art === 'ai', sound: !!(voice || beat || track) });
-    if ('error' in r) return { error: `サイネージに足せませんでした（${r.error}）` };
-    const out = await this.place(who, work, v.id, new Map([[side, r.assetId]]), targets, replace, sg);
-    return 'error' in out ? out : { ...out, problems: [...problems, ...out.problems] };
+    if (video.state !== 'ready') {
+      if (!targets.length) return { error: 'まだ作っています。できあがってから登録してください' };
+      await this.deps.store.setVideo(tenantId, v.id, { video: { sendTo: [...new Set([...video.sendTo, ...ids])] } });
+      return { screens: targets.map((t) => t.name), problems: [], later: true };
+    }
+    const { voice, beat, track } = video.script;
+    const assets = new Map<MediaSide, string>();
+    for (const side of targets.length ? SIDES.filter((x) => targets.some((t) => t.orientation === x)) : v.sides) {
+      const mp4 = await this.deps.files.get(tenantId, fileKey(v.id, side));
+      if (!mp4) return { error: '動画を読めませんでした' };
+      const name = `${work.title}${v.sides.length > 1 ? `（${MEDIA_SIDES[side].label}）` : ''}`;
+      const r = await sg.addVideo(tenantId, userId, mp4, name, await this.deps.files.get(tenantId, fileKey(v.id, side, true)), { aiMade: v.art === 'ai', sound: !!(voice || beat || track) });
+      if ('error' in r) return { error: `サイネージに足せませんでした（${r.error}）` };
+      assets.set(side, r.assetId);
+    }
+    return this.place(who, work, v.id, assets, targets, replace, sg);
   }
 
   /** 登録した素材を、選んだ画面のスケジュールに足し、送ったことを残す。 */
@@ -603,10 +609,10 @@ export class MediaStudioService {
     return w ? { work: (await this.views(who.tenantId, [w]))[0]!, versions: (await this.deps.store.versions(who.tenantId, workId)).map(viewOf) } : null;
   }
 
-  /** 今月描いた絵の数と上限、1 枚の費用の目安（円）。 */
-  async usage(tenantId: string): Promise<{ used: number; limit: number; imageJpy: number }> {
-    const { mediaStudio } = await this.deps.repo.getTenantSettings(tenantId);
-    return { used: await this.deps.store.drawnSince(tenantId, monthStart(this.now())), limit: mediaStudio.monthlyImages, imageJpy: Math.ceil(mediaImageJpy()) };
+  /** 今月描いた絵の数と上限、1 枚の費用の目安（円）、今月の AI の動画の秒数と上限と、1 秒の費用の目安（円）。 */
+  async usage(tenantId: string): Promise<{ used: number; limit: number; imageJpy: number; videoUsed: number; videoLimit: number; videoJpy: number }> {
+    const [{ mediaStudio }, video] = await Promise.all([this.deps.repo.getTenantSettings(tenantId), this.video.budget(tenantId)]);
+    return { used: await this.deps.store.drawnSince(tenantId, jstMonthStart(this.now())), limit: mediaStudio.monthlyImages, imageJpy: Math.ceil(mediaImageJpy()), videoUsed: video.used, videoLimit: video.limit, videoJpy: VIDEO_USD_PER_SECOND * usdJpy() };
   }
 
   /**
@@ -641,7 +647,7 @@ export class MediaStudioService {
   }
 
   /**
-   * 使わなくなった部品（描いた絵・渡された写真）を片付ける（ワーカーから。第64.16節）。できあがった画像は残る。
+   * 使わなくなった部品（描いた絵・AI の動画・読み上げ・渡された写真）を片付ける（ワーカーから。第64.16節）。できあがった画像は残る。
    *
    * @returns 片付けた数
    */

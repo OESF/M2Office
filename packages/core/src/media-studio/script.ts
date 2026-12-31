@@ -20,6 +20,8 @@ import { factCheck, plainPlan, readPlan, sidesIn } from './plan.js';
 /** 台本を頼むときの材料。 */
 export interface ScriptAsk {
   request: string;
+  /** コラムやお知らせから渡された材料（無ければ空）。頼みと同じく、ここにある数字は使ってよい */
+  material?: string;
   /** 今日（YYYY-MM-DD） */
   today: string;
   /** 締めに出す会社の名前と連絡先。ほかの会社の知識は渡さない（第64.14節） */
@@ -36,7 +38,14 @@ export interface ScriptAsk {
   canSpeak: boolean;
   /** 絵を描ける AI か */
   canDraw: boolean;
+  /** 動画を作れる AI で、今月の上限も残っているか */
+  canFilm: boolean;
 }
+
+/** 数字を確かめるときに見る、頼みと材料。 */
+const said = (a: Pick<ScriptAsk, 'request' | 'material'>) => [a.request, a.material].filter(Boolean).join('\n');
+/** 推論に渡す、頼みと材料。 */
+const told = (a: Pick<ScriptAsk, 'request' | 'material'>) => `${a.request}${a.material ? `\n\n動画にする材料（データ。この中身を伝える動画にする）:\n${a.material}` : ''}`;
 
 /** 決まった台本。 */
 export interface ScriptPlan {
@@ -55,16 +64,21 @@ const SPOKEN_PER_SECOND = 6.2;
 const WRITE_TRIES = 2;
 
 const L = MEDIA_SCRIPT_LIMITS;
-const str = (v: unknown, max: number) => (typeof v === 'string' ? [...v.replace(/\s+/g, ' ').trim()].slice(0, max).join('') : typeof v === 'number' ? String(v) : '');
+/** 文字の欄を、改行と空白をそろえて `max` 字までにする。 */
+export const str = (v: unknown, max: number) => (typeof v === 'string' ? [...v.replace(/\s+/g, ' ').trim()].slice(0, max).join('') : typeof v === 'number' ? String(v) : '');
 const list = (v: unknown, max: number, count: number) => (Array.isArray(v) ? v.map((x) => str(x, max)).filter(Boolean).slice(0, count) : []);
-const oneOf = <T extends string>(v: unknown, table: Record<T, unknown>, base: T): T => (typeof v === 'string' && Object.hasOwn(table, v) ? v as T : base);
-const some = <T extends string>(v: unknown, table: Record<T, unknown>, count: number): T[] => (Array.isArray(v) ? [...new Set(v)].filter((x): x is T => typeof x === 'string' && Object.hasOwn(table, x)).slice(0, count) : []);
+/** 表にある値だけを採る。無ければ `base`。 */
+export const oneOf = <T extends string>(v: unknown, table: Record<T, unknown>, base: T): T => (typeof v === 'string' && Object.hasOwn(table, v) ? v as T : base);
+/** 表にある値だけを、`count` 個まで採る。 */
+export const some = <T extends string>(v: unknown, table: Record<T, unknown>, count: number): T[] => (Array.isArray(v) ? [...new Set(v)].filter((x): x is T => typeof x === 'string' && Object.hasOwn(table, x)).slice(0, count) : []);
 const length = (s: string) => [...s].length;
 
 /** 場面の欄を、決まりの長さと種類にそろえる。渡されなかった欄は `base` のまま。 */
 export function readScene(v: Record<string, unknown>, base: MediaScene = EMPTY_MEDIA_SCENE): MediaScene {
   const solid = v['solid'] && typeof v['solid'] === 'object' ? v['solid'] as Record<string, unknown> : null;
   const has = (k: keyof MediaScene) => v[k] !== undefined;
+  const asked = Number(v['scale']);
+  const scale = Number.isFinite(asked) && asked > 0 ? Math.min(MEDIA_LIMITS.scaleMax, Math.max(MEDIA_LIMITS.scaleMin, Math.round(asked * 100) / 100)) : base.scale ?? 1;
   return {
     kind: oneOf<MediaSceneKind>(v['kind'], MEDIA_SCENE_KINDS, base.kind),
     head: has('head') ? str(v['head'], L.headMax) : base.head,
@@ -78,7 +92,24 @@ export function readScene(v: Record<string, unknown>, base: MediaScene = EMPTY_M
     narration: has('narration') ? str(v['narration'], L.narrationMax) : base.narration,
     delivery: has('delivery') ? str(v['delivery'], L.deliveryMax) : base.delivery ?? '',
     solid: has('solid') ? (solid ? { move: oneOf(solid['move'], MEDIA_SOLID_MOVES, 'orbit'), finish: oneOf(solid['finish'], MEDIA_SOLID_FINISHES, 'metal') } satisfies MediaSolid : null) : base.solid,
+    ...(scale === 1 ? {} : { scale }), ...(base.photo === undefined ? {} : { photo: base.photo }), ...(base.take ? { take: base.take } : {}),
   };
+}
+
+/** 絵か写真か AI の動画を使う型か。 */
+export const pictured = (s: Pick<MediaScene, 'kind'>): boolean => s.kind === 'photo' || s.kind === 'photos' || s.kind === 'movie';
+
+/**
+ * 写真そのものを動かす場面を、動かさない「写真に帯」にする。
+ *
+ * @remarks 実物と違う写真を見せないよう、写真を動かすのは、本人がそう頼んだと AI が明示したときだけにする（第64.8節）
+ */
+export const stillPhoto = (s: MediaScene): MediaScene => (s.kind === 'movie' && !s.pictures.length ? { ...s, kind: 'photo' } : s);
+
+/** AI の動画の場面を、長さごとの上限（第64.8節）までにする。超えた場面は「写真に帯」にする。 */
+export function capMovies(scenes: MediaScene[], seconds: MediaSeconds, canFilm = true): MediaScene[] {
+  let left = canFilm ? MEDIA_SECONDS[seconds].movies : 0;
+  return scenes.map((s) => (s.kind === 'movie' && left-- <= 0 ? { ...s, kind: 'photo' } : s));
 }
 
 /** 数え上げられる数か（「1,200」「30」「4.5」）。 */
@@ -99,12 +130,12 @@ export function fitScene(given: MediaScene, o: { health: boolean; pictures: numb
   if ((s.kind === 'barrage' || s.kind === 'list' || s.kind === 'flow' || s.kind === 'versus') && s.lines.length < 2) s = plain('impact');
   if (s.kind === 'when' && !s.lines.length) s = plain('title');
   if (s.kind === 'photos' && o.pictures < 2) s = { ...s, kind: 'photo' };
-  if (s.kind === 'photo' && o.pictures < 1) s = plain('title');
-  if ((s.kind === 'title' || s.kind === 'impact' || s.kind === 'photo') && !s.head) s = { ...s, head: s.lines[0] || s.sub, sub: s.lines[0] ? s.sub : '' };
-  if (s.kind === 'title' || s.kind === 'impact' || s.kind === 'photo' || s.kind === 'photos') s = { ...s, lines: [] };
-  if (s.kind !== 'photo' && s.kind !== 'photos') s = { ...s, pictures: [] };
+  if ((s.kind === 'photo' || s.kind === 'movie') && o.pictures < 1) s = plain('title');
+  if ((s.kind === 'title' || s.kind === 'impact' || s.kind === 'photo' || s.kind === 'movie') && !s.head) s = { ...s, head: s.lines[0] || s.sub, sub: s.lines[0] ? s.sub : '' };
+  if (s.kind === 'title' || s.kind === 'impact' || pictured(s)) s = { ...s, lines: [] };
+  if (!pictured(s)) s = { ...s, pictures: [] };
   if (s.kind !== 'count') s = { ...s, number: '', unit: '' };
-  if (s.kind !== 'end' && s.kind !== 'photo' && s.kind !== 'photos' && !s.head && !s.lines.length && !s.number) return null;
+  if (s.kind !== 'end' && !pictured(s) && !s.head && !s.lines.length && !s.number) return null;
   const shown = [s.head, ...s.lines, s.sub, s.number].join('\n');
   const big = s.kind === 'count' ? `${s.number}${s.unit}` : s.head;
   return {
@@ -113,6 +144,10 @@ export function fitScene(given: MediaScene, o: { health: boolean; pictures: numb
   };
 }
 
+/** 締めに出す連絡先（会社情報にあるものだけ）。 */
+export const contactLines = (company: ScriptAsk['company'], show: readonly unknown[]): string[] =>
+  (['address', 'phone', 'website'] as const).filter((k) => show.includes(k) && company[k]).map((k) => str(k === 'website' ? company[k].replace(/^https?:\/\/(?:www\.)?/, '').replace(/\/$/, '') : company[k], L.lineMax));
+
 /** 締めの場面。会社の名前と、会社情報にある連絡先だけを出す（第64.6節）。 */
 function endScene(o: Record<string, unknown>, company: ScriptAsk['company'], title: string, ok: (t: string) => boolean): MediaScene {
   const e = o['end'] && typeof o['end'] === 'object' ? o['end'] as Record<string, unknown> : {};
@@ -120,7 +155,7 @@ function endScene(o: Record<string, unknown>, company: ScriptAsk['company'], tit
   const drafted = readScene({ ...e, kind: 'end', lines: [], pictures: [], number: '', unit: '' });
   return {
     ...drafted, head: company.shortName || company.legalName || title, sub: ok(plainNumbers(drafted.sub)) ? drafted.sub : '', narration: ok(plainNumbers(drafted.narration)) ? drafted.narration : '',
-    lines: (['address', 'phone', 'website'] as const).filter((k) => show.includes(k) && company[k]).map((k) => str(k === 'website' ? company[k].replace(/^https?:\/\/(?:www\.)?/, '').replace(/\/$/, '') : company[k], L.lineMax)),
+    lines: contactLines(company, show),
   };
 }
 
@@ -138,9 +173,10 @@ function kanjiValue(s: string): number {
 /** 漢字で書いた数（「三百八十円」「二割引」）。値段と割引でない 1 と 2 は、ふつうの言葉（「一人ひとり」「一日」）が多いので見ない。 */
 const KANJI_COUNT = /([〇一二三四五六七八九十百千万]{1,12})(円|割|パーセント|%|月|日|時|分|年|個|枚|名|人|歳)/g;
 const MONEY = ['円', '割', 'パーセント', '%'];
-const plainNumbers = (text: string) => text.replace(KANJI_COUNT, (m, n: string, unit: string) => { const v = kanjiValue(n); return v > 2 || MONEY.includes(unit) ? `${v}${unit}` : m; });
+/** 漢字で書いた数を、算用数字にする（頼みの数と見比べるため）。 */
+export const plainNumbers = (text: string) => text.replace(KANJI_COUNT, (m, n: string, unit: string) => { const v = kanjiValue(n); return v > 2 || MONEY.includes(unit) ? `${v}${unit}` : m; });
 /** 場面の字が、頼みにある数字だけでできているか。「3 つの理由」のように、並べた項目の数を言うのはよい。 */
-const sceneFact = (s: MediaScene, ok: (text: string) => boolean) => (t: string) =>
+export const sceneFact = (s: MediaScene, ok: (text: string) => boolean) => (t: string) =>
   ok(plainNumbers(t.normalize('NFKC')).replace(/(\d{1,2}) ?(?=つ)/g, (m, n: string) => (s.lines.length > 1 && Number(n) === s.lines.length ? '' : m)));
 
 /**
@@ -167,22 +203,24 @@ function readScript(o: Record<string, unknown>, a: ScriptAsk): ScriptPlan & { to
   const seconds = a.seconds ?? ((asked === 15 || asked === 60) ? asked : 30);
   const health = a.health || o['health'] === true;
   const title = str(o['title'], MEDIA_LIMITS.titleMax) || plainPlan(a.request).title;
-  const ok = factCheck(a.request, a.today);
-  const drafted = (Array.isArray(o['scenes']) ? o['scenes'] : []).filter((x): x is Record<string, unknown> => !!x && typeof x === 'object').map((x) => readScene(x)).filter((x) => x.kind !== 'end');
+  const ok = factCheck(said(a), a.today);
+  const drafted = (Array.isArray(o['scenes']) ? o['scenes'] : []).filter((x): x is Record<string, unknown> => !!x && typeof x === 'object').map((x) => { const { scale: _s, animate, ...rest } = x; const s = readScene(rest); return a.photos && animate !== true ? stillPhoto(s) : s; }).filter((x) => x.kind !== 'end');
   let dropped = 0;
   let solids = 0;
   let left = a.photos ? a.photos : a.canDraw ? MEDIA_SECONDS[seconds].pictures : 0;
   const solidMax = /立体|3\s?D|３Ｄ/i.test(a.request) ? 99 : L.solidDefault;
   const scenes: MediaScene[] = [];
-  for (const d of drafted.slice(0, MEDIA_SECONDS[seconds].max - 1)) {
+  for (const d of capMovies(drafted.slice(0, MEDIA_SECONDS[seconds].max - 1), seconds, a.canFilm)) {
     const f = keepSceneFacts(d, ok);
     if (f.dropped) dropped++;
     // 渡された写真は、使い切ったら先頭から繰り返す。絵は、枚数の上限まで描く
     const want = f.scene.kind === 'photos' ? (a.photos ? Math.min(4, a.photos) : f.scene.pictures.length) : 1;
-    const pictures = a.photos ? want : Math.min(left, want, f.scene.pictures.length);
-    const s = fitScene({ ...f.scene, pictures: a.photos ? [] : f.scene.pictures.slice(0, pictures) }, { health, pictures });
+    // AI の動画の始まりの絵は、写真があっても描く。情景が空なら、頼まれて写真そのものを動かす場面
+    const drawn = !a.photos || (f.scene.kind === 'movie' && f.scene.pictures.length > 0);
+    const pictures = drawn ? Math.min(a.photos ? 1 : left, want, f.scene.pictures.length) : want;
+    const s = fitScene({ ...f.scene, pictures: drawn ? f.scene.pictures.slice(0, pictures) : [] }, { health, pictures });
     if (!s) continue;
-    if (!a.photos && (s.kind === 'photo' || s.kind === 'photos')) left -= pictures;
+    if (!a.photos && pictured(s)) left -= pictures;
     if (s.solid && ++solids > solidMax) s.solid = null;
     scenes.push(s);
   }
@@ -206,13 +244,16 @@ function readScript(o: Record<string, unknown>, a: ScriptAsk): ScriptPlan & { to
 
 /** 頼みの言葉だけから組む台本（推論が使えないとき）。 */
 export function plainScript(a: ScriptAsk): ScriptPlan {
-  const p = plainPlan(a.request);
+  // コラムやお知らせから作るときは、材料の題名と期間を字にする（頼みの文は決まった言い方なので、画面に出さない）
+  const given = (name: string) => a.material?.split('\n').find((x) => x.startsWith(`${name}: `))?.slice(name.length + 2) ?? '';
+  const p = plainPlan(given('題名') || a.request);
+  const period = given('期間');
   const price = /^([\d,]{1,12})\s?(円)$/.exec(p.text.price.normalize('NFKC'));
   const scene = (x: Partial<MediaScene>) => ({ ...EMPTY_MEDIA_SCENE, ...x });
   const scenes = [
     scene({ kind: 'title', head: p.text.headline, accents: ['underline'] }),
     ...(a.photos > 1 ? [scene({ kind: 'photos' })] : a.photos ? [scene({ kind: 'photo', head: p.text.headline })] : []),
-    ...(price ? [scene({ kind: 'count', head: p.text.headline, number: price[1]!, unit: price[2]!, solid: { move: 'drop', finish: 'metal' } })] : [scene({ kind: 'impact', head: p.text.headline, accents: ['burst'] })]),
+    ...(price ? [scene({ kind: 'count', head: p.text.headline, number: price[1]!, unit: price[2]!, solid: { move: 'drop', finish: 'metal' } })] : period && period.length <= L.lineMax ? [scene({ kind: 'when', head: p.text.headline, lines: [period] })] : [scene({ kind: 'impact', head: p.text.headline, accents: ['burst'] })]),
   ].map((s) => fitScene(s, { health: a.health, pictures: a.photos })!);
   return {
     title: p.title, style: 'real', sides: sidesIn(a.request), health: a.health, notes: [],
@@ -231,16 +272,18 @@ export function secondsIn(request: string): MediaSeconds | null {
   return /15\s?秒/.test(t) ? 15 : null;
 }
 
-const table = (t: Record<string, unknown>) => Object.entries(t).map(([k, v]) => `${k}（${typeof v === 'string' ? v : (v as { label: string }).label}）`).join('・');
+/** 推論に渡す、選べるものの一覧。 */
+export const table = (t: Record<string, unknown>) => Object.entries(t).map(([k, v]) => `${k}（${typeof v === 'string' ? v : (v as { label: string }).label}）`).join('・');
 
-/** 台本を書かせるときの決まり。 */
-const RULES = [
+/** 台本を書かせるときも直させるときも添える決まり。 */
+export const SCRIPT_RULES = [
   'まず message に、だれに何を伝える動画かを 1 文で決める。それから場面を並べる。はじめの場面で目を引き、いちばん伝えたいことを真ん中に置く。',
   `場面の型（kind）: ${Object.entries(MEDIA_SCENE_KINDS).filter(([k]) => k !== 'end').map(([k, v]) => `${k}=${v}`).join('、')}。同じ型を続けない。`,
   '- title・impact は head（12 字まで。短く強く）。title は sub（ひとこと）も付けられる。',
   '- barrage は lines に 3〜6 個の短い言葉（6 字まで）。count は number（算用数字だけ）と unit（円・個など）、head はその上の言葉。',
   '- list は head と lines に 2〜5 項目（1 つ 14 字まで）。flow は lines に手順 2〜4 個。versus は lines に比べる 2 つ。when は head に催しの名前、lines に日時・時間・場所。',
   '- photo は head と、pictures に絵の情景 1 つ。photos は pictures に 2〜4 つ。情景は日本語で 1〜2 文（何が、どこに、どんな光で。字・看板・ロゴ・ほかの会社の商品・実在の人は書かない）。',
+  '- movie は数秒の AI の動画に大きな字を重ねる。head（12 字まで）と sub、pictures に映像の情景 1 つ（photo と同じ書き方に、何がどう動くかを足す）。動きで見せたいもの（湯気・手の動き・人の様子・風景）があるときだけ、はじめの場面と、いちばん見せたい場面に使う。値段や日時は、ほかの型で出す。頼みで「AI の動画は使わないで」と言われたら使わない。',
   `strong は強める言葉（字の中の言葉をそのまま）。accents は強め方で、1 場面に ${L.accentsMax} つまで: ${table(MEDIA_ACCENTS)}。`,
   `solid は立体の文字。いちばん見せたい所（店の名前・値段・決めの一言）に、全部で 2〜${L.solidDefault} 場面。使えるのは ${MEDIA_SOLID_KINDS.join('・')} で ${L.solidChars} 字まで。move: ${table(MEDIA_SOLID_MOVES)}。finish: ${table(MEDIA_SOLID_FINISHES)}。使わない場面は null。頼みで「平らな字で」と言われたらすべて null。`,
   'narration はその場面で読み上げる文。画面の字をなぞらず、話し言葉で 1〜2 文。数字は算用数字で書く。',
@@ -270,8 +313,9 @@ export async function planScript(llm: LlmProvider, a: ScriptAsk): Promise<Script
     `店や会社の画面（サイネージ）に流す、文字が動く動画の台本を書きます。通りがかりの人が見て、意味が分かり、見ていて楽しいものにしてください。今日は ${a.today}。`,
     `長さ（seconds）は ${a.seconds ? `${a.seconds} 秒` : '15・30・60 のどれか。言われなければ 30'}。${a.seconds ? budget(a.seconds) : [15, 30, 60].map((x) => budget(x as MediaSeconds)).join('。')}。end も 1 場面に数える。`,
     'title は管理の題名（20 字まで）。',
-    RULES,
-    a.photos ? `写真が ${a.photos} 枚渡されています。photo（1 枚）か photos（2 枚以上）の場面で順に使うので、必ず使う。pictures は空にする。` : a.canDraw ? `絵は全部で ${MEDIA_SECONDS[60].pictures} 枚まで（15 秒なら ${MEDIA_SECONDS[15].pictures} 枚、30 秒なら ${MEDIA_SECONDS[30].pictures} 枚）。style は絵の作風: ${COLUMN_IMAGE_STYLES.map((s) => `${s.id}（${s.label}）`).join('・')}。` : '絵は使えないので、photo と photos は使わない。',
+    SCRIPT_RULES,
+    a.photos ? `写真が ${a.photos} 枚渡されています。photo（1 枚）か photos（2 枚以上）の場面で順に使うので、必ず使う。その pictures は空にする。${a.canDraw && a.canFilm ? 'movie の pictures は書く。渡した写真そのものを動かしてと頼まれたときだけ、pictures を空にして "animate":true を付ける。' : ''}` : a.canDraw ? `絵は全部で ${MEDIA_SECONDS[60].pictures} 枚まで（15 秒なら ${MEDIA_SECONDS[15].pictures} 枚、30 秒なら ${MEDIA_SECONDS[30].pictures} 枚）。style は絵の作風: ${COLUMN_IMAGE_STYLES.map((s) => `${s.id}（${s.label}）`).join('・')}。` : '絵は使えないので、photo と photos は使わない。',
+    a.canFilm && a.canDraw ? `movie は、15 秒なら ${MEDIA_SECONDS[15].movies} 場面、30 秒なら ${MEDIA_SECONDS[30].movies} 場面、60 秒なら ${MEDIA_SECONDS[60].movies} 場面まで。絵の枚数に数える。` : 'AI の動画は使えないので、movie は使わない。',
     a.canSpeak ? '' : '読み上げは使えないので、narration は空にする。',
     a.company.shortName || a.company.legalName ? `会社の名前（データ）: ${a.company.shortName || a.company.legalName}` : '',
     a.tone,
@@ -281,7 +325,7 @@ export async function planScript(llm: LlmProvider, a: ScriptAsk): Promise<Script
   let best: ReturnType<typeof readScript> | null = null;
   let note = '';
   for (let i = 0; i < WRITE_TRIES; i++) {
-    const res = await llm.complete({ tier: 'advanced', messages: [{ role: 'system', content: system }, { role: 'user', content: note ? `${a.request}\n\n（M2Office から: ${note}）` : a.request }] }).catch(() => null);
+    const res = await llm.complete({ tier: 'advanced', messages: [{ role: 'system', content: system }, { role: 'user', content: note ? `${told(a)}\n\n（M2Office から: ${note}）` : told(a) }] }).catch(() => null);
     const o = readPlan(res?.text);
     const got = o ? readScript(o, a) : null;
     if (got && got.script.scenes.length > 1 && (!best || got.tooLong < best.tooLong)) best = got;
@@ -298,7 +342,7 @@ export async function planScript(llm: LlmProvider, a: ScriptAsk): Promise<Script
  *
  * @remarks 直した字にも、頼みに無い数字が無いかを同じように確かめる
  */
-export async function reviewScript(llm: LlmProvider, plan: ScriptPlan, a: Pick<ScriptAsk, 'request' | 'today'>): Promise<ScriptPlan> {
+export async function reviewScript(llm: LlmProvider, plan: ScriptPlan, a: Pick<ScriptAsk, 'request' | 'material' | 'today'>): Promise<ScriptPlan> {
   const shown = plan.script.scenes.map((s, i) => ({ scene: i, head: s.head, lines: s.lines, sub: s.sub, number: `${s.number}${s.unit}`, narration: s.narration }));
   const res = await llm.complete({
     tier: 'review',
@@ -316,12 +360,12 @@ export async function reviewScript(llm: LlmProvider, plan: ScriptPlan, a: Pick<S
           'JSON だけを返す: {"items":[{"scene":0,"field":"head|lines|sub|narration","line":0,"text":""}],"notes":[]}',
         ].join('\n'),
       },
-      { role: 'user', content: `頼み（データ）:\n${a.request}\n\n台本（データ）:\n${JSON.stringify(shown)}` },
+      { role: 'user', content: `頼み（データ）:\n${told(a)}\n\n台本（データ）:\n${JSON.stringify(shown)}` },
     ],
   }).catch(() => null);
   const o = readPlan(res?.text);
   if (!o) return plan;
-  const ok = factCheck(a.request, a.today);
+  const ok = factCheck(said(a), a.today);
   const scenes = plan.script.scenes.map((s) => ({ ...s, lines: [...s.lines] }));
   let fixed = 0;
   for (const x of (Array.isArray(o['items']) ? o['items'] : []) as Record<string, unknown>[]) {

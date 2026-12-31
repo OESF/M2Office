@@ -7,8 +7,9 @@
 alter table media_works drop constraint if exists media_works_kind_check;
 alter table media_works add constraint media_works_kind_check check (kind in ('image', 'video'));
 
+-- 310 で種類を足すので、流し直しても止まらないよう、いまある行は確かめない
 alter table media_parts drop constraint if exists media_parts_kind_check;
-alter table media_parts add constraint media_parts_kind_check check (kind in ('image', 'photo', 'speech', 'clip'));
+alter table media_parts add constraint media_parts_kind_check check (kind in ('image', 'photo', 'speech', 'clip')) not valid;
 
 alter table media_versions add column if not exists state text not null default 'ready' check (state in ('waiting', 'making', 'ready', 'failed'));
 alter table media_versions add column if not exists claimed_at timestamptz;

@@ -473,11 +473,12 @@ const libraryKeeper = new LibraryKeeper({ service: library, store: libraryStore,
 /** コラムのサイネージの置き場。会社の曲は、画像と動画の作成の動画でも使う。 */
 const columnSignageStore = new PostgresColumnSignageStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office');
 // 画像と動画の作成（第64章）。ワーカーは秘書の業務からの頼みと、動画を描くこと、使わなくなった部品の片付けを扱う
+const mediaStudioStore = new PostgresMediaStudioStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office');
 const mediaStudio = new MediaStudioService({
-  design: designFor, store: new PostgresMediaStudioStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'),
+  design: designFor, store: mediaStudioStore,
   repo, files, llmFor: (tenantId) => ai.llmFor(tenantId), logger: log, signage: signageForMedia(signage, signageAccess(repo)),
   // 会社の曲は、コラムのナレーション付きスライドと同じ置き場から選ぶ（第64.9節）
-  video: { tracks: columnSignageStore, ...(process.env['MODEL_TTS']?.trim() ? { ttsModel: process.env['MODEL_TTS'].trim() } : {}) },
+  video: { tracks: columnSignageStore, otherVideos: columnSignageStore, ...(process.env['MODEL_TTS']?.trim() ? { ttsModel: process.env['MODEL_TTS'].trim() } : {}) },
 });
 // 販促物の作成（第41章）。ワーカーは掲示の期間の見張り（サイネージに流す・外すを含む）と、秘書の業務からの頼みを扱う
 const printDesigns = new PrintDesignService({
@@ -723,7 +724,7 @@ const columnPlanner = new ColumnPlanner({
 });
 // サイネージ用の画像を後ろで作り、期間の過ぎた組を外す（第32.18.6節）
 const columnSignage = new ColumnSignageService({
-  store: new PostgresColumnSignageStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'),
+  store: columnSignageStore, otherVideos: mediaStudioStore,
   columns: columns.store, repo, files, llmFor: (tenantId) => ai.llmFor(tenantId), logger: log,
   signage: signageForColumns(signage),
   ...(process.env['MODEL_TTS']?.trim() ? { ttsModel: process.env['MODEL_TTS'].trim() } : {}),

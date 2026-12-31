@@ -138,6 +138,16 @@ async function fetchBlob(path: string): Promise<Blob | null> {
 /** Webの分析の設定の画面に出すもの（第34.18節・第34.22節）。 */
 export interface WebReviewSetupView { candidates: WebReviewCandidates | null; error: string | null; status: WebReviewStatus; apis: WebReviewApis }
 
+/** 画像と動画の作成の、今月使った量・上限・費用の目安（円。動画は 1 秒ぶん）。 */
+export interface MediaUsage {
+  used: number;
+  limit: number;
+  imageJpy: number;
+  videoUsed: number;
+  videoLimit: number;
+  videoJpy: number;
+}
+
 export interface EffectCatalogItem {
   id: string; name: string;
   /** 仕事の分野（「メール」など） */
@@ -1583,7 +1593,7 @@ export interface ExtensionView {
   /** 意思決定支援: 公開の統計とページを使うか（第43.20.9節） */
   decisions?: { publicData: boolean };
   /** 画像と動画の作成: 月に描ける絵の数（第64.10節）。 */
-  mediaStudio?: { monthlyImages: number };
+  mediaStudio?: { monthlyImages: number; monthlyVideoSeconds: number };
   /** 補助金・助成金の案内の設定（会社の関心と業種。第39.3節）。補助金・助成金の案内のときだけある。 */
   subsidies?: { interest: string; industry: string; profile: SubsidyProfile | null };
   /** 会員とポイントの設定（第40.4節）。会員とポイントのときだけある。 */
@@ -3176,10 +3186,10 @@ export const api = {
   /** 画像と動画の作成（仕様書 第64章）。 */
   media: {
     /** 一覧（新しく直した順）の 1 ページと、今月描いた絵の数・上限・1 枚の費用の目安。 */
-    list: (offset = 0) => call<{ items: (MediaWork & { version: MediaVersion | null })[]; total: number; usage: { used: number; limit: number; imageJpy: number }; noVideo: string | null }>(`/media${offset ? `?offset=${offset}` : ''}`),
+    list: (offset = 0) => call<{ items: (MediaWork & { version: MediaVersion | null })[]; total: number; usage: MediaUsage; noVideo: string | null }>(`/media${offset ? `?offset=${offset}` : ''}`),
     /** 1 つと版、送れる画面（サイネージを使えなければ null）。 */
-    get: (id: string) => call<MediaWorkDetail & { screens: MediaScreen[] | null; usage: { used: number; limit: number; imageJpy: number }; tracks: { id: string; name: string }[]; admin: boolean }>(`/media/${encodeURIComponent(id)}`),
-    create: (input: { request: string; sides?: MediaSide[]; photoFileIds?: string[]; kind?: MediaKind; seconds?: MediaSeconds }) => call<MediaWorkDetail>('/media', { method: 'POST', body: JSON.stringify(input) }),
+    get: (id: string) => call<MediaWorkDetail & { screens: MediaScreen[] | null; usage: MediaUsage; tracks: { id: string; name: string }[]; admin: boolean }>(`/media/${encodeURIComponent(id)}`),
+    create: (input: { request?: string; from?: { kind: 'column' | 'announcement'; id: string }; sides?: MediaSide[]; photoFileIds?: string[]; kind?: MediaKind; seconds?: MediaSeconds }) => call<MediaWorkDetail>('/media', { method: 'POST', body: JSON.stringify(input) }),
     /** 会話で直す（新しい版になる）。 */
     revise: (id: string, instruction: string, photoFileId?: string) => call<MediaWorkDetail>(`/media/${encodeURIComponent(id)}/revise`, { method: 'POST', body: JSON.stringify({ instruction, ...(photoFileId ? { photoFileId } : {}) }) }),
     /** 字をその場で直す（新しい版になる）。 */
@@ -3187,11 +3197,11 @@ export const api = {
     /** 動画の台本をその場で直す（新しい版になり、後ろで描き直す）。書かなかった場面は消える。 */
     editScript: (id: string, patch: MediaScriptPatch) => call<MediaWorkDetail>(`/media/${encodeURIComponent(id)}/script`, { method: 'PATCH', body: JSON.stringify(patch) }),
     /** 立体の文字の本格版を描くのに要るもの。 */
-    solid: (id: string, versionId: string) => call<MediaSolidWork>(`/media/${encodeURIComponent(id)}/versions/${encodeURIComponent(versionId)}/solid`),
+    solid: (id: string, versionId: string) => call<{ works: MediaSolidWork[] }>(`/media/${encodeURIComponent(id)}/versions/${encodeURIComponent(versionId)}/solid`),
     /** 描いた 1 場面を渡す（MP4）。 */
-    sendSolid: (id: string, versionId: string, index: number, mp4: Uint8Array) => call<{ partId: string }>(`/media/${encodeURIComponent(id)}/versions/${encodeURIComponent(versionId)}/solid/${index}`, { method: 'POST', body: mp4 as unknown as BodyInit, headers: { 'content-type': 'video/mp4' } }),
+    sendSolid: (id: string, versionId: string, side: MediaSide, index: number, mp4: Uint8Array) => call<{ partId: string }>(`/media/${encodeURIComponent(id)}/versions/${encodeURIComponent(versionId)}/solid/${side}/${index}`, { method: 'POST', body: mp4 as unknown as BodyInit, headers: { 'content-type': 'video/mp4' } }),
     /** 渡した場面で、本格版を組み直す（新しい版になる）。 */
-    polish: (id: string, versionId: string, clips: Record<string, string>) => call<MediaWorkDetail>(`/media/${encodeURIComponent(id)}/versions/${encodeURIComponent(versionId)}/polish`, { method: 'POST', body: JSON.stringify({ clips }) }),
+    polish: (id: string, versionId: string, clips: Partial<Record<MediaSide, Record<string, string>>>) => call<MediaWorkDetail>(`/media/${encodeURIComponent(id)}/versions/${encodeURIComponent(versionId)}/polish`, { method: 'POST', body: JSON.stringify({ clips }) }),
     restore: (id: string, versionId: string) => call<MediaWorkDetail>(`/media/${encodeURIComponent(id)}/restore`, { method: 'POST', body: JSON.stringify({ versionId }) }),
     rename: (id: string, title: string) => call<{ ok: true }>(`/media/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ title }) }),
     /** サイネージに送る（`screenIds` が空なら、素材に登録するだけ）。 */
@@ -4433,7 +4443,7 @@ export const api = {
     setCrmManagers: (managers: string[]) => call<{ ok: true }>('/admin/extensions/crm/settings', { method: 'PUT', body: JSON.stringify({ managers }) }),
     /** 意思決定支援で、公開の統計とページを使うか（仕様書 第43.20.9節）。 */
     /** 画像と動画の作成で、月に描ける絵の数を変える（仕様書 第64.10節）。 */
-    setMediaMonthlyImages: (monthlyImages: number) => call<{ ok: true }>('/admin/extensions/media-studio/settings', { method: 'PUT', body: JSON.stringify({ monthlyImages }) }),
+    setMediaLimits: (limits: { monthlyImages?: number; monthlyVideoSeconds?: number }) => call<{ ok: true }>('/admin/extensions/media-studio/settings', { method: 'PUT', body: JSON.stringify(limits) }),
     setDecisionPublicData: (publicData: boolean) => call<{ ok: true }>('/admin/extensions/decisions/settings', { method: 'PUT', body: JSON.stringify({ publicData }) }),
     /** お客様に満足度を聞くか（第60.19.5節）。 */
     setCrmSurvey: (survey: boolean) => call<{ ok: true }>('/admin/extensions/crm/settings', { method: 'PUT', body: JSON.stringify({ survey }) }),

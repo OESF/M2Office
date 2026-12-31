@@ -118,7 +118,7 @@ function fakeLlm(o: { plan?: object; change?: object; ok?: boolean; fail?: boole
 }
 
 function setup(o: { llm?: unknown; settings?: Partial<TenantSettings>; screens?: MediaScreen[]; placeError?: string; usable?: boolean } = {}) {
-  let settings: TenantSettings = { ...DEFAULT_TENANT_SETTINGS, mediaStudio: { enabled: true, monthlyImages: 300 }, ...o.settings };
+  let settings: TenantSettings = { ...DEFAULT_TENANT_SETTINGS, mediaStudio: { enabled: true, monthlyImages: 300, monthlyVideoSeconds: 300 }, ...o.settings };
   const users = [{ id: 'boss', displayName: '店長', roles: ['admin'] }, { id: 'u1', displayName: '店員', roles: ['member'] }, { id: 'u2', displayName: '別の店員', roles: ['member'] }];
   const audits: { action: string; detail: Record<string, unknown> }[] = [];
   const metas = new Map<string, unknown>();
@@ -186,7 +186,7 @@ test('作る: 画面が縦と横なら両方の向き。絵は正方形で 1 枚
 });
 
 test('作る: 上限・描けない AI・描けなかったときも止めず、会社の色の地にして伝える', async () => {
-  const limited = setup({ llm: fakeLlm(), settings: { mediaStudio: { enabled: true, monthlyImages: 0 } } });
+  const limited = setup({ llm: fakeLlm(), settings: { mediaStudio: { enabled: true, monthlyImages: 0, monthlyVideoSeconds: 300 } } });
   const a = ok(await limited.service.create(u1, { request: '380 円のパン' })).versions[0]!;
   assert.equal(a.art, 'none');
   assert.match(a.notes.join(), /今月の絵の上限（0 枚）に達したため、会社の色の地にしました/);
@@ -237,7 +237,7 @@ test('直す: 描き直せなければ、前の絵のままにする', async () 
   const llm = fakeLlm({ change: { redraw: true, scene: '夜のパン屋' } });
   const x = setup({ llm });
   const made = ok(await x.service.create(u1, { request: '380 円のパン' }));
-  x.setSettings({ mediaStudio: { enabled: true, monthlyImages: 1 } });
+  x.setSettings({ mediaStudio: { enabled: true, monthlyImages: 1, monthlyVideoSeconds: 300 } });
   const v = ok(await x.service.revise(u1, made.work.id, '別の案に')).versions[0]!;
   assert.equal(v.art, 'ai');
   assert.match(v.notes.join(), /上限（1 枚）に達したため、前の絵のままにしました/);
@@ -312,6 +312,6 @@ test('ツール: 使えない人には使えないと返し、拡張機能から
   assert.equal((await tool('media.signage').invoke({ workId: made.workId }, { ...ctx, extensionOrigin: 'private' }) as { available: boolean }).available, false);
   assert.deepEqual((await tool('media.revise').invoke({ workId: made.workId, instruction: '大きく' }, ctx) as { onSignage: string[] }).onSignage, ['入口の画面']);
   assert.equal((await tool('media.find').invoke({ query: '朝' }, ctx) as { count: number }).count, 1);
-  x.setSettings({ mediaStudio: { enabled: false, monthlyImages: 300 } });
+  x.setSettings({ mediaStudio: { enabled: false, monthlyImages: 300, monthlyVideoSeconds: 300 } });
   assert.equal((await tool('media.create').invoke({ request: 'パン' }, ctx) as { available: boolean }).available, false);
 });

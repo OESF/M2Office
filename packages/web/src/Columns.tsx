@@ -11,7 +11,7 @@ import { copyText } from './clipboard.js';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Busy } from './components.js';
 import {
-  COLUMN_COVER_KIND_LABELS, COLUMN_SIGNAGE_STATUS_LABELS, COLUMN_SIGNAGE_VIDEO_LENGTHS, COLUMN_IMAGE_STYLES, COLUMN_IMAGE_STYLE_DEFAULT, COLUMN_NARRATION_VOICES, COLUMN_NARRATION_VOICE_DEFAULT, COLUMN_BGM_DEFAULT, type ColumnImageStyle, type ColumnNarrationVoice, type ColumnSignageVideoSeconds, COLUMN_THEME_SOURCE_LABELS, WEB_COLUMN_STATUS_LABELS, stripSourceMarks,
+  COLUMN_COVER_KIND_LABELS, COLUMN_SIGNAGE_STATUS_LABELS, COLUMN_SIGNAGE_VIDEO_LENGTHS, COLUMN_IMAGE_STYLES, COLUMN_IMAGE_STYLE_DEFAULT, COLUMN_NARRATION_VOICES, COLUMN_NARRATION_VOICE_DEFAULT, COLUMN_BGM_DEFAULT, type ColumnImageStyle, type ColumnNarrationVoice, type ColumnSignageVideoSeconds, COLUMN_THEME_SOURCE_LABELS, WEB_COLUMN_STATUS_LABELS, stripSourceMarks, MEDIA_SECONDS, type MediaSeconds,
   type ColumnPlanSlot, type ColumnSignageSet, type ColumnReviewItem, type WebColumn, type WebColumnStatus, type WebColumnTheme, type WebColumnVersion,
 } from '@m2office/shared';
 import { api, describeError, type ColumnDetail } from './api.js';
@@ -64,13 +64,15 @@ function StatusBadge({ status }: { status: WebColumnStatus }) {
   return <span className={STATUS_BADGE[status]}>{status === 'writing' ? <Busy>{label}</Busy> : label}</span>;
 }
 
-export function Columns({ columnId, onOpen, onApprovals }: {
+export function Columns({ columnId, onOpen, onApprovals, onMakeVideo }: {
   columnId: string | null;
   onOpen: (columnId: string | null) => void;
   onApprovals: () => void;
+  /** 文字の動く動画を作って開く（画像と動画の作成を使える人だけ。仕様書 第64.15.1節） */
+  onMakeVideo?: (columnId: string, seconds: MediaSeconds) => Promise<void>;
 }) {
   return columnId
-    ? <ColumnEditor key={columnId} id={columnId} onBack={() => onOpen(null)} onApprovals={onApprovals} />
+    ? <ColumnEditor key={columnId} id={columnId} onBack={() => onOpen(null)} onApprovals={onApprovals} {...(onMakeVideo ? { onMakeVideo } : {})} />
     : <ColumnList onOpen={(id) => onOpen(id)} />;
 }
 
@@ -243,7 +245,7 @@ function ColumnList({ onOpen }: { onOpen: (id: string) => void }) {
 }
 
 /** 1 つのコラム。直す・校正・書き直しを頼む・版・承認へ進む・コピー。結果の知らせは押したボタンの横に出す。 */
-function ColumnEditor({ id, onBack, onApprovals }: { id: string; onBack: () => void; onApprovals: () => void }) {
+function ColumnEditor({ id, onBack, onApprovals, onMakeVideo }: { id: string; onBack: () => void; onApprovals: () => void; onMakeVideo?: (columnId: string, seconds: MediaSeconds) => Promise<void> }) {
   const [detail, setDetail] = useState<ColumnDetail | null>(null);
   const [draft, setDraft] = useState<{ title: string; body: string; description: string; short: string; long: string } | null>(null);
   const [tab, setTab] = useState<'edit' | 'view'>('edit');
@@ -527,7 +529,7 @@ function ColumnEditor({ id, onBack, onApprovals }: { id: string; onBack: () => v
             {note('submit')}
           </div>
 
-          {(['approved', 'scheduled', 'placed'] as WebColumnStatus[]).includes(column.status) && <ColumnSignage columnId={id} />}
+          {(['approved', 'scheduled', 'placed'] as WebColumnStatus[]).includes(column.status) && <ColumnSignage columnId={id} {...(onMakeVideo ? { onMakeVideo } : {})} />}
 
           <div className="row">
             <button className="link small" onClick={() => setShowVersions(!showVersions)}>{showVersions ? '版を閉じる' : `版（${versions.length}）`}</button>
@@ -563,7 +565,9 @@ function ColumnEditor({ id, onBack, onApprovals }: { id: string; onBack: () => v
  *
  * @remarks サイネージを使っていない会社では出さない。作っているあいだは数秒ごとに読み直す
  */
-function ColumnSignage({ columnId }: { columnId: string }) {
+function ColumnSignage({ columnId, onMakeVideo }: { columnId: string; onMakeVideo?: (columnId: string, seconds: MediaSeconds) => Promise<void> }) {
+  // 文字の動く動画の長さ
+  const [movieSeconds, setMovieSeconds] = useState<MediaSeconds>(30);
   const [data, setData] = useState<Awaited<ReturnType<typeof api.columns.signage>> | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
@@ -652,6 +656,23 @@ function ColumnSignage({ columnId }: { columnId: string }) {
             作成
           </button>
         </div>
+        {onMakeVideo && (
+          <div className="columns-make-card">
+            <h4>文字の動く動画</h4>
+            <div className="columns-make-fields">
+              <label className="columns-make-field">長さ
+                <select value={movieSeconds} disabled={busy || !data.usable} aria-label="文字の動く動画の長さ" onChange={(e) => setMovieSeconds(Number(e.target.value) as MediaSeconds)}>
+                  {Object.keys(MEDIA_SECONDS).map((s) => <option key={s} value={s}>{s} 秒</option>)}
+                </select>
+              </label>
+            </div>
+            <button className="btn ghost small" disabled={busy || !data.usable} onClick={() => {
+              setBusy(true);
+              setMsg(null);
+              onMakeVideo(columnId, movieSeconds).catch((e) => { setMsg({ kind: 'error', text: describeError(e, '作れませんでした') }); setBusy(false); });
+            }}>{busy ? <Busy>作っています…</Busy> : '作成'}</button>
+          </div>
+        )}
       </div>
       <div className="columns-signage-sets">
         {sets.map((x) => (

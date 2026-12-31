@@ -20,8 +20,12 @@ export interface MediaFilm {
   health: boolean;
   /** 渡された写真の部品（順に使う） */
   photos: string[];
-  /** 場面ごとの、本格版の映像の部品（台本の場面と同じ並び。無ければ空文字） */
-  clips: string[];
+  /** 向きごと・場面ごとの、本格版の映像の部品（台本の場面と同じ並び。無ければ空文字） */
+  clips: Partial<Record<MediaSide, string[]>>;
+  /** 絵と AI の動画の形。向きを後から足しても変えず、同じものを使い回す（第64.6節） */
+  shape: MediaSide | 'square';
+  /** コラムやお知らせから渡された材料（無ければ空）。後の直しでも、ここにある数字は使ってよい */
+  material: string;
 }
 
 /** 置き場の版。`parts` は向きごとに使った部品、`scene` は描いた情景（描き直すときに使う）、`film` は動画の部品（画像なら `null`）。 */
@@ -29,6 +33,7 @@ export type StoredMediaVersion = MediaVersion & { parts: Partial<Record<MediaSid
 
 /** 作っている動画の版を書き換えるもの。 */
 export interface MediaVideoPatch {
+  sides?: MediaVersion['sides'];
   video?: Partial<MediaVideo>;
   film?: MediaFilm;
   notes?: string[];
@@ -39,8 +44,8 @@ export interface MediaVideoPatch {
 /** 新しい版。 */
 export type NewMediaVersion = Omit<StoredMediaVersion, 'no' | 'createdAt'>;
 
-/** 部品の種類。描いた絵・渡された写真・読み上げの音・作る人のパソコンで描いた映像。 */
-export type MediaPartKind = 'image' | 'photo' | 'speech' | 'clip';
+/** 部品の種類。描いた絵・渡された写真・読み上げの音・作る人のパソコンで描いた映像・AI の動画。 */
+export type MediaPartKind = 'image' | 'photo' | 'speech' | 'clip' | 'movie';
 
 /** 部品 1 つ。`ok` が false なら、描けなかったか、確かめで使わなかった回。 */
 export interface MediaPart {
@@ -50,6 +55,8 @@ export interface MediaPart {
   promptKey: string;
   mime: string;
   ok: boolean;
+  /** AI の動画の長さ（秒。月の上限を数えるため）。ほかの部品は 0 */
+  seconds?: number;
 }
 
 /** 画像と動画の作成の置き場。 */
@@ -84,12 +91,14 @@ export interface MediaStudioStore {
   setVideo(tenantId: string, versionId: string, patch: MediaVideoPatch): Promise<boolean>;
   addPart(tenantId: string, p: MediaPart): Promise<void>;
   getPart(tenantId: string, id: string): Promise<MediaPart | null>;
-  /** 同じ頼みで作った、使える絵か読み上げ。 */
-  findPart(tenantId: string, promptKey: string, kind?: MediaPartKind): Promise<MediaPart | null>;
+  /** 同じ頼みで作った、使える部品。`any` なら、確かめで使わなかった回も返す（同じものに 2 度費用をかけないため）。 */
+  findPart(tenantId: string, promptKey: string, kind?: MediaPartKind, any?: boolean): Promise<MediaPart | null>;
   /** 使った日時を、いまにする。 */
   touchPart(tenantId: string, id: string): Promise<void>;
   /** `since` から後に絵を描いた回数（使わなかった回も数える。月の上限）。 */
   drawnSince(tenantId: string, since: string): Promise<number>;
+  /** `since` から後に作った AI の動画の秒数（使わなかった回も数える。月の上限）。 */
+  videoSecondsSince(tenantId: string, since: string): Promise<number>;
   /** `before` より後に使っていない部品を消し、消した ID を返す。 */
   purgeParts(tenantId: string, before: string): Promise<string[]>;
 }
@@ -104,7 +113,7 @@ interface VersionRow {
   id: string; work_id: string; no: number; body: Body; parts: StoredMediaVersion['parts'] | null; scene: string; instruction: string; cost_jpy: string | number; created_by: string; created_at: unknown;
   state: MediaVideo['state']; tries: number;
 }
-interface PartRow { id: string; kind: MediaPartKind; prompt_key: string; mime: string; ok: boolean }
+interface PartRow { id: string; kind: MediaPartKind; prompt_key: string; mime: string; ok: boolean; seconds: number }
 
 const toWork = (r: WorkRow): StoredWork => ({
   id: r.id, kind: r.kind, title: r.title, request: r.request, currentVersionId: r.current_version_id, sent: r.sent ?? [],
@@ -114,7 +123,7 @@ const toVersion = (r: VersionRow): StoredMediaVersion => ({
   id: r.id, workId: r.work_id, no: r.no, ...r.body, video: r.body.video ? { ...r.body.video, state: r.state } : null, film: r.body.film ?? null, parts: r.parts ?? {}, scene: r.scene, instruction: r.instruction, costJpy: Number(r.cost_jpy),
   createdBy: r.created_by, createdAt: iso(r.created_at),
 });
-const toPart = (r: PartRow): MediaPart => ({ id: r.id, kind: r.kind, promptKey: r.prompt_key, mime: r.mime, ok: r.ok });
+const toPart = (r: PartRow): MediaPart => ({ id: r.id, kind: r.kind, promptKey: r.prompt_key, mime: r.mime, ok: r.ok, ...(r.seconds ? { seconds: r.seconds } : {}) });
 const bodyOf = (v: NewMediaVersion): Body => ({ text: v.text, look: v.look, color: v.color, art: v.art, style: v.style, sides: v.sides, notes: v.notes, ...(v.video ? { video: v.video, film: v.film } : {}) });
 
 /** PostgreSQL の置き場。会社ごとに `app.tenant_id` を入れて行単位の制限を効かせる。 */
@@ -215,7 +224,7 @@ export class PostgresMediaStudioStore implements MediaStudioStore {
 
   async setVideo(tenantId: string, versionId: string, p: MediaVideoPatch): Promise<boolean> {
     const { state, ...video } = p.video ?? {};
-    const rest = { ...(p.film ? { film: p.film } : {}), ...(p.notes ? { notes: p.notes } : {}), ...(p.art ? { art: p.art } : {}) };
+    const rest = { ...(p.sides ? { sides: p.sides } : {}), ...(p.film ? { film: p.film } : {}), ...(p.notes ? { notes: p.notes } : {}), ...(p.art ? { art: p.art } : {}) };
     const rows = await this.q<{ id: string }>(tenantId, `update media_versions set body = body || jsonb_build_object('video', (body -> 'video') || $3::jsonb) || $4::jsonb,
         state = coalesce($5, state), cost_jpy = coalesce($6, cost_jpy), claimed_at = now()
       where tenant_id = $1 and id = $2 returning id`, [tenantId, versionId, JSON.stringify(video), JSON.stringify(rest), state ?? null, p.costJpy ?? null]);
@@ -223,7 +232,7 @@ export class PostgresMediaStudioStore implements MediaStudioStore {
   }
 
   async addPart(tenantId: string, p: MediaPart): Promise<void> {
-    await this.q(tenantId, `insert into media_parts (id, tenant_id, kind, prompt_key, mime, ok) values ($1, $2, $3, $4, $5, $6)`, [p.id, tenantId, p.kind, p.promptKey, p.mime, p.ok]);
+    await this.q(tenantId, `insert into media_parts (id, tenant_id, kind, prompt_key, mime, ok, seconds) values ($1, $2, $3, $4, $5, $6, $7)`, [p.id, tenantId, p.kind, p.promptKey, p.mime, p.ok, p.seconds ?? 0]);
   }
 
   async getPart(tenantId: string, id: string): Promise<MediaPart | null> {
@@ -231,8 +240,8 @@ export class PostgresMediaStudioStore implements MediaStudioStore {
     return rows[0] ? toPart(rows[0]) : null;
   }
 
-  async findPart(tenantId: string, promptKey: string, kind: MediaPartKind = 'image'): Promise<MediaPart | null> {
-    const rows = await this.q<PartRow>(tenantId, `select * from media_parts where tenant_id = $1 and kind = $3 and prompt_key = $2 and ok order by created_at desc limit 1`, [tenantId, promptKey, kind]);
+  async findPart(tenantId: string, promptKey: string, kind: MediaPartKind = 'image', any = false): Promise<MediaPart | null> {
+    const rows = await this.q<PartRow>(tenantId, `select * from media_parts where tenant_id = $1 and kind = $3 and prompt_key = $2 and (ok or $4) order by ok desc, created_at desc limit 1`, [tenantId, promptKey, kind, any]);
     return rows[0] ? toPart(rows[0]) : null;
   }
 
@@ -242,6 +251,11 @@ export class PostgresMediaStudioStore implements MediaStudioStore {
 
   async drawnSince(tenantId: string, since: string): Promise<number> {
     const rows = await this.q<{ n: string }>(tenantId, `select count(*) as n from media_parts where tenant_id = $1 and kind = 'image' and created_at >= $2`, [tenantId, since]);
+    return Number(rows[0]?.n ?? 0);
+  }
+
+  async videoSecondsSince(tenantId: string, since: string): Promise<number> {
+    const rows = await this.q<{ n: string }>(tenantId, `select coalesce(sum(seconds), 0) as n from media_parts where tenant_id = $1 and kind = 'movie' and created_at >= $2`, [tenantId, since]);
     return Number(rows[0]?.n ?? 0);
   }
 
@@ -340,17 +354,18 @@ export class MemoryMediaStudioStore implements MediaStudioStore {
     this.parts.set(p.id, { ...p, tenantId, createdAt: at, lastUsedAt: at });
   }
 
-  private part(tenantId: string, hit: (p: MediaPart) => boolean): MediaPart | null {
-    const p = [...this.parts.values()].reverse().find((x) => x.tenantId === tenantId && x.ok && hit(x));
-    return p ? { id: p.id, kind: p.kind, promptKey: p.promptKey, mime: p.mime, ok: p.ok } : null;
+  private part(tenantId: string, hit: (p: MediaPart) => boolean, any = false): MediaPart | null {
+    const all = [...this.parts.values()].reverse().filter((x) => x.tenantId === tenantId && hit(x));
+    const p = all.find((x) => x.ok) ?? (any ? all[0] : undefined);
+    return p ? { id: p.id, kind: p.kind, promptKey: p.promptKey, mime: p.mime, ok: p.ok, ...(p.seconds ? { seconds: p.seconds } : {}) } : null;
   }
 
   async getPart(tenantId: string, id: string): Promise<MediaPart | null> {
     return this.part(tenantId, (p) => p.id === id);
   }
 
-  async findPart(tenantId: string, promptKey: string, kind: MediaPartKind = 'image'): Promise<MediaPart | null> {
-    return this.part(tenantId, (p) => p.kind === kind && p.promptKey === promptKey);
+  async findPart(tenantId: string, promptKey: string, kind: MediaPartKind = 'image', any = false): Promise<MediaPart | null> {
+    return this.part(tenantId, (p) => p.kind === kind && p.promptKey === promptKey, any);
   }
 
   async touchPart(tenantId: string, id: string): Promise<void> {
@@ -360,6 +375,10 @@ export class MemoryMediaStudioStore implements MediaStudioStore {
 
   async drawnSince(tenantId: string, since: string): Promise<number> {
     return [...this.parts.values()].filter((p) => p.tenantId === tenantId && p.kind === 'image' && p.createdAt >= since).length;
+  }
+
+  async videoSecondsSince(tenantId: string, since: string): Promise<number> {
+    return [...this.parts.values()].filter((p) => p.tenantId === tenantId && p.kind === 'movie' && p.createdAt >= since).reduce((n, p) => n + (p.seconds ?? 0), 0);
   }
 
   async purgeParts(tenantId: string, before: string): Promise<string[]> {

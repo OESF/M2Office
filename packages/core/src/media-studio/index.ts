@@ -11,4 +11,7 @@ export * from './tools.js';
 export * from './agents.js';
 export * from './script.js';
 export * from './video.js';
+export * from './film.js';
+export * from './revise.js';
+export * from './material.js';
 export { renderMovie, type MovieJob } from './motion/job.js';

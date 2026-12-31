@@ -6,6 +6,7 @@
  * 段 2: 割り込みの文の整え方・よく出す案内の形・受け口の骨組み（値を渡さない）・音の形式・HTML の外への参照・秘書への依頼の見分け方（第31.7節〜第31.9節）。
  */
 
+import { mp4 } from './mp4-fixture.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { activeSignageBand, signageBandLabel, signageBandsOverlap, signageDaysLabel, signageMinutes } from '@m2office/shared';
@@ -16,29 +17,6 @@ import {
   type SignageService,
 } from '../src/index.js';
 
-const box = (type: string, ...parts: Uint8Array[]) => {
-  const body = Buffer.concat(parts);
-  const head = Buffer.alloc(8);
-  head.writeUInt32BE(8 + body.length);
-  head.write(type, 4, 'latin1');
-  return Buffer.concat([head, body]);
-};
-const mp4 = (codec = 'avc1', w = 1280, h = 720, ms = 5000, moovLast = false) => {
-  const mvhd = Buffer.alloc(100);
-  mvhd.writeUInt32BE(1000, 12);
-  mvhd.writeUInt32BE(ms, 16);
-  const soun = Buffer.alloc(24); soun.write('soun', 8, 'latin1');
-  const vide = Buffer.alloc(24); vide.write('vide', 8, 'latin1');
-  const entry = (w2: number, h2: number) => { const e = Buffer.alloc(78); e.writeUInt16BE(w2, 24); e.writeUInt16BE(h2, 26); return e; };
-  const stsd = (c: string, w2: number, h2: number) => Buffer.concat([Buffer.alloc(4), Buffer.from([0, 0, 0, 1]), box(c, entry(w2, h2))]);
-  // 音の箱（mp4a）を先に置き、映像の箱だけを見ることを確かめる
-  const audio = box('trak', box('mdia', box('hdlr', soun), box('minf', box('stbl', box('stsd', stsd('mp4a', 0, 0))))));
-  const video = box('trak', box('mdia', box('hdlr', vide), box('minf', box('stbl', box('stsd', stsd(codec, w, h))))));
-  const moov = box('moov', box('mvhd', mvhd), audio, video);
-  const ftyp = box('ftyp', Buffer.from('isom\0\0\0\0isomavc1', 'latin1'));
-  const mdat = box('mdat', Buffer.alloc(256));
-  return moovLast ? Buffer.concat([ftyp, mdat, moov]) : Buffer.concat([ftyp, moov, mdat]);
-};
 const reader = (b: Buffer) => async (o: number, l: number) => new Uint8Array(b.subarray(o, Math.min(b.length, o + l)));
 
 test('MP4: 映像の箱の H.264・長さ・縦横を読む（moov が後ろにあっても）', async () => {

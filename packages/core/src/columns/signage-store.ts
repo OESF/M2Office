@@ -49,8 +49,8 @@ export interface ColumnSignageStore {
   update(tenantId: string, id: string, patch: ColumnSignagePatch): Promise<void>;
   /** `making` の組を 1 つだけ受け持つ（同じ組を二重に作らない）。受け持てたら `true`。 */
   claim(tenantId: string, id: string, staleBeforeIso: string): Promise<boolean>;
-  /** `since` 以降に作った動画の回数（会社で月の上限に数える）。 */
-  videoAttemptsSince(tenantId: string, since: string): Promise<number>;
+  /** `since` 以降に作った動画の秒数（会社で月の上限に数える。確かめを通らなかった回も含む）。 */
+  videoSecondsSince(tenantId: string, since: string): Promise<number>;
   /** 組を消す（コラムの画面の「削除」。素材に登録したものは、サイネージの素材に残る）。消したら `true`。 */
   deleteSet(tenantId: string, id: string): Promise<boolean>;
 
@@ -196,9 +196,9 @@ export class PostgresColumnSignageStore implements ColumnSignageStore {
     return rows[0]?.name ?? null;
   }
 
-  async videoAttemptsSince(tenantId: string, since: string): Promise<number> {
+  async videoSecondsSince(tenantId: string, since: string): Promise<number> {
     const rows = await this.q<{ n: string | null }>(tenantId,
-      `select coalesce(sum(video_attempts), 0) as n from column_signage where tenant_id = $1 and created_at >= $2`, [tenantId, since]);
+      `select coalesce(sum(video_attempts * coalesce(video_seconds, 8)), 0) as n from column_signage where tenant_id = $1 and created_at >= $2`, [tenantId, since]);
     return Number(rows[0]?.n ?? 0);
   }
 }
@@ -274,7 +274,7 @@ export class MemoryColumnSignageStore implements ColumnSignageStore {
     return at < 0 ? null : this.bgm.splice(at, 1)[0]!.name;
   }
 
-  async videoAttemptsSince(tenantId: string, since: string): Promise<number> {
-    return this.rows.filter((x) => x.tenantId === tenantId && x.createdAt >= since).reduce((n, x) => n + x.videoAttempts, 0);
+  async videoSecondsSince(tenantId: string, since: string): Promise<number> {
+    return this.rows.filter((x) => x.tenantId === tenantId && x.createdAt >= since).reduce((n, x) => n + x.videoAttempts * (x.videoSeconds ?? 8), 0);
   }
 }

@@ -17,7 +17,7 @@ export interface MotionMovie extends DrawContext {
 /** 型ごとの、合う地（前と同じになったら次を使う）。 */
 const TONES: Record<MediaScene['kind'], Tone[]> = {
   title: ['deep', 'brand', 'light'], impact: ['pop', 'brand', 'deep'], barrage: ['brand', 'deep', 'pop'], count: ['light', 'brand', 'deep'], list: ['light', 'brand', 'deep'],
-  flow: ['light', 'brand', 'deep'], versus: ['light', 'deep', 'brand'], photo: ['brand', 'deep'], photos: ['deep', 'light', 'brand'], when: ['brand', 'deep', 'light'], end: ['deep', 'brand'],
+  flow: ['light', 'brand', 'deep'], versus: ['light', 'deep', 'brand'], photo: ['brand', 'deep'], photos: ['deep', 'light', 'brand'], movie: ['deep', 'brand'], when: ['brand', 'deep', 'light'], end: ['deep', 'brand'],
 };
 
 /** 場面ごとの地を決める。隣の場面と同じ地が続かないようにする。立体の字は、明るい面が浮き出る濃い地に置く。 */

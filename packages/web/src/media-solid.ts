@@ -214,6 +214,7 @@ const rest = () => new Promise<void>((done) => { const c = new MessageChannel();
 /**
  * 立体の場面を順に描いて、MP4 にする。
  *
+ * @param work 1 つの向きの分
  * @param onScene 1 場面できるたびに呼ぶ（順に待つ）
  * @param onProgress 進み具合（0〜1）
  * @throws 描けない・書き出せないとき。`signal` で止めたときは AbortError

@@ -209,7 +209,7 @@ export function extensionsRoute(deps: AppDeps) {
         // 会員とポイント: 来店のポイント・購入の率・有効期限・LINE の会員証（第40.4節）
         ...(e.pkg.manifest.id === MEMBERS_EXTENSION_ID ? { members: settings.members } : {}),
         // 画像と動画の作成: 月に描ける絵の数（第64.10節）
-        ...(e.pkg.manifest.id === MEDIA_STUDIO_EXTENSION_ID ? { mediaStudio: { monthlyImages: settings.mediaStudio.monthlyImages } } : {}),
+        ...(e.pkg.manifest.id === MEDIA_STUDIO_EXTENSION_ID ? { mediaStudio: { monthlyImages: settings.mediaStudio.monthlyImages, monthlyVideoSeconds: settings.mediaStudio.monthlyVideoSeconds } } : {}),
         ...(e.pkg.manifest.id === SUBSIDIES_EXTENSION_ID ? { subsidies: { interest: settings.subsidies.interest, industry: settings.subsidies.industry, profile: settings.subsidies.profile } } : {}),
       })),
     });
@@ -1373,18 +1373,23 @@ export function extensionsRoute(deps: AppDeps) {
     return c.json({ ok: true });
   });
 
-  /** 画像と動画の作成で、月に描ける絵の数を変える（管理者だけ。第64.10節）。 */
+  /** 画像と動画の作成で、月に描ける絵の数（`monthlyImages`）と AI の動画の秒数（`monthlyVideoSeconds`）を変える（管理者だけ。第64.10節）。 */
   app.put(`/${MEDIA_STUDIO_EXTENSION_ID}/settings`, async (c) => {
     const { tenant, user } = c.get('ctx');
-    const { monthlyImages } = await c.req.json<{ monthlyImages?: unknown }>().catch(() => ({} as { monthlyImages?: unknown }));
-    if (!Number.isInteger(monthlyImages) || (monthlyImages as number) < 0 || (monthlyImages as number) > MEDIA_LIMITS.monthlyImagesMax) {
-      return c.json({ error: `monthlyImages は 0 から ${MEDIA_LIMITS.monthlyImagesMax} までの整数にしてください` }, 400);
+    const body = await c.req.json<Record<string, unknown>>().catch(() => ({} as Record<string, unknown>));
+    const next: { monthlyImages?: number; monthlyVideoSeconds?: number } = {};
+    for (const [k, max] of [['monthlyImages', MEDIA_LIMITS.monthlyImagesMax], ['monthlyVideoSeconds', MEDIA_LIMITS.monthlyVideoSecondsMax]] as const) {
+      const n = body[k];
+      if (n === undefined) continue;
+      if (typeof n !== 'number' || !Number.isInteger(n) || n < 0 || n > max) return c.json({ error: `${k} は 0 から ${max} までの整数にしてください` }, 400);
+      next[k] = n;
     }
+    if (!Object.keys(next).length) return c.json({ error: '変えるものがありません' }, 400);
     const { mediaStudio } = await deps.repo.getTenantSettings(tenant.id);
-    await deps.repo.saveTenantSettings(tenant.id, 'mediaStudio', { ...mediaStudio, monthlyImages: monthlyImages as number }, user.id);
+    await deps.repo.saveTenantSettings(tenant.id, 'mediaStudio', { ...mediaStudio, ...next }, user.id);
     await deps.repo.appendAudit({
       id: randomUUID(), tenantId: tenant.id, actorType: 'user', actorId: user.id, action: 'extension.settings', targetType: 'extension', targetId: MEDIA_STUDIO_EXTENSION_ID,
-      detail: { monthlyImages }, occurredAt: new Date().toISOString(),
+      detail: next, occurredAt: new Date().toISOString(),
     });
     return c.json({ ok: true });
   });

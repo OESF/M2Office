@@ -120,6 +120,8 @@ export interface MediaStudioSettings {
   enabled: boolean;
   /** 生成 AI が描く絵の、会社の月の上限（枚。コラムの絵とは別に数える。第64.10節） */
   monthlyImages: number;
+  /** 生成 AI の動画の、会社の月の上限（秒。コラムのサイネージ用の動画と合わせて数える。第64.10節） */
+  monthlyVideoSeconds: number;
 }
 
 /** 決まり。 */
@@ -142,12 +144,15 @@ export const MEDIA_LIMITS = {
   brightMax: 1.5,
   /** 月の上限として入れられる値 */
   monthlyImagesMax: 3000,
+  monthlyVideoSecondsMax: 6000,
+  /** コラムやお知らせから渡す材料の長さ */
+  materialMax: 6000,
   /** 部品を、最後に使ってから消すまでの日数（第64.16節） */
   partDays: 90,
 } as const;
 
 /** 画像と動画の作成は既定で切り（第64.4節）。 */
-export const DEFAULT_MEDIA_STUDIO_SETTINGS: MediaStudioSettings = { enabled: false, monthlyImages: 300 };
+export const DEFAULT_MEDIA_STUDIO_SETTINGS: MediaStudioSettings = { enabled: false, monthlyImages: 300, monthlyVideoSeconds: 300 };
 
 /** API が返す 1 つのもの（版は新しい順）。 */
 export interface MediaWorkDetail {

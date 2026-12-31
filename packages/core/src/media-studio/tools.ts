@@ -111,7 +111,7 @@ export const mediaCreate: Tool = {
   risk: 'write-internal',
   activityLabel: '画像か動画を作っています',
   helpText: '画面（サイネージ）に映す画像か動画を 1 つ作ります',
-  description: '画面（サイネージ）に映す画像か、文字の動く動画を 1 つ作る。request は頼みの文のまま（言い換えない）。photoFileId は渡された写真のファイルの ID（あれば）。side は landscape（横）・portrait（縦）・both（両方。画像だけ）を、言われたときだけ。'
+  description: '画面（サイネージ）に映す画像か、文字の動く動画を 1 つ作る。request は頼みの文のまま（言い換えない）。photoFileId は渡された写真のファイルの ID（あれば）。side は landscape（横）・portrait（縦）・both（両方）を、言われたときだけ。'
     + 'kind は image（画像）か video（動画）、seconds は動画の長さ（15・30・60）を、言われたときだけ。動画は台本だけを先に返し、描くのは後ろで進む（数分。できたら本人に知らせる）。できあがりを待たずに答えてよい。'
     + '言われていない値段・期間は入れない。サイネージに出すには、続けて media.signage に workId を渡す（頼まれたときだけ）',
   args: {
@@ -137,16 +137,16 @@ export const mediaCreate: Tool = {
 };
 
 /**
- * 直す（「字をもっと大きく」「値段を 380 円に」「別の案にして」「縦も作って」）。新しい版にする。
+ * 直す（「字をもっと大きく」「値段を 380 円に」「別の案にして」「縦も作って」「2 番目の場面を短く」）。新しい版にする。
  *
  * @remarks 危険度 `write-internal`。サイネージに送った物は、送り直すまで変わらない
  */
 export const mediaRevise: Tool = {
   name: 'media.revise',
   risk: 'write-internal',
-  activityLabel: '画像を直しています',
-  helpText: '作った画像を、頼みのとおりに直します',
-  description: '作った画像を直す（新しい版にする）。動画は直せないので、台本を画面で直すよう理由を返す。物は workId か query（題名の言葉）で指す。どちらも無ければ、頼んだ本人がいちばん新しく直した物。instruction は頼みの文のまま。photoFileId は差し替える写真（あれば）。'
+  activityLabel: '画像か動画を直しています',
+  helpText: '作った画像と動画を、頼みのとおりに直します',
+  description: '作った画像か動画を直す（新しい版にする）。動画は台本を直して返し、描き直しは後ろで進む（できたら本人に知らせる）。物は workId か query（題名の言葉）で指す。どちらも無ければ、頼んだ本人がいちばん新しく直した物。instruction は頼みの文のまま。photoFileId は差し替える写真（あれば）。'
     + '言葉がいくつにも当たれば、直さずに candidates（id・label）を返すので、選んだ id を workId に入れて呼び直す。サイネージに出している物は変わらないので、送り直すなら media.signage を呼ぶ',
   args: {
     properties: {
@@ -158,7 +158,7 @@ export const mediaRevise: Tool = {
   },
   returns: {
     properties: {
-      ...MADE('revised', '直した画像'),
+      ...MADE('revised', '直した画像か動画'),
       onSignage: opt(rArr(rStr('画面の名前', { label: true }), '前の版を送ってある画面（送り直すまで前の版のまま）')),
       ...common('candidates'),
     },
@@ -224,7 +224,7 @@ export const mediaSignage: Tool = {
   risk: 'write-internal',
   activityLabel: 'サイネージに送っています',
   helpText: '作った画像と動画を、サイネージの画面に送ります',
-  description: '作った画像か動画をサイネージに送る。作っている途中の動画は、できあがったら送るように覚える（later が true）。**人が「サイネージに出して」と言ったときだけ呼ぶ**。物は workId か query で指す。どちらも無ければ、頼んだ本人がいちばん新しく直した物。'
+  description: '作った画像か動画をサイネージに送る。作っている途中の動画と、画面の向きのものがまだ無い動画は、できあがったら送るように覚える（later が true）。**人が「サイネージに出して」と言ったときだけ呼ぶ**。物は workId か query で指す。どちらも無ければ、頼んだ本人がいちばん新しく直した物。'
     + 'screen は画面の名前の言葉（言われなければ空。すべての画面に送る）。action は send（スケジュールの最後に足す）か register（素材に登録するだけ）。'
     + 'replace は no のときだけ、前に送ったものを残して足す（ふつうは前の版と入れ替える）。screen が分からなければ、送らずに screens（画面の名前）を返す',
   args: {
@@ -242,7 +242,7 @@ export const mediaSignage: Tool = {
       title: rStr('題名', { label: true }),
       sent: rArr(rStr('画面の名前', { label: true }), '送った画面（登録しただけなら空）'),
       count: rNum('送った画面の数'),
-      later: rBool('動画を作っている途中なので、できあがってから送るか'),
+      later: rBool('動画を作っている途中か、画面の向きのものをこれから作るので、できあがってから送るか'),
       problems: rArr(rStr('送れなかった画面と理由'), '送れなかった画面'),
       screens: opt(rArr(rStr('画面の名前', { label: true }), '選べる画面（画面が分からなかったとき）')),
       ...common('candidates'),

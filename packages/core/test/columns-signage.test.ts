@@ -306,8 +306,10 @@ test('動画の組: 画面の多い向きで作り、確かめを通れば承認
   assert.equal(sig.assets.length, 1, '動画を 1 本、素材に登録する');
   assert.deepEqual([...sig.flows.values()].map((f) => f.map((e) => e.assetId)), [['old'], ['old'], ['old']], 'どの画面のスケジュールにも入れない');
   // 月の上限
-  for (let i = 0; i < 9; i++) await store.update('t1', await store.create('t1', { columnId: id, kind: 'video', createdBy: 'u1' }), { status: 'failed', videoAttempts: 1 });
-  assert.match(String((await service.make(who, id, 'video') as { error: string }).error), /上限（10 本）/);
+  await store.update('t1', await store.create('t1', { columnId: id, kind: 'video', createdBy: 'u1' }), { status: 'failed', videoAttempts: 36 });
+  assert.match(String((await service.make(who, id, 'video') as { error: string }).error), /あと 4 秒です（上限は 300 秒）/);
+  const shared = await setup({ llm: videoLlm, deps: { otherVideos: { videoSecondsSince: async () => 300 } } });
+  assert.match(String((await shared.service.make(who, shared.id, 'video') as { error: string }).error), /上限（300 秒）/, '画像と動画の作成と合わせて数える');
 });
 
 test('動画の組: 15 秒を選ぶと、同じモデルに 15 秒を 1 回で頼む', async () => {

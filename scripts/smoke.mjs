@@ -7043,12 +7043,12 @@ console.log('\n■ 82. 販促物の作成（入り切り・3 案・選ぶ・会�
   }
 }
 
-console.log('\n■ 158. 画像と動画の作成（入り切り・頼みから作る・字の直し・版を戻す・画像の書き出し・サイネージのスケジュールに足す・入れ替える・動画の台本と映像・上限の設定・削除は作った人と管理者・会社の境界。第64章）');
+console.log('\n■ 158. 画像と動画の作成（入り切り・頼みから作る・字の直し・版を戻す・画像の書き出し・サイネージのスケジュールに足す・入れ替える・動画の台本と映像・会話での直しと縦横の両方・コラムとお知らせから作る・上限の設定・削除は作った人と管理者・会社の境界。第64章）');
 {
   const { default: pg } = await import('pg');
   const owner = new pg.Client({ connectionString: process.env.MIGRATION_DATABASE_URL ?? 'postgres://m2office:m2office@localhost:3105/m2office' });
   await owner.connect();
-  const { rows: saved } = await owner.query(`select tenant_id, media_studio, signage from tenant_settings where tenant_id in ('t-alpha', 't-beta')`);
+  const { rows: saved } = await owner.query(`select tenant_id, media_studio, signage, announcements, web_columns from tenant_settings where tenant_id in ('t-alpha', 't-beta')`);
   const made = [];
   const post = (path, body, who = 'member') => call('a', path, { method: 'POST', body: JSON.stringify(body) }, who);
   try {
@@ -7147,8 +7147,8 @@ console.log('\n■ 158. 画像と動画の作成（入り切り・頼みから�
 
       const solidAt = scenes.findIndex((s) => s.solid);
       const outline = await call('a', `/v1/media/${mw?.id}/versions/${film?.id}/solid`, {}, 'member');
-      const junk = await fetch(`${API}/v1/media/${mw?.id}/versions/${film?.id}/solid/${solidAt}`, { method: 'POST', headers: { 'x-tenant': 'a', 'x-user': 'member@alpha.example.jp', 'content-type': 'video/mp4' }, body: Buffer.from('not a movie') });
-      solidAt >= 0 && outline.status === 200 && outline.body.scenes.length >= 1 && Object.keys(outline.body.glyphs).length > 0 && junk.status === 400
+      const junk = await fetch(`${API}/v1/media/${mw?.id}/versions/${film?.id}/solid/portrait/${solidAt}`, { method: 'POST', headers: { 'x-tenant': 'a', 'x-user': 'member@alpha.example.jp', 'content-type': 'video/mp4' }, body: Buffer.from('not a movie') });
+      solidAt >= 0 && outline.status === 200 && outline.body.works.length === 1 && outline.body.works[0].side === 'portrait' && outline.body.works[0].scenes.length >= 1 && Object.keys(outline.body.works[0].glyphs).length > 0 && junk.status === 400
         ? ok('立体の文字の本格版を描く材料（動き・色・字の輪郭）を返し、映像でないものは受け取らない') : ng('立体の文字の材料が違う', JSON.stringify({ solidAt, o: outline.status, j: junk.status }));
 
       const cut = scenes.map((s, from) => (from === 0 ? { from, head: '夕方のメロンパン' } : { from }));
@@ -7156,15 +7156,41 @@ console.log('\n■ 158. 画像と動画の作成（入り切り・頼みから�
       const remade = await until();
       fixed.status === 200 && fixed.body.versions?.[0]?.no === 2 && remade?.no === 2 && remade.video.state === 'ready' && remade.video.script.scenes[0].head === '夕方のメロンパン'
         ? ok('台本を直すと、新しい版として描き直す') : ng('台本を直せない', JSON.stringify({ f: fixed.status, r: remade?.video?.state, e: remade?.video?.error }));
+
+      const asked = await post(`/v1/media/${mw?.id}/revise`, { instruction: 'もっとにぎやかに。横も作って' });
+      const both = await until();
+      const sizes = await Promise.all(['landscape', 'portrait'].map((x) => image(`/v1/media/${mw?.id}/versions/${both?.id}/${x}?small=1`)));
+      const unread = await post(`/v1/media/${mw?.id}/revise`, { instruction: 'いい感じ' });
+      asked.status === 200 && both?.no === 3 && both.video.state === 'ready' && both.video.script.energy === 'lively' && both.video.script.scenes[0].head === '夕方のメロンパン' && both.sides.length === 2 && sizes[0].width > sizes[0].height && sizes[1].width < sizes[1].height && unread.status === 400
+        ? ok('動画を会話で直すと、頼んだ所だけが変わり、横と縦の 2 本ができる（読み取れない頼みは、台本で直すよう返す）') : ng('動画を会話で直せない', JSON.stringify({ a: asked.status, both: both && { no: both.no, state: both.video.state, error: both.video.error, sides: both.sides }, sizes, u: unread }).slice(0, 700));
+
+      // コラムとお知らせから: 見られない業務のものからは作らず、承認していないコラムからも作らない
+      await owner.query(`update tenant_settings set announcements = null, web_columns = null where tenant_id = 't-alpha'`);
+      const notice = { from: { kind: 'announcement', id: '' }, seconds: 15 };
+      const column = { from: { kind: 'column', id: 'wcl-smoke-media' }, seconds: 15 };
+      await owner.query(`insert into web_columns (id, tenant_id, theme, status, current_version, created_by) values ('wcl-smoke-media', 't-alpha', 'スモークのパン', 'draft', 1, 'smoke')`);
+      await owner.query(`insert into web_column_versions (tenant_id, column_id, version, title, body, origin, created_by) values ('t-alpha', 'wcl-smoke-media', 1, 'スモークのパンの保存', '冷凍で 2 週間ほど持ちます。', 'edit', 'smoke')`);
+      const closed = await post('/v1/media', column);
+      await owner.query(`update tenant_settings set announcements = '{"enabled": true}', web_columns = '{"enabled": true}' where tenant_id = 't-alpha'`);
+      const draft = await post('/v1/media', column);
+      await owner.query(`update web_columns set status = 'approved' where id = 'wcl-smoke-media'`);
+      const fromColumn = await post('/v1/media', column);
+      if (fromColumn.body.work) await call('a', `/v1/media/${fromColumn.body.work.id}`, { method: 'DELETE' }, 'member');
+      notice.from.id = (await post('/v1/announcements', { text: '年末年始の休業のお知らせを出して。12/28〜1/5' })).body.announcement?.id;
+      const fromNotice = await post('/v1/media', notice);
+      if (fromNotice.body.work) await call('a', `/v1/media/${fromNotice.body.work.id}`, { method: 'DELETE' }, 'member');
+      closed.status === 404 && draft.status === 400 && /承認済み/.test(draft.body.error) && fromColumn.status === 201 && /スモークのパンの保存/.test(fromColumn.body.work.request) && [fromColumn, fromNotice].every((r) => r.status === 201 && r.body.work.kind === 'video' && r.body.versions[0].video.script.seconds === 15) && fromColumn.body.versions[0].video.script.scenes[0].head === 'スモークのパンの保存' && !('film' in fromColumn.body.versions[0])
+        ? ok('承認済みのコラムとお知らせから動画を作れる（使えない業務のもの・承認の前のコラムからは作らない）') : ng('コラムとお知らせから作れない', JSON.stringify({ closed, draft, c: fromColumn, n: fromNotice }).slice(0, 900));
     }
     }
 
     const limitBad = await call('a', '/v1/admin/extensions/media-studio/settings', { method: 'PUT', body: JSON.stringify({ monthlyImages: -1 }) });
     const limit = await call('a', '/v1/admin/extensions/media-studio/settings', { method: 'PUT', body: JSON.stringify({ monthlyImages: 50 }) });
+    const limitVideo = await call('a', '/v1/admin/extensions/media-studio/settings', { method: 'PUT', body: JSON.stringify({ monthlyVideoSeconds: 120 }) });
     const limitMember = await call('a', '/v1/admin/extensions/media-studio/settings', { method: 'PUT', body: JSON.stringify({ monthlyImages: 60 }) }, 'member');
     const list = await call('a', '/v1/media', {}, 'member');
-    limitBad.status === 400 && limit.status === 200 && limitMember.status === 403 && list.body.usage?.limit === 50 && list.body.items?.[0]?.version && list.body.total >= 1
-      ? ok('月に描ける絵の数は管理者だけが変えられ、一覧に使った数と一緒に出る') : ng('上限の設定が違う', JSON.stringify({ b: limitBad.status, l: limit.status, m: limitMember.status, u: list.body.usage }));
+    limitBad.status === 400 && limit.status === 200 && limitVideo.status === 200 && list.body.usage?.videoLimit === 120 && limitMember.status === 403 && list.body.usage?.limit === 50 && list.body.items?.[0]?.version && list.body.total >= 1
+      ? ok('月に描ける絵の数と AI の動画の秒数は、管理者だけが 1 つずつ変えられ、一覧に使った数と一緒に出る') : ng('上限の設定が違う', JSON.stringify({ b: limitBad.status, l: limit.status, m: limitMember.status, u: list.body.usage }));
 
     const adminMade = await post('/v1/media', { request: '管理者のお知らせ' }, 'admin');
     if (adminMade.body.work) made.push(adminMade.body.work.id);
@@ -7205,11 +7231,13 @@ console.log('\n■ 158. 画像と動画の作成（入り切り・頼みから�
   } finally {
     for (const id of made) await call('a', `/v1/media/${id}`, { method: 'DELETE' }).catch(() => null);
     await owner.query(`delete from media_works where tenant_id in ('t-alpha', 't-beta')`);
+    await owner.query(`delete from web_columns where id = 'wcl-smoke-media'`);
+    await owner.query(`delete from announcements where tenant_id = 't-alpha'`);
     const { rows: left } = await owner.query(`select id from signage_assets where tenant_id = 't-alpha' and name like 'スモークのメロンパン%'`);
     await owner.query(`delete from signage_screens where id = 'sgn-media'`);
     for (const a of left) await call('a', `/v1/signage/assets/${a.id}`, { method: 'DELETE' }).catch(() => null);
     for (const r of saved) {
-      await owner.query(`update tenant_settings set media_studio = $2, signage = $3 where tenant_id = $1`, [r.tenant_id, r.media_studio ? JSON.stringify(r.media_studio) : null, r.signage ? JSON.stringify(r.signage) : null]);
+      await owner.query(`update tenant_settings set media_studio = $2, signage = $3, announcements = $4, web_columns = $5 where tenant_id = $1`, [r.tenant_id, ...['media_studio', 'signage', 'announcements', 'web_columns'].map((k) => (r[k] ? JSON.stringify(r[k]) : null))]);
     }
     await owner.end();
   }

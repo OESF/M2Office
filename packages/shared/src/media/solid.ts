@@ -53,6 +53,8 @@ export interface SolidSpec {
   energy: number;
   /** 紙吹雪を出す時刻（秒）。出さないなら `null` */
   confetti: number | null;
+  /** 字の大きさ（1 がふつう） */
+  scale?: number;
 }
 
 /** カメラの距離と縦の画角。 */
@@ -89,7 +91,9 @@ export function solidFrame(spec: SolidSpec, t: number, advance: (ch: string) => 
   const longest = Math.max(1, ...spec.lines.map((l) => [...l.text].reduce((n, c) => n + advance(c), 0)));
   const n = Math.max(1, spec.lines.length);
   // 斜めから見ると手前の端が広がるので、画面の幅いっぱいにはしない
-  const size = Math.min((viewW * 0.8) / longest, (VIEW * spec.room * 0.8) / (n * 1.18), 2.5);
+  const fit = Math.min((viewW * 0.8) / longest, (VIEW * spec.room * 0.8) / (n * 1.18), 2.5);
+  // 会話で大きくと言われた場面は、画面からはみ出さない所まで大きくする
+  const size = !spec.scale || spec.scale === 1 ? fit : Math.min(fit * spec.scale, (viewW * 0.93) / longest, (VIEW * 0.86) / (n * 1.18));
   const depth = size * 0.3;
   const k = spec.energy;
   const go = spec.move === 'fly' ? in3((t - (spec.seconds - LEAVE)) / LEAVE) : 0;

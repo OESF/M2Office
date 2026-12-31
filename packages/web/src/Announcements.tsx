@@ -100,7 +100,7 @@ const editOf = (a: AnnouncementDetail['announcement']) => ({
 });
 
 /** 1 件。 */
-function Detail({ id, onBack, onApprovals, changeKey, onCustomer }: { id: string; onBack: () => void; onApprovals: () => void; changeKey: string; onCustomer?: (accountId: string) => void }) {
+function Detail({ id, onBack, onApprovals, changeKey, onCustomer, onMakeVideo }: { id: string; onBack: () => void; onApprovals: () => void; changeKey: string; onCustomer?: (accountId: string) => void; onMakeVideo?: (announcementId: string) => Promise<void> }) {
   const [d, setD] = useState<AnnouncementDetail | null>(null);
   const [p, setP] = useState<AnnouncementPreview | null>(null);
   const [edit, setEdit] = useState<ReturnType<typeof editOf> | null>(null);
@@ -236,6 +236,14 @@ function Detail({ id, onBack, onApprovals, changeKey, onCustomer }: { id: string
             ))}
           </div>
           <img className="announcements-screen" src={api.announcements.screenUrl(id, a.updatedAt, editable && screenTexts ? screenTexts : undefined)} alt="サイネージの画面の 1 枚" />
+          {onMakeVideo && a.status !== 'cancelled' && (
+            <div className="row wrap">
+              <button className="btn ghost small" disabled={busy} onClick={() => {
+                setBusy(true);
+                (editable ? save() : Promise.resolve()).then(() => onMakeVideo(id)).catch((e) => { setNote({ kind: 'error', text: describeError(e, '作れませんでした') }); setBusy(false); });
+              }}>{busy ? <Busy>作っています…</Busy> : '動画を作る'}</button>
+            </div>
+          )}
         </div>
       )}
 
@@ -282,16 +290,18 @@ function Detail({ id, onBack, onApprovals, changeKey, onCustomer }: { id: string
  * @param announcementId 開いているお知らせ（無ければ一覧）
  * @param changeKey 秘書がお知らせを作り終えたら変わる（読み直す）
  */
-export function Announcements({ announcementId, onOpen, onApprovals, changeKey = '', onCustomer }: {
+export function Announcements({ announcementId, onOpen, onApprovals, changeKey = '', onCustomer, onMakeVideo }: {
   announcementId: string | null;
   onOpen: (id: string | null) => void;
   onApprovals: () => void;
   changeKey?: string;
   /** お客様を開く（顧客管理を使える人だけ。案内の効果から。第60.19.4節）。 */
   onCustomer?: (accountId: string) => void;
+  /** 文字の動く動画を作って開く（画像と動画の作成を使える人だけ。仕様書 第64.15.1節）。 */
+  onMakeVideo?: (announcementId: string) => Promise<void>;
 }) {
   return announcementId
-    ? <Detail id={announcementId} onBack={() => onOpen(null)} onApprovals={onApprovals} changeKey={changeKey} {...(onCustomer ? { onCustomer } : {})} />
+    ? <Detail id={announcementId} onBack={() => onOpen(null)} onApprovals={onApprovals} changeKey={changeKey} {...(onCustomer ? { onCustomer } : {})} {...(onMakeVideo ? { onMakeVideo } : {})} />
     : <List onOpen={(id) => onOpen(id)} changeKey={changeKey} />;
 }
 

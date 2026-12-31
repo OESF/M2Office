@@ -6,10 +6,10 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  MEDIA_LIMITS, MEDIA_SECONDS, MEDIA_SIDES, MEDIA_TEXT_LABELS,
+  MEDIA_LIMITS, MEDIA_MOVIE, MEDIA_SECONDS, MEDIA_SIDES, MEDIA_TEXT_LABELS,
   type MediaKind, type MediaScreen, type MediaSeconds, type MediaSide, type MediaText, type MediaVersion, type MediaWork, type MediaWorkDetail,
 } from '@m2office/shared';
-import { api, describeError, saveBlob } from './api.js';
+import { api, describeError, saveBlob, type MediaUsage as Usage } from './api.js';
 import { BackButton } from './back-button.js';
 import { Busy } from './components.js';
 import { ScriptEditor, VideoBox } from './MediaVideo.js';
@@ -18,7 +18,6 @@ import { PAGE_SIZE, Pager } from './Pager.js';
 import { useBriefNote } from './save.js';
 
 type Note = { kind: 'ok' | 'error'; text: string } | null;
-type Usage = { used: number; limit: number; imageJpy: number };
 type Photo = { id: string; name: string };
 const SIDES = Object.keys(MEDIA_SIDES) as MediaSide[];
 const timeLabel = (iso: string) => new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(iso));
@@ -116,7 +115,10 @@ function CreateBox({ usage, noVideo, onCreated }: { usage: Usage; noVideo: boole
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const max = kind === 'image' ? 1 : MEDIA_LIMITS.photosMax;
-  const pictures = kind === 'video' ? MEDIA_SECONDS[seconds || 30].pictures : 1;
+  const plan = MEDIA_SECONDS[seconds || 30];
+  const film = kind === 'video' && usage.videoUsed < usage.videoLimit;
+  // 動画の費用は、絵と AI の動画を上限まで使ったときの額
+  const jpy = kind === 'video' ? usage.imageJpy * plan.pictures + (film ? Math.ceil(usage.videoJpy * Math.min(MEDIA_MOVIE.total, plan.movies * MEDIA_MOVIE.max)) : 0) : usage.imageJpy;
   const create = async () => {
     setBusy(true);
     setError(null);
@@ -135,7 +137,7 @@ function CreateBox({ usage, noVideo, onCreated }: { usage: Usage; noVideo: boole
       <textarea value={request} rows={2} maxLength={MEDIA_LIMITS.requestMax} disabled={busy} aria-label="作りたい画像か動画"
         placeholder="例: 焼きたてメロンパンの画像。1 個 380 円、毎朝 10 時に焼き上がり" onChange={(e) => setRequest(e.target.value)} />
       <div className="row wrap">
-        <select value={kind} disabled={busy} aria-label="画像か動画か" onChange={(e) => { setKind(e.target.value as MediaKind | ''); if (side === 'both') setSide(''); }}>
+        <select value={kind} disabled={busy} aria-label="画像か動画か" onChange={(e) => setKind(e.target.value as MediaKind | '')}>
           <option value="">おまかせ</option>
           <option value="image">画像</option>
           <option value="video" disabled={noVideo}>{noVideo ? '動画（このサーバーでは作れません）' : '動画'}</option>
@@ -149,11 +151,11 @@ function CreateBox({ usage, noVideo, onCreated }: { usage: Usage; noVideo: boole
         <select value={side} disabled={busy} aria-label="向き" onChange={(e) => setSide(e.target.value as MediaSide | 'both' | '')}>
           <option value="">画面の向きに合わせる</option>
           {SIDES.map((s) => <option key={s} value={s}>{MEDIA_SIDES[s].label}</option>)}
-          {kind !== 'video' && <option value="both">横と縦</option>}
+          <option value="both">横と縦</option>
         </select>
         {photos.slice(0, max).map((p) => <PhotoButton key={p.id} photo={p} onPhoto={() => setPhotos(photos.filter((x) => x.id !== p.id))} disabled={busy} />)}
         {photos.length < max && <PhotoButton photo={null} onPhoto={(p) => { if (p) setPhotos([...photos, p]); }} disabled={busy} />}
-        {!photos.length && <span className="small muted">約 {usage.imageJpy * pictures} 円{kind === 'video' ? 'まで' : ''}・今月 {usage.used}/{usage.limit} 枚</span>}
+        {!photos.length && <span className="small muted">約 {jpy} 円{kind === 'video' ? 'まで' : ''}・今月 {usage.used}/{usage.limit} 枚{kind === 'video' ? `・AI の動画 ${usage.videoUsed}/${usage.videoLimit} 秒` : ''}</span>}
         <button className="btn small" disabled={busy || !request.trim()} onClick={() => void create()}>{busy ? <Busy>作っています…</Busy> : '作る'}</button>
       </div>
       {error && <p className="error">{error}</p>}
@@ -216,13 +218,20 @@ function WorkView({ id, onBack, changeKey }: { id: string; onBack: () => void; c
     const { renderSolids } = await import('./media-solid.js');
     const control = new AbortController();
     stop.current = control;
-    const clips: Record<string, string> = {};
+    const clips: Partial<Record<MediaSide, Record<string, string>>> = {};
     let shownAt = -1;
-    await renderSolids(await api.media.solid(w.id, v.id), async (index, mp4) => {
-      clips[index] = (await api.media.sendSolid(w.id, v.id, index, mp4)).partId;
-    }, (k) => { const p = Math.floor(k * 100); if (p !== shownAt) { shownAt = p; setBusy(`立体の文字を描いています… ${p}%`); } }, control.signal);
+    const { works } = await api.media.solid(w.id, v.id);
+    for (const [n, one] of works.entries()) {
+      const got: Record<string, string> = {};
+      await renderSolids(one, async (index, mp4) => {
+        got[index] = (await api.media.sendSolid(w.id, v.id, one.side, index, mp4)).partId;
+      }, (k) => { const p = Math.floor(((n + k) / works.length) * 100); if (p !== shownAt) { shownAt = p; setBusy(`立体の文字を描いています… ${p}%`); } }, control.signal);
+      clips[one.side] = got;
+    }
     await api.media.polish(w.id, v.id, clips);
   }, '仕上げられませんでした');
+
+  const revise = <ReviseBox usage={usage} video={!!v.video} disabled={off || making} onRevise={(instruction, photo) => act('直しています…', () => api.media.revise(w.id, instruction, photo?.id), '直せませんでした')} />;
 
   return (
     <div className="prd prd-detail">
@@ -265,18 +274,20 @@ function WorkView({ id, onBack, changeKey }: { id: string; onBack: () => void; c
             ? <VideoBox key={v.id} video={v.video} url={url} poster={api.media.imageUrl(w.id, v.id, shown, { small: true })} side={shown} seek={seek} disabled={off} onRetry={() => void act('頼んでいます…', () => api.media.editScript(w.id, {}), '作り直せませんでした')} />
             : <div className={`mds-picture is-${shown}`}><img src={url} alt={w.title} /></div>}
           {busy && <p className="mds-busy"><Busy>{busy}</Busy></p>}
+          {/* 動画の台本は長いので、直す欄は動画のすぐ下に置く */}
+          {v.video && revise}
         </div>
         <div className="prd-side">
           {v.video ? <ScriptEditor key={`${v.id}:${v.video.state}`} video={v.video} tracks={data.tracks} disabled={off || making} onSeek={(at) => setSeek({ at })} onSave={(patch) => void act('頼んでいます…', () => api.media.editScript(w.id, patch), '直せませんでした')} />
             : <TextEditor key={v.id} text={v.text} disabled={off} onSave={(t) => void act('直しています…', () => api.media.editText(w.id, t), '直せませんでした')} />}
           {v.notes.length > 0 && <ul className="prd-checks">{v.notes.map((n) => <li key={n} className="small">{n}</li>)}</ul>}
           <p className="small muted mds-made">
-            {v.art === 'ai' ? 'AI の絵' : v.art === 'photo' ? '写真' : '会社の色の地'}{v.video?.polished ? '・立体の文字は本格版' : ''}{v.costJpy > 0 ? `・${Math.ceil(v.costJpy)} 円` : ''}
+            {v.art === 'ai' ? (v.video?.script.scenes.some((x) => x.kind === 'movie') ? 'AI の絵と動画' : 'AI の絵') : v.art === 'photo' ? '写真' : '会社の色の地'}{v.video?.polished ? '・立体の文字は本格版' : ''}{v.costJpy > 0 ? `・${Math.ceil(v.costJpy)} 円` : ''}
             {w.sent.map((x) => <span key={x.screenId}><br />{x.screenName}（{timeLabel(x.at)}{x.versionId !== v.id ? '・前の版' : ''}）</span>)}
           </p>
         </div>
       </div>
-      {!v.video && <ReviseBox usage={usage} disabled={off} onRevise={(instruction, photo) => act('直しています…', () => api.media.revise(w.id, instruction, photo?.id), '直せませんでした')} />}
+      {!v.video && revise}
       {versions.length > 1 && (
         <details className="prd-versions">
           <summary>版（{versions.length}）</summary>
@@ -353,7 +364,7 @@ function TextEditor({ text, disabled, onSave }: { text: MediaText; disabled: boo
 }
 
 /** 会話で直す欄。 */
-function ReviseBox({ usage, disabled, onRevise }: { usage: Usage; disabled: boolean; onRevise: (instruction: string, photo: Photo | null) => Promise<boolean> }) {
+function ReviseBox({ usage, video, disabled, onRevise }: { usage: Usage; video: boolean; disabled: boolean; onRevise: (instruction: string, photo: Photo | null) => Promise<boolean> }) {
   const [text, setText] = useState('');
   const [photo, setPhoto] = useState<Photo | null>(null);
   const submit = async () => {
@@ -362,10 +373,10 @@ function ReviseBox({ usage, disabled, onRevise }: { usage: Usage; disabled: bool
   return (
     <div className="prd-revise card">
       <textarea value={text} rows={2} maxLength={MEDIA_LIMITS.requestMax} disabled={disabled} aria-label="直したいこと"
-        placeholder="例: 字をもっと大きく／別の案にして／縦も作って" onChange={(e) => setText(e.target.value)} />
+        placeholder={video ? '例: もっとにぎやかに／2 番目の場面を外して／縦も作って' : '例: 字をもっと大きく／別の案にして／縦も作って'} onChange={(e) => setText(e.target.value)} />
       <div className="row wrap">
         <PhotoButton photo={photo} onPhoto={setPhoto} disabled={disabled} />
-        {!photo && <span className="small muted">絵を描き直すと約 {usage.imageJpy} 円</span>}
+        {!photo && <span className="small muted">絵を描き直すと約 {usage.imageJpy} 円{video ? '（1 枚）' : ''}</span>}
         <button className="btn small" disabled={disabled || (!text.trim() && !photo)} onClick={() => void submit()}>直す</button>
       </div>
     </div>

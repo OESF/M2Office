@@ -8,7 +8,7 @@ import { MEDIA_ENERGIES, MEDIA_TRANSITION_SECONDS, mediaEase, type MediaEnergy, 
 import { r, type Glyphs } from './glyphs.js';
 import type { Palette, Tone, ToneColors } from './palette.js';
 import { solidSvg } from './solid.js';
-import { drawText, layout, plainText, settledAt, type Entrance, type TextBlock } from './text.js';
+import { drawText, layout, plainText, settledAt, type Entrance, type TextBlock, type TextBox } from './text.js';
 
 const { clamp, out3, out5, in3, back, mix, noise } = mediaEase;
 
@@ -20,6 +20,10 @@ export interface MotionScene {
   scene: MediaScene;
   tone: Tone;
   pictures: MotionPicture[];
+  /** AI の動画（`movie` だけ）。時刻から 1 コマを返す */
+  film?: { w: number; h: number; frame(t: number): string | null };
+  /** 写真のように見える AI の絵と動画の隅に「イメージ」と出すか */
+  mark?: boolean;
   /** 地と立体の字を、この絵に差し替える（作る人のパソコンで描いた本格版）。時刻から絵を返す */
   backdrop?: (t: number) => string | null;
 }
@@ -34,14 +38,26 @@ export interface DrawContext {
   /** 1 拍の長さ（秒） */
   beat: number;
   logo: MotionPicture | null;
-  /** 写真のように見える AI の絵の隅に「イメージ」と出すか */
-  mark: boolean;
 }
 
 /** 動きの強さの倍率。 */
 export const ENERGY: Record<keyof typeof MEDIA_ENERGIES, number> = { calm: 0.55, normal: 1, lively: 1.35 };
 
 interface Now extends DrawContext { s: MotionScene; c: ToneColors; k: number; t: number; d: number; seed: number; pulse: number; beatNo: number; wide: boolean; pad: number }
+
+/**
+ * 範囲に合わせて字を組む。会話で大きさを変えた場面（第64.12節）は、ふつうの大きさを基にして変える。
+ *
+ * @param free まわりに何も無い字か。大きくするときに、範囲を画面の端の手前まで広げる
+ */
+function fit(n: Now, text: string, strong: readonly string[], b: TextBox, free = false): TextBlock {
+  const base = layout(n.g, text, strong, b);
+  const z = n.s.scene.scale ?? 1;
+  if (z === 1) return base;
+  const wide = free && z > 1;
+  const room = b.align === 'start' ? n.W - 60 - b.x : n.W - 80;
+  return layout(n.g, text, strong, { ...b, max: base.size * z, w: wide ? Math.max(b.w, Math.min(b.w * z, room)) : b.w, h: wide ? b.h * Math.min(z, 1.25) : b.h, lines: b.lines + (wide ? 1 : 0) });
+}
 
 const rect = (x: number, y: number, w: number, h: number, rx: number, fill: string, extra = '') => `<rect x="${r(x)}" y="${r(y)}" width="${r(Math.max(0, w))}" height="${r(Math.max(0, h))}" rx="${r(rx)}" fill="${fill}"${extra}/>`;
 const group = (x: number, y: number, inner: string, o: { s?: number; rot?: number; alpha?: number } = {}) => (inner
@@ -99,7 +115,7 @@ function pill(n: Now, text: string, x: number, y: number, at: number, a: { w: nu
 function heading(n: Now, text: string, box: { y: number; max: number }, strong: readonly string[]): { svg: string; bottom: number } {
   if (!text) return { svg: '', bottom: box.y };
   const w = n.W - n.pad * 2 - 50;
-  const b = layout(n.g, text, strong, { x: n.pad + 50, y: 0, w, h: box.max * 2.6, max: box.max, lines: 2, align: 'start' });
+  const b = fit(n, text, strong, { x: n.pad + 50, y: 0, w, h: box.max * 2.6, max: box.max, lines: 2, align: 'start' });
   const y = box.y + b.h / 2;
   for (const l of b.lines) l.y += y;
   const bar = out5(n.t / 0.35);
@@ -159,7 +175,7 @@ export function solidSpec(s: MediaScene, size: { W: number; H: number }, energy:
   const under = !!s.sub || (s.kind === 'end' && s.lines.length > 0) || (s.kind === 'count' && !!s.head);
   return {
     lines: wrap(s.kind === 'count' ? `${s.number}${s.unit}` : s.head), move: s.solid?.move ?? 'orbit', aspect: size.W / size.H, seconds, energy: ENERGY[energy],
-    lift: under ? (wide ? 0.55 : 0.4) : 0.15, room: under ? 0.58 : 0.74, confetti: s.kind === 'count' || (s.kind === 'end' && energy === 'lively') ? 1.15 : null,
+    lift: under ? (wide ? 0.55 : 0.4) : 0.15, room: under ? 0.58 : 0.74, confetti: s.kind === 'count' || (s.kind === 'end' && energy === 'lively') ? 1.15 : null, ...(s.scale ? { scale: s.scale } : {}),
   };
 }
 
@@ -187,14 +203,14 @@ function solid(n: Now): string {
 
 /** 真ん中にそろえた、動きの小さい字。 */
 function centered(n: Now, text: string, y: number, max: number, at: number, lines = 2): string {
-  const b = layout(n.g, text, n.s.scene.strong, { x: n.W / 2, y, w: n.W - n.pad * 2, h: max * 2.6, max, lines });
+  const b = fit(n, text, n.s.scene.strong, { x: n.W / 2, y, w: n.W - n.pad * 2, h: max * 2.6, max, lines });
   return drawText(n.g, b, { t: n.t, at, energy: n.k * 0.7, entrance: 'rise', accents: [], pulse: n.pulse }, n.c);
 }
 
 function title(n: Now): string {
   const s = n.s.scene;
   const y = n.H * (s.sub ? 0.45 : 0.5);
-  const b = layout(n.g, s.head, s.strong, { x: n.W / 2, y, w: n.W - n.pad * 2, h: n.H * 0.56, max: n.wide ? 240 : 200, lines: n.wide ? 2 : 4 });
+  const b = fit(n, s.head, s.strong, { x: n.W / 2, y, w: n.W - n.pad * 2, h: n.H * 0.56, max: n.wide ? 240 : 200, lines: n.wide ? 2 : 4 }, true);
   const done = settledAt(b, 0.12);
   return (s.accents.includes('burst') ? burst(n, n.W / 2, y, done - 0.25, Math.max(300, b.w * 0.44), n.c.mark) : '')
     + drawText(n.g, b, { t: n.t, at: 0.12, energy: n.k, entrance: entrance(n), accents: s.accents, pulse: n.pulse, beatNo: n.beatNo }, n.c)
@@ -204,7 +220,7 @@ function title(n: Now): string {
 function impact(n: Now): string {
   const s = n.s.scene;
   const y = n.H * (s.sub ? 0.46 : 0.5);
-  const b = layout(n.g, s.head, s.strong, { x: 0, y: 0, w: n.W - n.pad * 1.6, h: n.H * 0.62, max: n.wide ? 330 : 290, lines: n.wide ? 2 : 4, leading: 1.14 });
+  const b = fit(n, s.head, s.strong, { x: 0, y: 0, w: n.W - n.pad * 1.6, h: n.H * 0.62, max: n.wide ? 330 : 290, lines: n.wide ? 2 : 4, leading: 1.14 }, true);
   const step = Math.min(n.beat, 0.55);
   const hit = (i: number) => 0.08 + i * step + 0.22;
   const last = hit(b.lines.length - 1);
@@ -253,7 +269,7 @@ function barrage(n: Now): string {
   const t = n.t - at * n.beat;
   const c = n.palette[tones[i % 3]!];
   const me: Now = { ...n, c, t, s: { ...n.s, tone: tones[i % 3]! }, seed: n.seed + i };
-  const b = layout(n.g, words[i]!, s.strong, { x: 0, y: 0, w: n.W - n.pad * 1.8, h: n.H * 0.55, max: n.wide ? 300 : 260, lines: n.wide ? 2 : 3, leading: 1.14 });
+  const b = fit(n, words[i]!, s.strong, { x: 0, y: 0, w: n.W - n.pad * 1.8, h: n.H * 0.55, max: n.wide ? 300 : 260, lines: n.wide ? 2 : 3, leading: 1.14 }, true);
   const p = clamp(t / 0.24);
   const e = out5(p);
   const from = [[-1, 0], [1, 0], [0, 1], [0, -1]][(i + n.seed) % 4]!;
@@ -282,7 +298,7 @@ function count(n: Now): string {
   const max = n.W - n.pad * 2;
   const wn = n.g.width(s.number);
   const wu = n.g.width(s.unit) * 0.42;
-  const size = Math.min(n.wide ? 430 : 400, max / (wn + wu + 0.08), n.H * 0.42);
+  const size = Math.min(Math.min(n.wide ? 430 : 400, max / (wn + wu + 0.08), n.H * 0.42) * (s.scale ?? 1), (n.W - 100) / (wn + wu + 0.08), n.H * 0.5);
   const stop = Math.min(1.55, n.d * 0.45);
   const p = (n.t - 0.18) / (stop - 0.18);
   const text = countText(s.number, out3(p));
@@ -319,7 +335,7 @@ function list(n: Now): string {
   const at = arrivals(n, rows, s.head ? 0.5 : 0.2);
   const w = n.W - n.pad * 2;
   const q = Math.min(h * 0.32, 60);
-  const blocks = s.lines.map((l) => layout(n.g, l, s.strong, { x: 0, y: 0, w: w - q * 2 - 120, h: h * 0.84, max: Math.min(98, h * 0.52), lines: h > 150 && !n.wide ? 2 : 1, align: 'start' }));
+  const blocks = s.lines.map((l) => fit(n, l, s.strong, { x: 0, y: 0, w: w - q * 2 - 120, h: h * 0.84, max: Math.min(98, h * 0.52), lines: h > 150 && !n.wide ? 2 : 1, align: 'start' }));
   const size = Math.min(...blocks.map((b) => b.size));
   return head.svg + s.lines.map((l, i) => {
     const t = n.t - at[i]!;
@@ -352,7 +368,7 @@ function flow(n: Now): string {
   const card = n.s.tone === 'light' ? '#ffffff' : n.c.shape;
   const q = n.wide ? 50 : Math.min(48, h * 0.26);
   const box = (max: number) => (n.wide ? { x: w / 2, y: h * 0.58, w: w - 56, h: h * 0.62, max, lines: 4 } : { x: q * 2 + 80, y: h / 2, w: w - q * 2 - 120, h: h * 0.8, max, lines: 2, align: 'start' as const });
-  const size = Math.min(...s.lines.map((l) => layout(n.g, l, s.strong, box(86)).size));
+  const size = Math.min(...s.lines.map((l) => fit(n, l, s.strong, box(86)).size));
   return head.svg + s.lines.map((l, i) => {
     const t = n.t - at[i]!;
     if (t <= 0) return '';
@@ -381,7 +397,7 @@ function versus(n: Now): string {
     const cx = n.wide ? n.pad + w / 2 + i * (w + gap) : n.W / 2;
     const cy = n.wide ? top + h / 2 : top + h / 2 + i * (h + gap);
     const e = out5(t / 0.5);
-    const b = layout(n.g, s.lines[i] ?? '', s.strong, { x: 0, y: 0, w: w - 110, h: h * 0.8, max: n.wide ? 132 : 118, lines: 4 });
+    const b = fit(n, s.lines[i] ?? '', s.strong, { x: 0, y: 0, w: w - 110, h: h * 0.8, max: n.wide ? 132 : 118, lines: 4 });
     const main = i === 1;
     const fill = main ? n.c.mark : n.s.tone === 'light' ? '#ffffff' : n.c.shape;
     const bump = main && s.accents.includes('pulse') ? n.pulse * 0.025 : 0;
@@ -407,15 +423,58 @@ function cover(p: MotionPicture, W: number, H: number, zoom: number, dx: number,
 /** 画面いっぱいの絵を、寄りながら少しずつ動かす。 */
 const moving = (n: Now, p: MotionPicture) => cover(p, n.W, n.H, n.seed % 2 ? mix(1.16, 1.05, n.t / n.d) : mix(1.05, 1.16, n.t / n.d), mix(-0.7, 0.7, n.t / n.d) * (n.seed % 3 === 0 ? 1 : -1), 0);
 
-const imageMark = (n: Now) => (n.mark ? `<g opacity="0.82">${n.g.text('イメージ', n.W - 34, 42, 26, '#ffffff', 'end')}</g>` : '');
+/** 絵の右上の「イメージ」。`right` は絵の右の端。 */
+const imageMark = (n: Now, right = n.W) => (n.s.mark ? `<g opacity="0.82">${n.g.text('イメージ', right - 34, 42, 26, '#ffffff', 'end')}</g>` : '');
+
+/** 画面と絵の向きが大きく違うか。4:3 の写真くらいまでは切り抜き、それより細長いものは片側に置く（第64.6節）。 */
+const crossed = (n: Now, p: { w: number; h: number }) => (n.wide ? p.h / p.w > 1.5 : p.w / p.h > 1.5);
+
+/** 画面と向きの違う絵か動画を片側に置き、残りに字を組む。縦の画面では上、横の画面では左。 */
+function beside(n: Now, p: { w: number; h: number }, media: (w: number, h: number) => string): string {
+  const s = n.s.scene;
+  const [w, h] = n.wide ? [Math.round(Math.min(n.W * 0.46, n.H * p.w / p.h)), n.H] : [n.W, Math.round(Math.min(n.H * 0.5, n.W * p.h / p.w))];
+  const e = out5(n.t / 0.5);
+  const area = n.wide ? { x: w + (n.W - w) / 2, y: n.H / 2, w: n.W - w - 170, h: n.H * 0.6 } : { x: n.W / 2, y: h + (n.H - h) / 2, w: n.W - n.pad * 2, h: (n.H - h) * 0.6 };
+  const y = area.y - (s.sub ? 60 : 0);
+  const b = fit(n, s.head, s.strong, { x: area.x, y, w: area.w, h: area.h, max: n.wide ? 170 : 180, lines: 4 });
+  const done = settledAt(b, 0.35);
+  const line = n.wide ? rect(w, 0, 16, n.H * e, 0, n.c.mark) : rect(0, h, n.W * e, 16, 0, n.c.mark);
+  return `${ground(n)}<defs><clipPath id="half"><rect width="${w}" height="${h}"/></clipPath></defs><g transform="translate(${n.wide ? r(-(1 - e) * w) : 0} ${n.wide ? 0 : r(-(1 - e) * h)})"><g clip-path="url(#half)">${media(w, h)}</g>${imageMark(n, w)}</g>${line}`
+    + (s.accents.includes('burst') ? burst(n, area.x, y, done - 0.2, Math.max(260, b.w * 0.45), n.c.mark) : '')
+    + drawText(n.g, b, { t: n.t, at: 0.35, energy: n.k, entrance: entrance(n), accents: s.accents, pulse: n.pulse, beatNo: n.beatNo }, n.c)
+    + pill(n, s.sub, area.x, y + b.h / 2 + 100, done, { w: area.w + 60, max: 56 });
+}
+
+/** AI の動画の上に、大きな字を重ねる。動画のコマが無ければ、始まりの絵で「写真に帯」にする。 */
+function movie(n: Now): string {
+  const s = n.s.scene;
+  const film = n.s.film;
+  const shot = film?.frame(n.t);
+  if (!film || !shot) return photo(n);
+  const image = (w: number, h: number) => cover({ href: shot, w: film.w, h: film.h }, w, h, 1, 0, 0);
+  if (crossed(n, film)) return beside(n, film, image);
+  const c: ToneColors = { ...n.palette.brand, ink: '#ffffff', strong: n.palette.strongOnPhoto };
+  const y = n.H * (s.sub ? (n.wide ? 0.66 : 0.68) : 0.74);
+  const b = fit(n, s.head, s.strong, { x: n.W / 2, y, w: n.W - n.pad * 2, h: n.H * 0.36, max: n.wide ? 210 : 180, lines: n.wide ? 2 : 3, leading: 1.16 }, true);
+  const at = 0.45;
+  const done = settledAt(b, at);
+  // 動く絵の上でも読めるよう、下を暗くし、字の後ろに影を敷く
+  const shadow = drawText(n.g, { ...b, lines: b.lines.map((l) => ({ ...l, y: l.y + b.size * 0.05, chars: l.chars.map((x) => ({ ...x, x: x.x + b.size * 0.03, strong: false })) })) },
+    { t: n.t, at, energy: n.k, entrance: entrance(n), accents: [], pulse: n.pulse, beatNo: n.beatNo }, { ...c, ink: '#000000', strong: '#000000' });
+  return `${image(n.W, n.H)}<defs><linearGradient id="shade" x1="0" y1="0" x2="0" y2="1"><stop offset="0.3" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity="0.62"/></linearGradient></defs><rect width="${n.W}" height="${n.H}" fill="url(#shade)"/>`
+    + (s.accents.includes('burst') ? burst(n, n.W / 2, y, done - 0.25, Math.max(300, b.w * 0.44), c.mark) : '') + `<g opacity="0.45">${shadow}</g>`
+    + drawText(n.g, b, { t: n.t, at, energy: n.k, entrance: entrance(n), accents: s.accents, pulse: n.pulse, beatNo: n.beatNo }, c)
+    + pill({ ...n, c }, s.sub, n.W / 2, y + b.h / 2 + (n.wide ? 76 : 96), done, { w: n.W - n.pad * 2, max: 58 }) + imageMark(n);
+}
 
 function photo(n: Now): string {
   const s = n.s.scene;
   const picture = n.s.pictures[0];
   if (!picture) return `${ground(n)}${sprinkles(n)}${title(n)}`;
+  if (crossed(n, picture)) return beside(n, picture, (w, h) => cover(picture, w, h, mix(1.02, 1.12, n.t / n.d), 0, 0));
   const c: ToneColors = { ...n.palette.brand, strong: n.palette.strongOnPhoto };
   const w = n.wide ? n.W * 0.74 : n.W - 60;
-  const b = layout(n.g, s.head, s.strong, { x: n.pad, y: 0, w: w - n.pad - 90, h: n.H * 0.34, max: n.wide ? 136 : 122, lines: n.wide ? 2 : 3, align: 'start', leading: 1.2 });
+  const b = fit(n, s.head, s.strong, { x: n.pad, y: 0, w: w - n.pad - 90, h: n.H * 0.34, max: n.wide ? 136 : 122, lines: n.wide ? 2 : 3, align: 'start', leading: 1.2 });
   const h = b.h + 74;
   const y = n.H - (s.sub ? 220 : 130) - h / 2;
   const e = out5((n.t - 0.12) / 0.5);
@@ -482,7 +541,7 @@ function when(n: Now): string {
     y += h;
     const t = n.t - at[i]!;
     if (t <= 0) return '';
-    const b = layout(n.g, l, s.strong, { x: 0, y: 0, w: n.W - n.pad * 2 - 130, h: h * 0.78, max: Math.min(i ? 96 : 150, h * 0.62), lines: n.wide ? 1 : 2, leading: 1.16 });
+    const b = fit(n, l, s.strong, { x: 0, y: 0, w: n.W - n.pad * 2 - 130, h: h * 0.78, max: Math.min(i ? 96 : 150, h * 0.62), lines: n.wide ? 1 : 2, leading: 1.16 });
     const w = b.w + 130;
     const [bh, first] = [Math.min(h * 0.86, b.h + 60), i === 0];
     const tilt = (i % 2 ? 1 : -1) * 1.6 * n.k;
@@ -510,7 +569,7 @@ function end(n: Now): string {
   const rows = Math.min(3, s.lines.length);
   const under = (s.sub ? 130 : 0) + rows * 76;
   const lh = logo ? (n.wide ? 210 : 260) : 0;
-  const b = layout(n.g, s.head, s.strong, { x: n.W / 2, y: 0, w: n.W - n.pad * 2, h: n.H * 0.36, max: n.wide ? 190 : 160, lines: n.wide ? 1 : 3 });
+  const b = fit(n, s.head, s.strong, { x: n.W / 2, y: 0, w: n.W - n.pad * 2, h: n.H * 0.36, max: n.wide ? 190 : 160, lines: n.wide ? 1 : 3 }, true);
   const total = lh + (lh ? 50 : 0) + b.h + (under ? 60 + under : 0);
   let y = (n.H - total) / 2;
   const parts: string[] = [];
@@ -531,11 +590,11 @@ function end(n: Now): string {
   return (n.k > 1.2 ? confetti(n, n.W / 2, cy, done - 0.1) : '') + parts.join('');
 }
 
-const KINDS: Record<MediaScene['kind'], (n: Now) => string> = { title, impact, barrage, count, list, flow, versus, photo, photos, when, end };
+const KINDS: Record<MediaScene['kind'], (n: Now) => string> = { title, impact, barrage, count, list, flow, versus, photo, photos, movie, when, end };
 /** 左上に見出しを置く型。重なるので、小さな飾りは出さない。 */
 const HEADED = new Set<MediaScene['kind']>(['list', 'flow', 'versus']);
 /** 地を自分で描く型。 */
-const OWN_GROUND = new Set<MediaScene['kind']>(['barrage', 'photo', 'photos']);
+const OWN_GROUND = new Set<MediaScene['kind']>(['barrage', 'photo', 'photos', 'movie']);
 
 /**
  * 場面の、ある時刻の絵（SVG の中身）。

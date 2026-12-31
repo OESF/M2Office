@@ -12,7 +12,7 @@ import { LawGapNote } from './law-gap.js';
 import { SalesDocs } from './SalesDocs.js';
 import { QUOTE_AGENT_ID, QuoteList } from './quotes.js';
 import { DOCUMENT_AGENT_ID, RECORDING_AGENT_ID, SHEET_AGENT_ID, SLIDES_AGENT_ID, SlideDeckList } from './slide-decks.js';
-import { LIBRARY_EXTENSION_ID, SITE_UPDATES_EXTENSION_ID, CARDS_EXTENSION_ID, HR_EXTENSION_ID, INVENTORY_EXTENSION_ID, SIGNAGE_EXTENSION_ID, WEB_COLUMNS_EXTENSION_ID, INQUIRIES_EXTENSION_ID, COMPETITORS_EXTENSION_ID, ANNOUNCEMENTS_EXTENSION_ID, CONTRACTS_EXTENSION_ID, SALES_DOCS_EXTENSION_ID, RESERVATIONS_EXTENSION_ID, SUBSIDIES_EXTENSION_ID, DECISIONS_EXTENSION_ID, MEMBERS_EXTENSION_ID, PRINT_DESIGNS_EXTENSION_ID, MEDIA_STUDIO_EXTENSION_ID, WEB_REVIEW_EXTENSION_ID, RECEPTION_EXTENSION_ID, EXPENSES_EXTENSION_ID, ACCOUNTING_EXTENSION_ID, SOLE_ACCOUNTING_EXTENSION_ID, CRM_EXTENSION_ID, PROJECTS_EXTENSION_ID, ACCOUNTING_NAME, SOLE_ACCOUNTING_NAME, SECRETARY_FILES_MAX, SECRETARY_MESSAGE_MAX, MAIL_MENU_ID, isCrewIcon, readingSideOf, roleLabel, showsCaptions, type Notification, type UserSettings } from '@m2office/shared';
+import { LIBRARY_EXTENSION_ID, SITE_UPDATES_EXTENSION_ID, CARDS_EXTENSION_ID, HR_EXTENSION_ID, INVENTORY_EXTENSION_ID, SIGNAGE_EXTENSION_ID, WEB_COLUMNS_EXTENSION_ID, INQUIRIES_EXTENSION_ID, COMPETITORS_EXTENSION_ID, ANNOUNCEMENTS_EXTENSION_ID, CONTRACTS_EXTENSION_ID, SALES_DOCS_EXTENSION_ID, RESERVATIONS_EXTENSION_ID, SUBSIDIES_EXTENSION_ID, DECISIONS_EXTENSION_ID, MEMBERS_EXTENSION_ID, PRINT_DESIGNS_EXTENSION_ID, MEDIA_STUDIO_EXTENSION_ID, WEB_REVIEW_EXTENSION_ID, RECEPTION_EXTENSION_ID, EXPENSES_EXTENSION_ID, ACCOUNTING_EXTENSION_ID, SOLE_ACCOUNTING_EXTENSION_ID, CRM_EXTENSION_ID, PROJECTS_EXTENSION_ID, ACCOUNTING_NAME, SOLE_ACCOUNTING_NAME, SECRETARY_FILES_MAX, SECRETARY_MESSAGE_MAX, MAIL_MENU_ID, isCrewIcon, readingSideOf, roleLabel, showsCaptions, type MediaSeconds, type Notification, type UserSettings } from '@m2office/shared';
 import {
   addCategory, assignCategory, checkCategoryName, groupMenu, removeCategory, swapCategories, togglePinned, type MenuSection,
 } from './menu.js';
@@ -1008,7 +1008,8 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
               <ViewTitle>コラムの作成 <HelpTip article="start-web-columns">テーマを入れると、AI が調べて出典つきのコラムを書き、表現の決まりに照らして校正します。</HelpTip></ViewTitle>
               <Columns columnId={view.columnId} onOpen={(columnId) => setView({ kind: 'columns', columnId })}
                 // 承認へ進めたら、画面を移らずに秘書のキャンバスで判断する（流れの中の承認。仕様書 第47.5節）
-                onApprovals={() => { void refresh(); setTalkOpen(true); }} />
+                onApprovals={() => { void refresh(); setTalkOpen(true); }}
+                {...(me.mediaStudio ? { onMakeVideo: async (id: string, seconds: MediaSeconds) => { const r = await api.media.create({ from: { kind: 'column', id }, seconds }); setView({ kind: 'media', workId: r.work.id }); } } : {})} />
             </>
           )}
           {view.kind === 'inquiries' && (
@@ -1165,7 +1166,8 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
               <ViewTitle>お知らせの作成 <HelpTip article="start-announcements">休業などのお知らせを 1 つ作ると、Web サイト・LINE・サイネージの画面ごとの文を作り、承認の後にまとめて出します。</HelpTip></ViewTitle>
               <Announcements announcementId={view.announcementId} onOpen={(announcementId) => setView({ kind: 'announcements', announcementId })}
                 onApprovals={() => { void refresh(); }} changeKey={announcementChangeKey}
-                {...(me.crm ? { onCustomer: (accountId: string) => setView({ kind: 'crm', tab: null, accountId }) } : {})} />
+                {...(me.crm ? { onCustomer: (accountId: string) => setView({ kind: 'crm', tab: null, accountId }) } : {})}
+                {...(me.mediaStudio ? { onMakeVideo: async (id: string) => { const r = await api.media.create({ from: { kind: 'announcement', id } }); setView({ kind: 'media', workId: r.work.id }); } } : {})} />
             </>
           )}
           {view.kind === 'webReview' && (

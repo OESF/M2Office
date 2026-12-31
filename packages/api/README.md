@@ -478,12 +478,12 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `POST /v1/projects/import` | ほかの道具の表（CSV・Excel。`multipart/form-data` の `file`、5 MB まで）を取り込む。`projectId` があればそこに足し（同じ題名は足さない）、無ければ新しいプロジェクトにする。作った数・読めなかった行 `skipped`・当たらなかった名前 `unknownPeople` を返す（第62.19.4節） |
 | `GET /v1/projects/:id/export.csv` | 作業の表を CSV（BOM 付きの UTF-8。週の列を除く）で返す。見られなければ 404（第62.19.5節） |
 | `POST /v1/projects/:id/write` ／ `POST /v1/projects/write` | 「書く」欄の一言を AI が作業の状態・残り・待っている理由・担当・期日に振り分ける（プロジェクトを決めなければ自分がメンバーのものから。プロジェクトの期日は責任者でなければ `refused`）。休む・抜けると書けば、その間の作業と引き継ぐ相手の案を責任者に知らせ、`handover` で返す |
-| `GET` ／ `POST /v1/media` ／ `GET` ／ `PATCH` ／ `DELETE /v1/media/:id` | 画像と動画の作成（仕様書 第64章）: 一覧（50 件ずつ。いまの版と、今月描いた枚数・上限・1 枚の目安つき）／ 作る（`request`・`sides`・`photoFileIds`・`kind`（`image`・`video`。無ければ頼みから）・`seconds`（15・30・60）。動画は台本を先に返し、ワーカーが描く）／ 1 つと版と送れる画面 ／ 題名 ／ 削除（作った人と管理者） |
-| `POST /v1/media/:id/revise` ／ `restore` ／ `signage`、`PATCH /v1/media/:id/text` | 会話で直す（`instruction`・`photoFileId`）／ 前の版に戻す（`versionId`）／ サイネージに送る（`screenIds`・`replace`。空なら素材に登録するだけ。送れなかった画面は `problems`）／ 字を直す |
+| `GET` ／ `POST /v1/media` ／ `GET` ／ `PATCH` ／ `DELETE /v1/media/:id` | 画像と動画の作成（仕様書 第64章）: 一覧（50 件ずつ。いまの版と、今月描いた枚数・AI の動画の秒数・上限・費用の目安つき）／ 作る（`request`・`sides`・`photoFileIds`・`kind`（`image`・`video`。無ければ頼みから）・`seconds`（15・30・60）・`from`（`kind` が `column` か `announcement` と `id`。その中身を伝える動画を作る。見られないものは 404）。動画は台本を先に返し、ワーカーが描く）／ 1 つと版と送れる画面 ／ 題名 ／ 削除（作った人と管理者） |
+| `POST /v1/media/:id/revise` ／ `restore` ／ `signage`、`PATCH /v1/media/:id/text` | 画像か動画を会話で直す（`instruction`・`photoFileId`）／ 前の版に戻す（`versionId`）／ サイネージに送る（`screenIds`・`replace`。空なら素材に登録するだけ。送れなかった画面は `problems`）／ 字を直す |
 | `PATCH /v1/media/:id/script` | 動画の台本を直す（`scenes`・`voice`・`beat`・`track`・`energy`・`seconds`）。新しい版にして、変わった場面の絵と声だけを作り直す |
-| `GET /v1/media/:id/versions/:vid/solid` ／ `POST …/solid/:index` ／ `POST …/polish` | 立体の文字の本格版: 描く材料（動き・色・字の輪郭）／ 1 場面の映像を預かる（MP4 をそのまま本文で。80 MB まで。大きさ・長さ・コマの数を確かめる）／ 差し替えた版を作る（`clips`） |
+| `GET /v1/media/:id/versions/:vid/solid` ／ `POST …/solid/:side/:index` ／ `POST …/polish` | 立体の文字の本格版: 描く材料（動き・色・字の輪郭。向きごとに `works`）／ 1 場面の映像を預かる（MP4 をそのまま本文で。80 MB まで。大きさ・長さ・コマの数を確かめる）／ 差し替えた版を作る（`clips`: 向き → 場面の番号 → 部品の ID） |
 | `GET /v1/media/:id/versions/:vid/:side` | 版の画像（PNG）か動画（MP4。`Range` に応じる。`side` は `landscape`・`portrait`。`small=1` で一覧の小さな画像、`download=1` で保存） |
-| `PUT /v1/admin/extensions/media-studio/settings` | 管理者: AI が描く絵の月の上限（`monthlyImages`。0〜3000） |
+| `PUT /v1/admin/extensions/media-studio/settings` | 管理者: AI が描く絵の月の上限（`monthlyImages`。0〜3000）と AI の動画の秒数の上限（`monthlyVideoSeconds`。0〜6000。コラムの動画を含む）。渡したものだけを変える |
 | `GET` ／ `POST /v1/print-designs` ／ `GET` ／ `PATCH` ／ `DELETE /v1/print-designs/:id` | 販促物の作成（仕様書 第41章）: 一覧（掲示の状態つき）／ 作る（`request`・`kind`・`size`・`photoFileId`。3 案）／ 1 つと版 ／ 題名・掲示の期間・置き場所 ／ 削除（作った人と管理者） |
 | `POST /v1/print-designs/:id/choose` ／ `revise` ／ `remake` ／ `removed`、`PATCH /v1/print-designs/:id/copy` | 案を選ぶ・前の版に戻す（`versionId`）／ 会話で直す（`instruction`・`photoFileId`）／ 作り直す（新しい物）／ 外した ／ 文面を直す（新しい版） |
 | `GET /v1/print-designs/drive-picker` | 「ドライブから」の選ぶ画面の材料（`drive.file` だけに絞ったトークン・API キー・プロジェクトの番号。見本の会社は見本の写真の一覧。第41.19.2節）。作る・直すは `driveFileId` で選んだ写真を渡す |

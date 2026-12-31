@@ -7,12 +7,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   DEFAULT_TENANT_SETTINGS, EMPTY_MEDIA_SCENE, MEDIA_FPS, MEDIA_SOLID_MOVES, solidFrame, solidSettled,
-  type MediaScene, type MediaScreen, type MediaScript, type MediaSolidMove, type Notification, type SolidSpec, type TenantSettings,
+  type AnnouncementTexts, type MediaScene, type MediaScreen, type MediaScript, type MediaSolidMove, type Notification, type SolidSpec, type TenantSettings,
 } from '@m2office/shared';
 import {
-  MemoryFileStore, MemoryMediaStudioStore, MediaStudioService, factCheck, fitScene, keepSceneFacts, planScript, readScene, renderCover, renderMovie, secondsIn,
+  MemoryFileStore, MemoryMediaStudioStore, MediaStudioService, announcementMaterial, columnMaterial, factCheck, fitScene, keepSceneFacts, movieSeconds, plainFilmChange, planFilmChange, planScript, plainScript, readScene, renderCover, renderMovie, secondsIn,
   type LlmProvider, type MediaSignage, type MovieJob, type Repository, type ScriptAsk,
 } from '../src/index.js';
+import { mp4 } from './mp4-fixture.js';
 import { ffmpegInfo, type FfmpegInfo } from '../src/media/compose.js';
 import { synthBeat } from '../src/media/beats.js';
 import { samplesToWav } from '../src/media/wav.js';
@@ -26,12 +27,12 @@ const NOW = new Date('2026-12-31T01:00:00Z');
 const scene = (x: Partial<MediaScene>): MediaScene => ({ ...EMPTY_MEDIA_SCENE, ...x });
 const ask = (x: Partial<ScriptAsk> = {}): ScriptAsk => ({
   request: '春のセールの動画。コーヒー豆 1200 円、3 割引', today: '2026-12-31', company: { legalName: '株式会社サンプル珈琲', shortName: 'サンプル珈琲', address: '東京都千代田区 1-1', phone: '03-0000-0000', website: 'https://www.sample.example/' },
-  photos: 0, seconds: null, health: false, tone: '', canSpeak: true, canDraw: true, ...x,
+  photos: 0, seconds: null, health: false, tone: '', canSpeak: true, canDraw: true, canFilm: true, ...x,
 });
 
 /** 台本・点検・画像の案に、決まった答えを返す推論。 */
-function fakeLlm(o: { script?: object; review?: object; speech?: boolean; draw?: boolean } = {}) {
-  const calls = { script: 0, speech: [] as string[], styles: [] as string[], drawn: 0, systems: [] as string[] };
+function fakeLlm(o: { script?: object; review?: object; change?: object; speech?: boolean; draw?: boolean; film?: () => Uint8Array | null; beforeAfter?: () => boolean } = {}) {
+  const calls = { script: 0, films: [] as { prompt: string; seconds: number; aspectRatio: string }[], speech: [] as string[], styles: [] as string[], drawn: 0, systems: [] as string[] };
   const llm = {
     name: 'fake',
     complete: async (req: { messages: { content: unknown }[] }) => {
@@ -39,9 +40,11 @@ function fakeLlm(o: { script?: object; review?: object; speech?: boolean; draw?:
       calls.systems.push(sys);
       if (sys.includes('台本を書きます')) { calls.script++; return { text: JSON.stringify(o.script ?? SCRIPT), tokensUsed: 1 }; }
       if (sys.includes('台本を点検します')) return { text: JSON.stringify(o.review ?? { items: [], notes: [] }), tokensUsed: 1 };
+      if (sys.includes('頼みのとおりに直します')) return { text: JSON.stringify(o.change ?? {}), tokensUsed: 1 };
       return { text: '{"kind":"video"}', tokensUsed: 1 };
     },
-    extractFromImage: async () => ({ text: '{"x":0.5,"y":0.5,"bright":1}', tokensUsed: 1 }),
+    extractFromImage: async () => ({ text: JSON.stringify({ x: 0.5, y: 0.5, bright: 1, beforeAfter: o.beforeAfter?.() ?? false }), tokensUsed: 1 }),
+    ...(o.film ? { generateVideo: async (req: { prompt: string; seconds: number; aspectRatio: string }) => { calls.films.push(req); const bytes = o.film!(); return bytes && { bytes, mimeType: 'video/mp4' }; } } : {}),
     ...(o.speech === false ? {} : { generateSpeech: async ({ text, style }: { text: string; style?: string }) => { calls.speech.push(text); calls.styles.push(style ?? ''); return { wav: samplesToWav({ samples: new Int16Array(24_000 * 1.5), sampleRate: 24_000 }), durationMs: 1500 }; } }),
     ...(o.draw === false ? {} : { generateImage: async () => { calls.drawn++; return { bytes: renderCover({ title: '見本', background: { kind: 'template', pattern: 'dots', color: '#335577' } }), mimeType: 'image/png' }; } }),
   };
@@ -186,16 +189,16 @@ test('曲と効果音: 長さが合い、音が割れない。効果音は、に
 const FF: FfmpegInfo = { path: 'ffmpeg', encoder: 'libx264' } as unknown as FfmpegInfo;
 const SCREENS: MediaScreen[] = [{ id: 's1', name: '入口', orientation: 'landscape' }, { id: 's2', name: '待合', orientation: 'portrait' }];
 
-function setup(o: Parameters<typeof fakeLlm>[0] & { ffmpeg?: FfmpegInfo | null; render?: () => Promise<{ mp4: Uint8Array; poster: Uint8Array }> } = {}) {
+function setup(o: Parameters<typeof fakeLlm>[0] & { ffmpeg?: FfmpegInfo | null; render?: () => Promise<{ mp4: Uint8Array; poster: Uint8Array }>; screens?: MediaScreen[]; settings?: Partial<TenantSettings>; otherSeconds?: number } = {}) {
   const files = new MemoryFileStore();
   const store = new MemoryMediaStudioStore();
   const notes: Notification[] = [];
   const jobs: MovieJob[] = [];
   const added: { name: string; aiMade: boolean; sound: boolean }[] = [];
-  const settings: TenantSettings = { ...DEFAULT_TENANT_SETTINGS, company: { ...DEFAULT_TENANT_SETTINGS.company, shortName: 'サンプル珈琲' } };
+  const settings: TenantSettings = { ...DEFAULT_TENANT_SETTINGS, company: { ...DEFAULT_TENANT_SETTINGS.company, shortName: 'サンプル珈琲' }, ...o.settings };
   const { llm, calls } = fakeLlm(o);
   const signage: MediaSignage = {
-    usable: async () => true, screens: async () => SCREENS, addImage: async () => ({ assetId: 'img' }), place: async () => null,
+    usable: async () => true, screens: async () => o.screens ?? SCREENS, addImage: async () => ({ assetId: 'img' }), place: async () => null,
     addVideo: async (_t, _u, _b, name, _p, x) => { added.push({ name, ...x }); return { assetId: `a${added.length}` }; },
   };
   const service = new MediaStudioService({
@@ -205,6 +208,7 @@ function setup(o: Parameters<typeof fakeLlm>[0] & { ffmpeg?: FfmpegInfo | null; 
       createNotification: async (n: Notification) => { notes.push(n); },
     } as unknown as Repository,
     video: {
+      otherVideos: { videoSecondsSince: async () => o.otherSeconds ?? 0 },
       ffmpeg: async () => (o.ffmpeg === undefined ? FF : o.ffmpeg),
       render: async (job) => { jobs.push(job); return o.render ? o.render() : { mp4: new Uint8Array([1, 2, 3]), poster: renderCover({ title: '見本', background: { kind: 'template', pattern: 'dots', color: '#335577' } }) }; },
       tracks: { listBgm: async () => [{ id: 'b1', name: '開店の曲', mime: 'audio/mpeg', bytes: 1, durationMs: 1000, createdAt: '' }], getBgm: async (_t, id) => (id === 'b1' ? { mime: 'audio/mpeg', data: new Uint8Array([9]) } : null) },
@@ -239,8 +243,10 @@ test('作る: 台本をすぐ返し、後ろで描いて、本人に知らせる
   assert.equal(e.calls.speech.length, 3);
   assert.match(e.calls.styles[0]!, /明るく元気に.*わくわくした声で$/, '動画の調子と、場面の読み方を渡す');
   assert.ok(e.calls.styles.every((x) => x.includes('抑揚をつけて')), '読み方の無い場面も、棒読みにしない');
-  assert.equal(e.jobs[0]!.mark, true, '本物の写真のような絵には「イメージ」');
-  assert.ok(await e.service.file(me, r.work.id, v.id, 'landscape', true));
+  assert.deepEqual(e.jobs.map((j) => [j.size.w, j.size.h]), [[1920, 1080], [1080, 1920]], '会社の画面の向きを、どちらも作る');
+  assert.deepEqual(e.jobs[0]!.marks, v.video!.script.scenes.map((s) => s.kind === 'photo'), '本物の写真のような絵には「イメージ」');
+  assert.deepEqual(e.jobs[0]!.timeline, e.jobs[1]!.timeline, '場面の時間は同じ');
+  for (const side of ['landscape', 'portrait'] as const) assert.ok(await e.service.file(me, r.work.id, v.id, side, true));
   assert.deepEqual([e.notes.length, e.notes[0]!.kind, e.notes[0]!.userId], [1, 'media', 'u1']);
   assert.match(e.notes[0]!.body, new RegExp(`\\(/media/${r.work.id}\\)`));
   assert.equal(await e.service.video.run(), 0);
@@ -282,19 +288,26 @@ test('止まったままの動画は受け持ち直し、何度も止まれば�
   assert.equal(e.jobs.length, 0);
 });
 
-test('サイネージ: 作っている途中なら、できてから送る。向きの違う画面には送らず、音ありで足す', async () => {
+test('サイネージ: 作っている途中なら、できてから送る。無い向きは、同じ絵と声で作り足してから送る', async () => {
   const e = setup();
   const r = await create(e, { sides: ['landscape'] });
-  const s = await e.service.send(me, r.work.id, { screenIds: ['s1', 's2'], replace: true });
+  const s = await e.service.send(me, r.work.id, { screenIds: ['s1'], replace: true });
   assert.ok(!('error' in s) && s.later === true);
-  assert.deepEqual((s as { screens: string[] }).screens, ['入口']);
-  assert.match((s as { problems: string[] }).problems[0]!, /待合: 縦の画面なので/);
   assert.equal(e.added.length, 0);
   await e.service.video.run();
   assert.deepEqual(e.added, [{ name: '春のセール', aiMade: true, sound: true }]);
   assert.match(e.notes[0]!.body, /入口 に送りました/);
   assert.deepEqual((await e.service.get(me, r.work.id))!.work.sent.map((x) => x.screenName), ['入口']);
-  assert.match((await e.service.send(me, r.work.id, { screenIds: ['s2'] }) as { error: string }).error, /縦の画面/);
+  const more = await e.service.send(me, r.work.id, { screenIds: ['s2'], replace: true });
+  assert.ok(!('error' in more) && more.later === true);
+  const { drawn, speech } = e.calls;
+  const spoken = speech.length;
+  await e.service.video.run();
+  assert.deepEqual([e.calls.drawn, e.calls.speech.length], [drawn, spoken], '絵と声は使い回す');
+  const v = await latest(e, r.work.id);
+  assert.deepEqual([v.sides, v.instruction], [['landscape', 'portrait'], '縦の向きを足した']);
+  assert.equal(e.added.at(-1)!.name, '春のセール（縦）');
+  assert.deepEqual((await e.service.get(me, r.work.id))!.work.sent.map((x) => x.screenName), ['入口', '待合']);
 });
 
 test('台本を直す: 変えた読み上げだけを作り直し、絵は使い回す。順番と削除、会社の曲も選べる', async () => {
@@ -311,10 +324,9 @@ test('台本を直す: 変えた読み上げだけを作り直し、絵は使い
   assert.deepEqual(v.video!.script.scenes.map((s) => s.kind), [before.scenes[0]!.kind, before.scenes[2]!.kind, before.scenes[1]!.kind]);
   assert.equal(e.calls.drawn, 1, '同じ絵は描き直さない');
   assert.deepEqual(e.calls.speech.slice(3), ['春がきました。']);
-  assert.deepEqual([e.jobs[1]!.music!.format, e.jobs[1]!.music!.loop], ['mp3', true]);
+  assert.deepEqual([e.jobs[2]!.music!.format, e.jobs[2]!.music!.loop], ['mp3', true]);
   assert.match((await e.service.video.edit(me, r.work.id, { scenes: [{ from: 9 }] }) as { error: string }).error, /場面が見つかりません/);
   assert.match((await e.service.video.edit(me, r.work.id, { scenes: [] }) as { error: string }).error, /1 つは残して/);
-  assert.match((await e.service.revise(me, r.work.id, '字を大きく', undefined) as { error: string }).error, /台本/);
 });
 
 test('絵も声も作れないときは、動く字だけで作り、伝える', async () => {
@@ -324,7 +336,7 @@ test('絵も声も作れないときは、動く字だけで作り、伝える',
   const v = await latest(e, r.work.id);
   assert.equal(v.video!.state, 'ready');
   assert.equal(v.art, 'none');
-  assert.equal(e.jobs[0]!.mark, false);
+  assert.ok(e.jobs[0]!.marks.every((x) => !x));
   assert.ok(e.jobs[0]!.speech.every((x) => x === null));
 });
 
@@ -334,23 +346,166 @@ test('本格版: 立体の場面だけの動きを渡し、大きさと長さの
   assert.equal(await e.service.video.solids(me, r.work.id, r.versions[0]!.id), null, 'できるまでは描けない');
   await e.service.video.run();
   const v = await latest(e, r.work.id);
-  const work = (await e.service.video.solids(me, r.work.id, v.id))!;
+  const works = (await e.service.video.solids(me, r.work.id, v.id))!;
+  assert.deepEqual(works.map((w) => [w.side, w.width]), [['landscape', 1920], ['portrait', 1080]]);
+  const work = works[0]!;
   assert.deepEqual(work.scenes.map((s) => s.index), v.video!.script.scenes.flatMap((s, i) => (s.solid ? [i] : [])));
   assert.equal(work.scenes[0]!.frames, Math.ceil((v.video!.durations[0]! + 0.42) * MEDIA_FPS));
   assert.ok([...'春のセール'].every((c) => work.glyphs[c]!.outline.length > 0));
-  assert.ok('error' in await e.service.video.takeClip(me, r.work.id, v.id, 0, new Uint8Array(200)));
-  assert.ok('error' in await e.service.video.takeClip(me, r.work.id, v.id, 1, new Uint8Array(200)), '立体でない場面');
-  assert.match((await e.service.video.polish(me, r.work.id, v.id, { 0: 'media-part-x' }) as { error: string }).error, /足りません/);
+  assert.ok('error' in await e.service.video.takeClip(me, r.work.id, v.id, 'landscape', 0, new Uint8Array(200)));
+  assert.ok('error' in await e.service.video.takeClip(me, r.work.id, v.id, 'landscape', 1, new Uint8Array(200)), '立体でない場面');
+  assert.match((await e.service.video.polish(me, r.work.id, v.id, { landscape: { 0: 'media-part-x' } }) as { error: string }).error, /足りません/);
   assert.equal(await e.service.video.solids({ tenantId: 't2', userId: 'u9' }, r.work.id, v.id), null, 'ほかの会社');
   // 確かめを通った形の部品をそろえると、差し替えた版になる
-  const clips: Record<string, string> = {};
-  for (const s of work.scenes) { clips[s.index] = `p${s.index}`; await e.service.putPart('t1', { id: `p${s.index}`, kind: 'clip', promptKey: `${v.id}:${s.index}`, mime: 'video/mp4', ok: true }, new Uint8Array([7])); }
+  const clips: Record<string, Record<string, string>> = { landscape: {}, portrait: {} };
+  for (const w of works) {
+    for (const s of w.scenes) {
+      const id = `p${w.side}${s.index}`;
+      clips[w.side]![s.index] = id;
+      await e.service.putPart('t1', { id, kind: 'clip', promptKey: `${v.id}:${w.side}:${s.index}`, mime: 'video/mp4', ok: true }, new Uint8Array([7]));
+    }
+  }
+  assert.match((await e.service.video.polish(me, r.work.id, v.id, { landscape: clips['portrait'], portrait: clips['landscape'] }) as { error: string }).error, /足りません/, '向きの違う映像は使わない');
   assert.ok(!('error' in await e.service.video.polish(me, r.work.id, v.id, clips)));
   await e.service.video.run();
   const done = await latest(e, r.work.id);
   assert.equal(done.video!.polished, true);
-  assert.deepEqual(e.jobs[1]!.clips.map((c) => !!c), done.video!.script.scenes.map((s) => !!s.solid));
+  assert.deepEqual(e.jobs[3]!.clips.map((c) => !!c), done.video!.script.scenes.map((s) => !!s.solid));
   assert.equal(e.calls.speech.length, 3, '読み上げは使い回す');
+  assert.deepEqual(await e.service.video.solids(me, r.work.id, done.id), [], 'どちらの向きも仕上がっている');
+});
+
+// ---- AI の動画（第64.8節） ----------------------------------------------------------------------
+
+const MOVIE = { ...SCRIPT, scenes: [{ kind: 'movie', head: '焼きたての香り', sub: '春のセール', pictures: ['湯気の上がるコーヒー豆'], narration: '' }, ...SCRIPT.scenes.slice(1, 3)] };
+const clip = () => new Uint8Array(mp4('avc1', 1280, 720, 4000));
+
+test('AI の動画: 場面の長さに合わせて 1 度だけ作り、直しでは使い回す。縦でも横でも同じ動画を使う', async () => {
+  const e = setup({ script: MOVIE, film: clip });
+  const r = await create(e);
+  assert.equal(r.versions[0]!.video!.script.scenes[0]!.kind, 'movie');
+  await e.service.video.run();
+  assert.deepEqual([e.calls.films.length, e.calls.films[0]!.aspectRatio], [1, '16:9']);
+  assert.ok(e.calls.films[0]!.seconds >= 3 && e.calls.films[0]!.seconds <= 5);
+  assert.match(e.calls.films[0]!.prompt, /No text/);
+  assert.ok(e.jobs.every((j) => j.films[0] !== null && j.films.slice(1).every((x) => x === null) && j.marks[0]));
+  const { costJpy } = await latest(e, r.work.id);
+  assert.ok(costJpy > e.calls.films[0]!.seconds * 10, '動画の費用を足す');
+  assert.deepEqual([(await e.service.usage('t1')).videoUsed, (await e.service.usage('t1')).videoLimit], [e.calls.films[0]!.seconds, 300]);
+  await e.service.video.edit(me, r.work.id, { seconds: 15, scenes: [{ from: 0, head: '挽きたての香り' }, { from: 2 }, { from: 3 }] });
+  await e.service.video.run();
+  assert.equal(e.calls.films.length, 1, '字と時間の直しでは作り直さない');
+  assert.ok((await latest(e, r.work.id)).costJpy < 1);
+});
+
+test('AI の動画: 上限・作れない・確かめに通らないときは絵で出し、台本には残す', async () => {
+  const full = setup({ script: MOVIE, film: clip, otherSeconds: 298 });
+  const a = await create(full);
+  assert.equal(a.versions[0]!.video!.script.scenes[0]!.kind, 'photo', 'コラムの動画で上限に達していれば、初めから絵にする');
+  const off = setup({ script: MOVIE, film: () => null });
+  const b = await create(off);
+  await off.service.video.run();
+  const v = await latest(off, b.work.id);
+  assert.deepEqual([v.video!.state, v.video!.script.scenes[0]!.kind, off.jobs[0]!.films[0], off.jobs[0]!.pictures[0]!.length], ['ready', 'movie', null, 1]);
+  assert.match(v.notes.join(), /1 番目の場面（焼きたての香り）は動画でなく絵にしました/);
+  assert.equal((await off.service.usage('t1')).videoUsed, 0, '返らなかったものは数えない');
+  // 絵は通り、動画だけが確かめに通らない
+  let seen = 0;
+  const bad = setup({ script: { ...MOVIE, health: true }, film: clip, beforeAfter: () => ++seen > 2 });
+  const c = await create(bad);
+  await bad.service.video.run();
+  assert.equal(bad.jobs[0]!.films[0], null);
+  assert.ok((await bad.service.usage('t1')).videoUsed >= 3, '費用のかかったものは数える');
+  await bad.service.video.edit(me, c.work.id, { energy: 'calm' });
+  await bad.service.video.run();
+  assert.equal(bad.calls.films.length, 1, '同じ情景では試さない');
+  const zero = setup({ script: MOVIE, film: clip, settings: { mediaStudio: { enabled: true, monthlyImages: 300, monthlyVideoSeconds: 0 } } });
+  assert.equal((await create(zero)).versions[0]!.video!.script.scenes[0]!.kind, 'photo', '0 にすると使わない');
+});
+
+test('AI の動画: 長さごとの数と、1 本の合計 10 秒に収める', async () => {
+  const many = { ...SCRIPT, seconds: 30, scenes: [1, 2, 3].map((n) => ({ kind: 'movie', head: `香り${'！'.repeat(n)}`, pictures: [`情景${'い'.repeat(n)}`] })) };
+  const p = await planScript(fakeLlm({ script: many }).llm, ask());
+  assert.deepEqual(p.script.scenes.map((s) => s.kind), ['movie', 'movie', 'photo', 'end']);
+  assert.deepEqual(movieSeconds([4.2, 5.8, 3]), [5, 5, 0]);
+  assert.deepEqual(movieSeconds([2.1, 3.4, 9]), [3, 4, 3]);
+  const photo = await planScript(fakeLlm({ script: many }).llm, ask({ photos: 2 }));
+  assert.equal(photo.script.scenes[0]!.pictures.length, 1, '写真があっても、AI の動画の始まりは描く');
+  const move = (animate: boolean) => planScript(fakeLlm({ script: { ...SCRIPT, scenes: [{ kind: 'movie', head: '香り', pictures: [], animate }] } }).llm, ask({ photos: 1 }));
+  assert.deepEqual([(await move(false)).script.scenes[0]!.kind, (await move(true)).script.scenes[0]!.kind], ['photo', 'movie'], '写真そのものを動かすのは、頼まれたときだけ');
+});
+
+// ---- 会話で直す（第64.12節） --------------------------------------------------------------------
+
+test('会話で直す: 頼まれた所だけを変え、頼みに無い数は採らない。絵は、変える場面だけを描く', async () => {
+  const change: Record<string, unknown> = { scenes: [{ from: 0, scale: 1.3 }, { from: 1 }, { from: 2, number: '980' }, { from: 3, sub: '限定 99 名' }] };
+  const e = setup({ change });
+  const r = await create(e);
+  await e.service.video.run();
+  const before = await latest(e, r.work.id);
+  const done = await e.service.revise(me, r.work.id, '1 番目の字をもっと大きく。値段を 980 円に');
+  assert.ok(!('error' in done), JSON.stringify(done));
+  await e.service.video.run();
+  const v = await latest(e, r.work.id);
+  const s = v.video!.script.scenes;
+  assert.deepEqual([s[0]!.scale, s[2]!.number, s[3]!.sub], [1.3, '980', before.video!.script.scenes[3]!.sub]);
+  assert.match(v.notes.join(), /頼みに無い数字/);
+  assert.equal(v.instruction, '1 番目の字をもっと大きく。値段を 980 円に');
+  assert.equal(e.calls.drawn, 1, '字の直しでは描かない');
+  // 絵を替える
+  change['scenes'] = [{ from: 0 }, { from: 1, redraw: true, pictures: ['夕方の光の中のコーヒー豆'] }, { from: 3 }];
+  await e.service.revise(me, r.work.id, '2 番目の絵を夕方に。3 番目は外して');
+  await e.service.video.run();
+  assert.deepEqual([(await latest(e, r.work.id)).video!.script.scenes.map((x) => x.kind), e.calls.drawn], [['title', 'photo', 'end'], 2]);
+  // 何も変わらない答えは、版を足さない
+  delete change['scenes'];
+  assert.match((await e.service.revise(me, r.work.id, 'いい感じ') as { error: string }).error, /読み取れません/);
+});
+
+test('会話で直す: 締めの会社の名前は変えられず、締めは残る。連絡先は会社情報からだけ', async () => {
+  const now = { title: '見本', script: { seconds: 15, energy: 'normal', beat: 'light', voice: null, track: null, transitions: ['bands'], scenes: [scene({ kind: 'title', head: 'セール' }), scene({ kind: 'end', head: 'サンプル珈琲' })] } as MediaScript, sides: ['landscape' as const], style: 'real' as const, health: true, photos: 0 };
+  const change = { scenes: [{ from: 1, head: 'ほかの会社', show: ['phone'] }, { from: 0 }, { kind: 'versus', lines: ['前', '後'] }, { kind: 'movie', head: '香り', pictures: ['湯気'] }], sides: ['landscape', 'portrait'], beat: 'power' };
+  const c = (await planFilmChange(fakeLlm({ change }).llm, now, { ...ask(), canFilm: false, instruction: '電話番号も出して', said: '', photo: false }))!;
+  assert.deepEqual(c.script.scenes.map((s) => s.kind), ['title', 'list', 'photo', 'end'], '医療・健康では並べて比べず、上限のときは動画を足さない');
+  assert.deepEqual([c.script.scenes.at(-1)!.head, c.script.scenes.at(-1)!.lines], ['サンプル珈琲', ['03-0000-0000']]);
+  assert.deepEqual([c.sides, c.script.beat], [['landscape', 'portrait'], 'power']);
+});
+
+test('会話で直す: AI の動画の場面に写真を渡しても、頼まれなければ写真は動かさない', async () => {
+  const now = { title: '見本', script: { seconds: 15, energy: 'normal', beat: 'light', voice: null, track: null, transitions: ['bands'], scenes: [scene({ kind: 'movie', head: '香り', pictures: ['湯気'] }), scene({ kind: 'end', head: '店' })] } as MediaScript, sides: ['landscape' as const], style: 'real' as const, health: false, photos: 1 };
+  const change = (x: object) => planFilmChange(fakeLlm({ change: { scenes: [{ from: 0, ...x }] } }).llm, now, { ...ask(), instruction: 'この写真を使って', said: '', photo: true });
+  assert.deepEqual([(await change({ photo: 1 }))!.script.scenes[0]!.kind, (await change({ photo: 1, animate: true }))!.script.scenes[0]!.kind], ['photo', 'movie']);
+  assert.equal((await change({ head: '湯気' }))!.script.scenes[0]!.kind, 'movie', '写真を選ばなければ、AI の動画のまま');
+});
+
+test('会話で直す: 推論が無くても、決まった言い方は直せる', () => {
+  const now = { title: '見本', script: { seconds: 30, energy: 'normal', beat: 'light', voice: 'calm', track: null, transitions: ['bands'], scenes: [scene({ kind: 'title', head: 'セール', solid: { move: 'drop', finish: 'metal' } }), scene({ kind: 'end', head: '店' })] } as MediaScript, sides: ['landscape' as const], style: 'real' as const, health: false, photos: 0 };
+  const say = (instruction: string) => plainFilmChange(now, { instruction, photo: false });
+  assert.equal(say('字をもっと大きく')!.script.scenes[0]!.scale, 1.2);
+  assert.equal(say('もっとにぎやかに')!.script.energy, 'lively');
+  assert.deepEqual([say('音なしで')!.script.voice, say('音なしで')!.script.beat], [null, null]);
+  assert.deepEqual([say('曲だけにして')!.script.voice, say('曲だけにして')!.script.beat], [null, 'light']);
+  assert.deepEqual([say('15 秒にして')!.script.seconds, say('縦も作って')!.sides, say('平らな字で')!.script.scenes[0]!.solid], [15, ['landscape', 'portrait'], null]);
+  assert.equal(say('いい感じにして'), null);
+});
+
+test('コラムとお知らせの材料: 承認済みのコラムだけ。材料の数字は使え、版に残る', async () => {
+  const versions = [{ version: 2, title: '毎日の歯みがき', description: '', body: '歯みがきは 1 日 3 回。' }];
+  assert.ok('error' in columnMaterial({ status: 'draft', currentVersion: 2 }, versions));
+  const m = columnMaterial({ status: 'approved', currentVersion: 2 }, versions);
+  assert.ok(!('error' in m) && m.material.includes('1 日 3 回') && m.request.includes('毎日の歯みがき'));
+  const e = setup({ script: { ...SCRIPT, scenes: [{ kind: 'title', head: '歯みがき 3 回' }, { kind: 'impact', head: '95% が実感' }] } });
+  const r = await e.service.create(me, { request: m.request, kind: 'video', seconds: 15 }, m.material);
+  assert.ok(!('error' in r));
+  assert.deepEqual(r.versions[0]!.video!.script.scenes.map((s) => s.head), ['歯みがき 3 回', 'サンプル珈琲']);
+  assert.equal((await e.store.versions('t1', r.work.id))[0]!.film!.material, m.material);
+  const texts = { signage: { headline: '年末年始の休み', period: '', note: '' } } as AnnouncementTexts;
+  const base = { title: '年末年始の休み', body: '29 日から', startDate: '2026-12-29', endDate: '2027-01-04', texts };
+  const n = announcementMaterial({ ...base, status: 'draft' });
+  assert.ok(!('error' in n) && /期間: 12 月 29 日/.test(n.material));
+  const plain = plainScript(ask({ request: n.request, material: n.material }));
+  assert.deepEqual([plain.title, plain.script.scenes[0]!.head, plain.script.scenes[1]!.kind], ['年末年始の休み', '年末年始の休み', 'when'], '推論が無くても、題名と期間を字にする');
+  assert.ok('error' in announcementMaterial({ ...base, status: 'cancelled' }));
 });
 
 // ---- 本物の ffmpeg -----------------------------------------------------------------------------
@@ -361,11 +516,19 @@ test('本物の ffmpeg で、映像と音の入った MP4 を書き出す', { sk
   const steps: number[] = [];
   const r = await renderMovie({
     size: { w: 1920, h: 1080 }, script, timeline: { starts: [0, 1.5], durations: [1.5, 1.5], speech: [0.2, null], total: 3, beat: 0.5 }, primary: '#1f5f8b', accent: null, logo: null, pictures: [[], []],
-    speech: [samplesToWav({ samples: new Int16Array(24_000), sampleRate: 24_000 }), null], music: { data: samplesToWav(synthBeat('upbeat', 3)), format: 'wav', loop: false }, clips: [null, null], mark: false,
+    speech: [samplesToWav({ samples: new Int16Array(24_000), sampleRate: 24_000 }), null], music: { data: samplesToWav(synthBeat('upbeat', 3)), format: 'wav', loop: false }, clips: [null, null], films: [null, null], marks: [false, false],
   }, (await ffmpegInfo())!, (k) => steps.push(k));
   const info = await readMp4(async (o, l) => r.mp4.subarray(o, o + l), r.mp4.length);
   assert.ok(info.ok, JSON.stringify(info));
   assert.deepEqual([info.width, info.height, info.frames], [1920, 1080, 90]);
   assert.ok(Math.abs(info.durationMs - 3000) < 150);
   assert.ok(steps.length > 0 && r.poster.length > 1000);
+  // できた映像を、AI の動画の代わりに場面へ入れる。縦の画面では、横の動画を上に置く
+  const film: MediaScript = { ...script, scenes: [scene({ kind: 'movie', head: '焼きたて', sub: '毎朝 10 時', pictures: ['窯'] }), scenes[1]!] };
+  const tall = await renderMovie({
+    size: { w: 1080, h: 1920 }, script: film, timeline: { starts: [0, 1], durations: [1, 0.5], speech: [null, null], total: 1.5, beat: 0.5 }, primary: '#1f5f8b', accent: null, logo: null,
+    pictures: [[renderCover({ title: '見本', background: { kind: 'template', pattern: 'dots', color: '#335577' } })], []], speech: [null, null], music: null, clips: [null, null], films: [r.mp4, null], marks: [true, false],
+  }, (await ffmpegInfo())!, () => undefined);
+  const got = await readMp4(async (o, l) => tall.mp4.subarray(o, o + l), tall.mp4.length);
+  assert.ok(got.ok && got.width === 1080 && got.height === 1920 && got.frames === 45, JSON.stringify(got));
 });

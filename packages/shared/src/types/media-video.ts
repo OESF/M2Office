@@ -5,22 +5,26 @@
  */
 
 import type { SolidSpec } from '../media/solid.js';
+import type { MediaSide } from './media-studio.js';
 
 /** 動画の長さ（秒）。 */
 export type MediaSeconds = 15 | 30 | 60;
 
-/** 選べる長さと、場面の数の目安、AI に描かせる絵の枚数の上限（費用を目安に収めるため。第64.6節・第64.10節）。 */
-export const MEDIA_SECONDS: Record<MediaSeconds, { min: number; max: number; pictures: number }> = {
-  15: { min: 3, max: 5, pictures: 2 }, 30: { min: 5, max: 8, pictures: 4 }, 60: { min: 8, max: 14, pictures: 6 },
+/** 選べる長さと、場面の数の目安、AI に描かせる絵の枚数と、AI の動画を入れる場面の数の上限（費用を目安に収めるため。第64.6節・第64.8節・第64.10節）。 */
+export const MEDIA_SECONDS: Record<MediaSeconds, { min: number; max: number; pictures: number; movies: number }> = {
+  15: { min: 3, max: 5, pictures: 2, movies: 1 }, 30: { min: 5, max: 8, pictures: 4, movies: 2 }, 60: { min: 8, max: 14, pictures: 6, movies: 3 },
 };
 
+/** AI の動画の決まり（第64.8節）。1 か所の長さと、1 本に入れる合計（秒）。 */
+export const MEDIA_MOVIE = { min: 3, max: 5, total: 10 } as const;
+
 /** 場面の型（第64.7節）。 */
-export type MediaSceneKind = 'title' | 'impact' | 'barrage' | 'count' | 'list' | 'flow' | 'versus' | 'photo' | 'photos' | 'when' | 'end';
+export type MediaSceneKind = 'title' | 'impact' | 'barrage' | 'count' | 'list' | 'flow' | 'versus' | 'photo' | 'photos' | 'movie' | 'when' | 'end';
 
 /** 場面の型の名前（画面の台本に出す）。 */
 export const MEDIA_SCENE_KINDS: Record<MediaSceneKind, string> = {
   title: '跳ねる見出し', impact: '大きな一言', barrage: '言葉の畳みかけ', count: '数字が増える', list: '順に出る項目', flow: '流れ',
-  versus: '二つを並べる', photo: '写真に帯', photos: '写真を並べる', when: 'いつ・どこで', end: '締め',
+  versus: '二つを並べる', photo: '写真に帯', photos: '写真を並べる', movie: 'AI の動画に字', when: 'いつ・どこで', end: '締め',
 };
 
 /** 強め方（1 つの場面に 2 つまで）。 */
@@ -74,6 +78,12 @@ export interface MediaScene {
   delivery: string;
   /** 立体の文字にするなら、その動きと質感 */
   solid: MediaSolid | null;
+  /** 字の大きさ（1 がふつう。会話で「もっと大きく」と言われた場面だけに付く。第64.12節） */
+  scale?: number;
+  /** 使う写真の番号（0 から）。無ければ、渡された写真を順に使う */
+  photo?: number;
+  /** 絵を別のものにした回数。同じ情景でも、前の絵を使い回さないため */
+  take?: number;
 }
 
 /** 使わない欄が空の場面。 */
@@ -163,8 +173,9 @@ export interface MediaSolidScene {
   colors: { glow: string; bg: string; ink: string; strong: string; mark: string };
 }
 
-/** 本格版を描くのに要るもの。 */
+/** 本格版を描くのに要るもの。向きごとに 1 つ。 */
 export interface MediaSolidWork {
+  side: MediaSide;
   width: number;
   height: number;
   fps: number;
