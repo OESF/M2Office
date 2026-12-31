@@ -3290,7 +3290,7 @@ td.num > button.link ~ button.link { margin-left: calc(8px * var(--space-scale))
 .m-reg-row { display: flex; gap: 8px; }
 .m-reg-row .m-search { flex: 1; }
 
-/* 指で操作しやすい大きさ（2026-10-20 に三浦さんが求めた。押す所は 48px 以上） */
+/* 指で操作しやすい大きさ（2026-10-20 に開発責任者が求めた。押す所は 48px 以上） */
 .m-home > .m-action.out { grid-column: 1 / -1; min-height: 190px; font-size: 32px; gap: 14px; }
 .m-home > .m-action.out .m-action-icon { width: 76px; height: 76px; border-radius: 22px; }
 .m-home > .m-action.out .m-action-icon svg { width: 44px; height: 44px; }
@@ -3824,7 +3824,7 @@ td.num > button.link ~ button.link { margin-left: calc(8px * var(--space-scale))
 .signup-terms { width: min(760px, calc(100vw - 32px)); max-height: calc(100vh - 64px); border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); padding: 0; }
 .signup-terms::backdrop { background: rgba(0, 0, 0, .45); }
 .signup-terms-body { max-height: calc(100vh - 160px); overflow: auto; padding: calc(16px * var(--space-scale)) calc(20px * var(--space-scale)); line-height: 1.7; font-size: calc(13px * var(--font-scale)); }
-/* 規約は長いので、本文を小さめにする（第 0.549.3 版。三浦さんの指摘） */
+/* 規約は長いので、本文を小さめにする（第 0.549.3 版。開発責任者の指摘） */
 .signup-terms-body h2 { font-size: calc(15px * var(--font-scale)); margin: calc(16px * var(--space-scale)) 0 calc(6px * var(--space-scale)); }
 .signup-terms-body .md-table { font-size: calc(12px * var(--font-scale)); }
 .signup-terms > .row { justify-content: flex-end; padding: calc(10px * var(--space-scale)) calc(20px * var(--space-scale)); border-top: 1px solid var(--line); }
