@@ -208,6 +208,8 @@ export class MemoryLearning {
     const llm = await this.deps.llmFor(tenantId);
     // 推論が使えない環境では、それらしい誤った事実を作らない（第11.5.2節）
     if (llm.name === 'stub' || llm.name === 'unconfigured') return none;
+    // 利用を止めた人からは、もう学ばない（30 日後に記憶を消すまでの間も。第11.14.1節）
+    if ((await repo.findUserById(tenantId, userId))?.status === 'disabled') return none;
     const settings = await repo.getUserSettings(tenantId, userId);
     if (!settings.memory.learning) return none;
 

@@ -8,7 +8,7 @@
 
 import { Fragment, useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react';
 import {
-  HR_CATEGORIES, HR_EMPLOYMENTS, HR_WAGE_TYPES, PROJECT_TASK_STATUS_LABELS,
+  HR_CATEGORIES, HR_EMPLOYMENTS, HR_STOP_LOGIN, HR_WAGE_TYPES, PROJECT_TASK_STATUS_LABELS,
   type HrDeadline, type HrEmployee, type HrEmployeeView, type HrNoticeSettings, type HrPayrollProfile, type HrSchedule, type HrSettings, type HrTask, type HrTerms, type LeaveTake, type PayCheck, type PaySlip, type PayTrialCompare,
   type RuleTermsCheck,
 } from '@m2office/shared';
@@ -667,15 +667,30 @@ function LeaveTab() {
   );
 }
 
+/** 退職した人の「M2Office の利用を止める」（第11.14.1節）。M2Office が自分で止めるので、選べるのは止めるか止めないかだけ。 */
+function StopLogin({ task: t, withName, onKeep }: { task: HrTask; withName: boolean; onKeep: (t: HrTask, keep: boolean) => void }) {
+  const stopped = !!t.doneAt && !t.skipped;
+  const state = t.skipped ? '止めません' : stopped ? '止めました' : t.dueOn ? `${t.dueOn} に自動で止まります` : '';
+  return (
+    <li className={`row ${t.doneAt ? 'done' : ''}`}>
+      <span className="grow">{withName && t.employeeName ? `${t.employeeName}: ` : ''}{t.title}</span>
+      <span className="small muted">{state}</span>
+      {!stopped && (t.skipped || !t.dueOn) && <button className="btn ghost small" onClick={() => onKeep(t, false)}>止める</button>}
+      {!t.doneAt && <button className="btn ghost small" onClick={() => onKeep(t, true)}>止めない</button>}
+    </li>
+  );
+}
+
 /** 期限の近い手続き（済んだにできる）。 */
 function TaskList({ tasks, onChanged, withName = false }: { tasks: HrTask[]; onChanged: () => void; withName?: boolean }) {
   const [error, setError] = useState<string | null>(null);
   const now = today();
+  const keep = (t: HrTask, v: boolean) => void api.hr.keepLogin(t.id, v).then(onChanged).catch((e) => setError(describeError(e, '変更できませんでした')));
   const toggle = (t: HrTask) => void api.hr.setTaskDone(t.id, !t.doneAt).then(onChanged).catch((e) => setError(describeError(e, '変更できませんでした')));
   return (
     <>
       <ul className="plain hr-tasks">
-        {tasks.map((t) => (
+        {tasks.map((t) => (t.code === HR_STOP_LOGIN ? <StopLogin key={t.id} task={t} withName={withName} onKeep={keep} /> : (
           <li key={t.id} className={`row ${!t.doneAt && t.dueOn && t.dueOn < now ? 'overdue' : ''} ${t.doneAt ? 'done' : ''}`}>
             <label className="check grow">
               <input type="checkbox" checked={!!t.doneAt} onChange={() => toggle(t)} />
@@ -683,7 +698,7 @@ function TaskList({ tasks, onChanged, withName = false }: { tasks: HrTask[]; onC
             </label>
             <span className="small muted">{t.dueOn ? `${t.dueOn} まで` : ''}</span>
           </li>
-        ))}
+        )))}
       </ul>
       {error && <p className="error small">{error}</p>}
     </>

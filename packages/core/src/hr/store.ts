@@ -5,9 +5,10 @@
  * 雇用条件は足すだけで書き換えない（履歴）。台帳は消さない（法定の保存の期間。Q-134）。
  */
 
+import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { createPool } from '../repository/pool.js';
-import { isHrSchedule, type HrEmployee, type HrTask, type HrTerms } from '@m2office/shared';
+import { HR_STOP_LOGIN, isHrSchedule, type HrEmployee, type HrTask, type HrTerms } from '@m2office/shared';
 
 /** 従業員を保存するときの値（ID と更新の日時は置き場が持つ）。 */
 export type EmployeeRecord = Omit<HrEmployee, 'updatedAt'>;
@@ -33,6 +34,13 @@ export interface HrStore {
   /** 労務カレンダーの知らせを送ったことを残す（初めてなら `true`）。 */
   markCalendarAlert(tenantId: string, key: string): Promise<boolean>;
   setTaskDone(tenantId: string, id: string, done: boolean, by: string): Promise<HrTask | null>;
+  getTask(tenantId: string, id: string): Promise<HrTask | null>;
+  /** 「M2Office の利用を止める」を作るか、止める日を直す（第11.14.1節）。`dueOn` が空なら自動では止めない。 */
+  planStopLogin(tenantId: string, employeeId: string, dueOn: string | null): Promise<void>;
+  /** 「止めない」を選ぶ・取り消す。取り消すときは、止める日を `dueOn` にする。 */
+  skipStopLogin(tenantId: string, id: string, skip: boolean, dueOn: string | null, by: string): Promise<HrTask | null>;
+  /** 止める日が来た、済んでいない「M2Office の利用を止める」。 */
+  dueStopLogins(tenantId: string, today: string): Promise<{ taskId: string; employeeId: string; userId: string }[]>;
   /** 顔写真（1 人 1 枚。無ければ `null`）。 */
   getPhoto(tenantId: string, employeeId: string): Promise<HrPhoto | null>;
   /** 顔写真を入れる（前の写真は残さない）。 */
@@ -93,12 +101,13 @@ const toTerms = (r: TermsRow): HrTerms => ({
 
 interface TaskRow {
   id: string; employee_id: string; employee_name?: string; kind: HrTask['kind']; code: string; title: string;
-  due_on: unknown; done_at: unknown; done_by: string | null;
+  due_on: unknown; done_at: unknown; done_by: string | null; skipped: boolean;
 }
 
 const toTask = (r: TaskRow): HrTask => ({
   id: r.id, employeeId: r.employee_id, ...(r.employee_name ? { employeeName: r.employee_name } : {}), kind: r.kind, code: r.code,
   title: r.title, dueOn: day(r.due_on), doneAt: r.done_at ? iso(r.done_at) : null, doneBy: r.done_by,
+  ...(r.skipped ? { skipped: true } : {}),
 });
 
 /** PostgreSQL の人事の台帳の置き場。 */
@@ -208,7 +217,7 @@ export class PostgresHrStore implements HrStore {
     if (q.employeeId) { params.push(q.employeeId); where += ` and t.employee_id = $${params.length}`; }
     if (q.openOnly) where += ' and t.done_at is null';
     const rows = await this.q<TaskRow>(tenantId, `select t.id, t.employee_id, e.name as employee_name, t.kind, t.code, t.title,
-      t.due_on::text, t.done_at, t.done_by from hr_tasks t join hr_employees e on e.id = t.employee_id
+      t.due_on::text, t.done_at, t.done_by, t.skipped from hr_tasks t join hr_employees e on e.id = t.employee_id
       where ${where} order by t.done_at is not null, t.due_on nulls last, t.created_at`, params);
     return rows.map(toTask);
   }
@@ -216,8 +225,36 @@ export class PostgresHrStore implements HrStore {
   async setTaskDone(tenantId: string, id: string, done: boolean, by: string): Promise<HrTask | null> {
     const rows = await this.q<TaskRow>(tenantId, `update hr_tasks set done_at = case when $3 then now() else null end,
       done_by = case when $3 then $4 else null end where tenant_id = $1 and id = $2
-      returning id, employee_id, kind, code, title, due_on::text, done_at, done_by`, [tenantId, id, done, by]);
+      returning id, employee_id, kind, code, title, due_on::text, done_at, done_by, skipped`, [tenantId, id, done, by]);
     return rows[0] ? toTask(rows[0]) : null;
+  }
+
+  async getTask(tenantId: string, id: string): Promise<HrTask | null> {
+    const rows = await this.q<TaskRow>(tenantId, `select id, employee_id, kind, code, title, due_on::text, done_at, done_by, skipped from hr_tasks
+      where tenant_id = $1 and id = $2`, [tenantId, id]);
+    return rows[0] ? toTask(rows[0]) : null;
+  }
+
+  async planStopLogin(tenantId: string, employeeId: string, dueOn: string | null): Promise<void> {
+    // 日が変わったら、止めた後でもやり直す（誤った退職日で止めて直したとき）。「止めない」は、日を直しても変えない
+    await this.q(tenantId, `insert into hr_tasks (id, tenant_id, employee_id, kind, code, title, due_on) values ($1,$2,$3,'leave',$4,$5,$6)
+      on conflict (tenant_id, employee_id, kind, code) do update set due_on = excluded.due_on,
+        done_at = case when hr_tasks.skipped then hr_tasks.done_at else null end, done_by = case when hr_tasks.skipped then hr_tasks.done_by else null end
+      where hr_tasks.due_on is distinct from excluded.due_on`, [randomUUID(), tenantId, employeeId, HR_STOP_LOGIN, 'M2Office の利用を止める', dueOn]);
+  }
+
+  async skipStopLogin(tenantId: string, id: string, skip: boolean, dueOn: string | null, by: string): Promise<HrTask | null> {
+    const rows = await this.q<TaskRow>(tenantId, `update hr_tasks set skipped = $3, done_at = case when $3 then now() else null end, done_by = case when $3 then $5 else null end,
+        due_on = case when $3 then due_on else $4::date end
+      where tenant_id = $1 and id = $2 and code = $6
+      returning id, employee_id, kind, code, title, due_on::text, done_at, done_by, skipped`, [tenantId, id, skip, dueOn, by, HR_STOP_LOGIN]);
+    return rows[0] ? toTask(rows[0]) : null;
+  }
+
+  async dueStopLogins(tenantId: string, today: string): Promise<{ taskId: string; employeeId: string; userId: string }[]> {
+    return this.q(tenantId, `select t.id as "taskId", e.id as "employeeId", e.user_id as "userId" from hr_tasks t join hr_employees e on e.id = t.employee_id and e.tenant_id = t.tenant_id
+      where t.tenant_id = $1 and t.code = $2 and t.done_at is null and t.due_on <= $3::date and e.user_id is not null and e.status = 'left'
+      order by t.due_on, t.id`, [tenantId, HR_STOP_LOGIN, today]);
   }
 
   async getPhoto(tenantId: string, employeeId: string): Promise<HrPhoto | null> {

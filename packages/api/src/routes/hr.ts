@@ -106,6 +106,15 @@ export function hrRoute(deps: AppDeps) {
     return task ? c.json({ task }) : c.json({ error: '手続きが見つかりません' }, 404);
   });
 
+  /** 退職した人の M2Office の利用を、続ける（`keep: true`）か止めるかを選ぶ（仕様書 第11.14.1節）。 */
+  app.put('/tasks/:id/keep-login', async (c) => {
+    const { tenant, user } = c.get('ctx');
+    const body = await c.req.json<{ keep?: unknown }>().catch(() => ({ keep: undefined }));
+    if (typeof body.keep !== 'boolean') return c.json({ error: 'keep に true か false を指定してください' }, 400);
+    const res = await service.keepLogin(tenant.id, user.id, c.req.param('id'), body.keep);
+    return 'error' in res ? c.json(res, 400) : c.json({ task: res });
+  });
+
   /** 顔写真を入れる（`file`。画面で縮めた JPEG か PNG。前の写真は残さない。第30.5.4節）。 */
   app.put('/employees/:id/photo', async (c) => {
     const { tenant, user } = c.get('ctx');

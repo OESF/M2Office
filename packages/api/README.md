@@ -256,7 +256,8 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `POST /v1/hr/photos/import` | 顔写真をまとめて取り込むときの 1 枚（`file`）。ファイル名（社員番号・氏名・ふりがな）か写真の中の名札で人に当てる。当てられなければ 422 と理由 |
 | `GET /v1/hr-photos/:employeeId` | 従業員の顔写真を見る。**社内の全員**が見られる（人事区画に入っていなくてよい。人事・給与を切っている会社は 404）。`/v1/me` の `photo` は、Google の写真が無ければ台帳の顔写真の URL になる |
 | `POST /v1/hr/employees/:id/leave` | 退職を記録する（`leftOn`・`reason`）。退職の手続きを期限つきで作る（第30.5.2節） |
-| `PUT /v1/hr/tasks/:id` | 手続きを済んだにする・戻す（`done`） |
+| `PUT /v1/hr/tasks/:id` | 手続きを済んだにする・戻す（`done`）。「M2Office の利用を止める」は自動で済むので、ここでは変えられない |
+| `PUT /v1/hr/tasks/:id/keep-login` | 退職した人の M2Office の利用を、続ける（`keep: true`）か止めるかを選ぶ（第11.14.1節） |
 | `POST /v1/hr/import` | CSV・Excel から従業員を取り込む（`file`。見出しを推論で読む。入社・退職から 60 日を過ぎた人の手続きは作らない） |
 | `GET /v1/hr/attendance` ／ `GET /v1/hr/attendance/:employeeId` | 勤怠（段 2。第30.6.1節）: 期間（`month`: 締め日の月 YYYY-MM）の従業員ごとの集計・点検の数・36 協定の知らせと締め ／ 1 人の日ごとの勤怠（見たことを監査ログに残す） |
 | `PUT /v1/hr/attendance/:employeeId/days/:date` | 担当者が 1 日の打刻を直す（`in`・`out`・`breaks`。締めた期間は 400） |

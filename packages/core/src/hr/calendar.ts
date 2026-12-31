@@ -5,7 +5,7 @@
  * 副作用を持たない。
  */
 
-import type { HrDeadline, HrEmployee, HrSettings, HrTask, HrTerms } from '@m2office/shared';
+import { HR_STOP_LOGIN, type HrDeadline, type HrEmployee, type HrSettings, type HrTask, type HrTerms } from '@m2office/shared';
 import { isJapaneseHoliday } from './holidays.js';
 import { dayOfMonth, withinFiveDays } from './procedures.js';
 
@@ -143,7 +143,8 @@ export function buildDeadlines(input: CalendarInput): HrDeadline[] {
     }
   }
   for (const k of input.tasks) {
-    if (!k.dueOn || k.doneAt || k.dueOn > end) continue;
+    // 「M2Office の利用を止める」は M2Office が自分で行うので、人の期限には並べない（第11.14.1節）
+    if (!k.dueOn || k.doneAt || k.dueOn > end || k.code === HR_STOP_LOGIN) continue;
     out.push({ date: k.dueOn, kind: 'task', title: `${k.title}（${k.employeeName ?? ''}さん）`, detail: k.kind === 'hire' ? '入社の手続き' : '退職の手続き', employeeId: k.employeeId, overdue: k.dueOn < today });
   }
   for (const d of input.law ?? []) push(d);

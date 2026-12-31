@@ -49,6 +49,7 @@ class LearnRepo {
   promotions: Promotion[] = [];
   notifications: { userId: string; title: string }[] = [];
   async listUsers() { return this.users; }
+  async findUserById(_t: string, id: string) { return this.users.find((u) => u.id === id) ?? null; }
   async listPromotions() { return this.promotions; }
   async createPromotion(p: Promotion) { this.promotions.push(p); }
   async updatePromotion(p: Promotion) { this.promotions = this.promotions.map((x) => (x.id === p.id ? p : x)); }
@@ -173,6 +174,11 @@ test('覚えないもの・止めている人・鍵が無い環境では覚え�
   excluded.repo.settings.memory.excludes = ['経費'];
   assert.deepEqual(await excluded.learning.learnNow('t', 'u', turn(), NOW), none);
 
+  // 利用を止めた人からは学ばない（記憶を消すまでの 30 日の間も。第11.14.1節）
+  const gone = setup(ANSWER);
+  gone.repo.users[0]!.status = 'disabled';
+  assert.deepEqual(await gone.learning.learnNow('t', 'u', turn(), NOW), none);
+
   // 見本の応答（鍵が無い環境）では覚えない
   const stub = setup(ANSWER, 'stub');
   assert.deepEqual(await stub.learning.learnNow('t', 'u', turn(), NOW), none);
@@ -241,6 +247,7 @@ test('覚えたことの種類は推論が確かめ、M2Office は示された�
     saveUserProfile: async (p: typeof profile) => { profile = p; },
     listConversationDigests: async () => digests,
     saveConversationDigest: async (d: typeof digests[number]) => { digests[0] = d; },
+    findUserById: async () => ({ status: 'active' }),
     getUserSettings: async () => ({ memory: memorySettings }),
     saveUserSettings: async (_t: string, _u: string, _s: string, v: Record<string, unknown>) => { memorySettings = v; },
     appendAudit: async () => undefined,

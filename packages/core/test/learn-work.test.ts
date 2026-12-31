@@ -50,6 +50,7 @@ function repoOf(rows: Row[], events: Partial<AgentEvent>[], settings: UserSettin
       { stepId: 'search', output: { text: '（ツールの結果）' } },
       { stepId: 'answer', output: { text: rows.find((r) => r.run['id'] === runId)?.answer ?? '' } },
     ],
+    findUserById: async () => ({ status: 'active' }),
     getUserSettings: async () => settings,
     listConversationsOfDay: async () => [],
     listConversationDigests: async () => [],

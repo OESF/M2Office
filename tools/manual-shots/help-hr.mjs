@@ -14,7 +14,7 @@ import {
   Law, LAW_BOOK, agreementAlerts, buildShiftBoard, buildTermsNotice, calcSlip, checkPlan, dayType, explainDiff, fiscalMonths, generatePlan, laborCalc, laborMonths, leaveBalance, periodOf, periodTotals, reviewRun, summarizeDay,
 } from '../../packages/core/src/hr/index.ts';
 import { buildDeadlines } from '../../packages/core/src/hr/calendar.ts';
-import { hireProcedures } from '../../packages/core/src/hr/procedures.ts';
+import { hireProcedures, leaveProcedures } from '../../packages/core/src/hr/procedures.ts';
 import { DEFAULT_HR_SETTINGS } from '../../packages/shared/src/index.ts';
 import { GUTTER, ago, hide, json, marks, takeHelpShots, type } from './help.mjs';
 import { mount } from './shots.mjs';
@@ -61,6 +61,11 @@ const TERMS = new Map([
 const nowTerms = (id) => TERMS.get(id)[0];
 const tasks = hireProcedures({ ...EMPLOYEES[6], socialInsurance: true, employmentInsurance: true }, settings)
   .map((t, i) => ({ id: `task${i}`, employeeId: 'e7', employeeName: '佐藤 陸', kind: 'hire', code: t.code, title: t.title, dueOn: t.dueOn, doneAt: null, doneBy: null }));
+/** 退職した人の手続き（退職を記録した後の、小川 さやかの画面）。 */
+const leaveTasks = [
+  ...leaveProcedures({ ...EMPLOYEES[3], leftOn: '2026-12-31', socialInsurance: true, employmentInsurance: true }, settings).map((t) => ({ code: t.code, title: t.title, dueOn: t.dueOn })),
+  { code: 'stop-login', title: 'M2Office の利用を止める', dueOn: '2027-01-01' },
+].sort((a, b) => String(a.dueOn).localeCompare(String(b.dueOn))).map((t, i) => ({ id: `leave${i}`, employeeId: 'e4', employeeName: '小川 さやか', kind: 'leave', doneAt: null, doneBy: null, ...t }));
 const listed = EMPLOYEES.map((e) => { const t = nowTerms(e.id); return { ...e, current: { wageType: t.wageType, wageAmount: t.wageAmount, weeklyHours: t.weeklyHours, socialInsurance: t.socialInsurance, employmentInsurance: t.employmentInsurance }, openTasks: e.id === 'e7' ? tasks.length : 0 }; });
 
 // ---- シフト ----------------------------------------------------------------------------------------
@@ -216,7 +221,7 @@ const answerFor = (scene) => ({ path, method }) => {
   if (p === '/hr/badges') return json({ allowed: true, pin: true, badges: EMPLOYEES.map((e) => ({ employeeId: e.id, issuedAt: ago(20_000) })) });
   if (p === '/hr/users') return json({ users: [{ id: 'u-suzuki', name: '鈴木 美咲', email: 'suzuki@mihon.example' }] });
   if (p.endsWith('/terms-notice')) return json({ notice: buildTermsNotice({ employee: EMPLOYEES[6], terms: nowTerms('e7'), settings, notice: settings.notice, company: settings.office.name, issuedOn: TODAY }), texts: settings.notice });
-  if (/^\/hr\/employees\/[^/]+$/.test(p)) return json({ employee: EMPLOYEES.find((e) => e.id === id), terms: TERMS.get(id), tasks: tasks.filter((t) => t.employeeId === id), projects: [] });
+  if (/^\/hr\/employees\/[^/]+$/.test(p)) return json({ employee: EMPLOYEES.find((e) => e.id === id), terms: TERMS.get(id), tasks: (scene.left ? leaveTasks : tasks).filter((t) => t.employeeId === id), projects: [] });
   if (p === '/hr/calendar') return json({ items: deadlines });
   if (p === '/hr/attendance') return json({ period: DEC, rows: attRows, close: null });
   if (p.startsWith('/hr/attendance/')) return json({ employee: { id, name: '' }, period: DEC, days: DAYS.get(id).filter((d) => d.date >= '2026-12-14' && d.date <= '2026-12-18'), totals: totalsOf(id) });
@@ -256,6 +261,7 @@ const SHOTS = [
   ['hr-terms', hr('e1'), [GUTTER, panel('雇用条件'), marks([[1, 'button', '条件を変える', 'top'], [2, 'tbody tr:nth-child(1)'], [3, 'tbody tr:nth-child(2)']])], WIDE],
   ['hr-notice', hr('e7'), [GUTTER, "[...document.querySelectorAll('.hr-panel')].find((x) => x.textContent.startsWith('労働条件通知書')).querySelector('button').click()", wait(600), panel('労働条件通知書'), marks([[1, '.hr-panel p', '足りない事項'], [2, '.hr-notice-field'], [3, 'button', 'PDF をダウンロード']])], WIDE],
   ['hr-profile', hr('e1'), [GUTTER, panel('給与の情報'), marks([[1, 'select[aria-label="税の区分"]'], [2, '.hr-panel *', '住民税'], [3, '.hr-panel *', '振込'], [4, 'span', '標準報酬月額'], [5, 'li', '鈴木 陽菜']])], WIDE],
+  ['hr-left', hr('e4'), [GUTTER, wait(600), panel('手続き'), marks([[1, '.hr-tasks li', 'M2Office の利用を止める'], [2, 'button', '止めない', 'top']])], WIDE, { left: true }],
   ['hr-rule-terms', hr(), [GUTTER, hide('.hr-tasks', '.hr-toolbar', '.table-scroll', 'label.check.small'), "for (const c of document.querySelectorAll('.hr-panel')) if (c.textContent.startsWith('済んで')) c.style.display = 'none'", marks([[1, '.hr-terms li'], [2, '.hr-terms button', 'このままにする', 'bottom']])], WIDE, { rules: true }],
   ['hr-calendar', hr(), [...tab('期限'), "[...document.querySelectorAll('.hr-calendar tr')].slice(10).forEach((x) => x.remove())", marks([[1, 'tbody tr'], [2, '.hr-calendar .muted', '所得税徴収高計算書', 'left']])], WIDE],
   ['hr-attendance', hr(), [...tab('勤怠'), "click('高橋 健', '.hr-table .link')", wait(600), marks([[1, '.hr-table .link', '高橋 健'], [2, '.hr-days button', '直す', 'top'], [3, '.hr-table div.error'], [4, '.hr-toolbar button', '締める', 'left'], [5, '.hr-toolbar button', '出勤簿', 'top']])], WIDE],

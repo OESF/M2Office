@@ -86,6 +86,7 @@ test('同じ事柄を別の人の秘書が学んだら、新しく登録せず�
   const confirmed: string[] = [];
   const promotions: { status: string; knowledgeId: string | null; memoryId: string }[] = [];
   const repo = {
+    findUserById: async () => ({ status: 'active' }),
     getUserSettings: async () => DEFAULT_USER_SETTINGS, listConversationDigests: async () => [], saveConversationDigest: async () => undefined,
     listMemoryCandidates: async () => [], listMemories: async () => memories, createMemory: async (m: Memory) => { memories.unshift(m); },
     appendAudit: async () => undefined, listPromotions: async () => promotions,

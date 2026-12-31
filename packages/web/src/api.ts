@@ -3764,6 +3764,9 @@ export const api = {
       call<{ employee: HrEmployee; tasks: number }>(`/hr/employees/${encodeURIComponent(id)}/leave`, { method: 'POST', body: JSON.stringify({ leftOn, reason }) }),
     setTaskDone: (id: string, done: boolean) =>
       call<{ task: HrTask }>(`/hr/tasks/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify({ done }) }),
+    /** 退職した人の M2Office の利用を、続けるか止めるかを選ぶ（仕様書 第11.14.1節）。 */
+    keepLogin: (id: string, keep: boolean) =>
+      call<{ task: HrTask }>(`/hr/tasks/${encodeURIComponent(id)}/keep-login`, { method: 'PUT', body: JSON.stringify({ keep }) }),
     /** CSV・Excel から従業員を取り込む。列の見出しは AI が読む（仕様書 第30.5節）。 */
     importFile: async (file: File): Promise<HrImportResult> => {
       const form = new FormData();

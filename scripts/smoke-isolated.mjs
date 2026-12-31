@@ -45,7 +45,7 @@ const env = {
   API_PORT, WORKER_PORT: '3112', WEB_PORT: '3100', BASE_DOMAIN: 'lvh.me', API_URL: `http://localhost:${API_PORT}`,
   MIGRATION_DATABASE_URL: owner.href, DATABASE_OWNER_URL: owner.href, DATABASE_URL: as('m2office_app'), OPS_DATABASE_URL: as('m2office_ops'), SIGNUP_DATABASE_URL: as('m2office_signup'),
   FILE_STORAGE_DIR: join(work, 'files'), LLM_PROVIDER: 'stub', CONNECTOR_MODE: 'mock',
-  SMOKE_ISOLATED: '1', SCHEDULE_REPLY_INTERVAL_MS: '3000', CRM_SYNC_INTERVAL_MS: '3000', MEDIA_VIDEO_POLL_MS: '1000', AUTH_DEV_LOGIN: 'true', AUTH_DEV_HEADERS: 'true', COOKIE_SECURE: 'false', SCHEDULE_INTERVAL_MS: '15000',
+  SMOKE_ISOLATED: '1', SCHEDULE_REPLY_INTERVAL_MS: '3000', CRM_SYNC_INTERVAL_MS: '3000', MEDIA_VIDEO_POLL_MS: '1000', LEFT_PEOPLE_INTERVAL_MS: '3000', AUTH_DEV_LOGIN: 'true', AUTH_DEV_HEADERS: 'true', COOKIE_SECURE: 'false', SCHEDULE_INTERVAL_MS: '15000',
   // 動画は、本番の組み立てでは実際の大きさで、ソースで流すときは小さく描く（途中の確かめを早く終わらせるため）
   ...(built ? { M2O_APP_ROOT: built } : { MEDIA_VIDEO_TEST_ZOOM: '0.25' }),
   ...(process.env.SMOKE_EXTERNAL ? { SMOKE_EXTERNAL: process.env.SMOKE_EXTERNAL } : {}),

@@ -7,7 +7,7 @@
 
 import { randomUUID } from 'node:crypto';
 import {
-  HR_COMPARTMENT, HR_EMPLOYMENTS, HR_CATEGORIES, HR_WAGE_TYPES, HR_EXTENSION_ID, isHrSchedule,
+  HR_COMPARTMENT, HR_EMPLOYMENTS, HR_CATEGORIES, HR_WAGE_TYPES, HR_EXTENSION_ID, HR_STOP_LOGIN, isHrSchedule,
   type AuditEvent, type HrAllowance, type HrCategory, type HrEmployee, type HrEmployeeView, type HrEmployment,
   type HrNoticeSettings, type HrSettings, type HrTask, type HrTerms, type HrWageType,
 } from '@m2office/shared';
@@ -17,6 +17,7 @@ import { parseProposal, proposeFromRules, type ProposalField } from './rules-pro
 import { extractPdfText } from '../files/pdf.js';
 import { extractDocxText } from '../files/docx.js';
 import type { Repository } from '../repository/types.js';
+import type { DueStopLogin } from '../retention/left-people.js';
 import type { LlmProvider } from '../llm/provider.js';
 import { aiAvailable } from '../llm/unconfigured.js';
 import type { EmployeeRecord, HrPhoto, HrStore } from './store.js';
@@ -476,6 +477,8 @@ export class HrService {
       const terms = (await this.deps.store.listTerms(tenantId, id))[0] ?? null;
       await this.makeTasks(tenantId, employee, terms, ['hire']);
     }
+    // 退職した人に後から利用者を結び付けたら、止めるかを担当者に選んでもらう（自動では止めない。第11.14.1節）
+    if (rec.status === 'left' && rec.userId && rec.userId !== prev.userId) await this.planStopLogin(tenantId, employee, null);
     const changed = (Object.keys(input) as (keyof EmployeeInput)[]).filter((k) => (prev as unknown as Record<string, unknown>)[k] !== (rec as unknown as Record<string, unknown>)[k]);
     await this.audit(tenantId, userId, 'hr.employee.update', 'hr_employee', id, { fields: changed });
     return { employee };
@@ -502,17 +505,80 @@ export class HrService {
     const leftOn = toHrDate(input.leftOn);
     if (!leftOn) return { error: '退職日を YYYY-MM-DD で入れてください' };
     if (prev.hiredOn && leftOn < prev.hiredOn) return { error: '退職日が入社日より前です' };
-    const rec: EmployeeRecord = { ...prev, leftOn, leaveReason: String(input.reason ?? '').trim().slice(0, 300), status: 'left' };
+    const linked = prev.userId ?? (prev.status === 'active' ? await this.userByEmail(tenantId, prev.email) : null);
+    const rec: EmployeeRecord = { ...prev, userId: linked, leftOn, leaveReason: String(input.reason ?? '').trim().slice(0, 300), status: 'left' };
     await this.deps.store.updateEmployee(tenantId, rec, userId);
     const employee = (await this.deps.store.getEmployee(tenantId, id))!;
     const terms = (await this.deps.store.currentTerms(tenantId, leftOn)).get(id) ?? null;
-    const tasks = await this.makeTasks(tenantId, employee, terms, ['leave']);
+    let tasks = await this.makeTasks(tenantId, employee, terms, ['leave']);
+    if (await this.planStopLogin(tenantId, employee, addDaysIso(leftOn, 1))) tasks++;
     await this.audit(tenantId, userId, 'hr.employee.leave', 'hr_employee', id, { tasks });
     return { employee, tasks };
   }
 
-  /** 手続きを済んだにする（戻すこともできる）。 */
+  /** 同じメールアドレスの利用者（ほかの従業員に結び付いていない人だけ。第30.4節の自動の結び付けと同じ決まり）。 */
+  private async userByEmail(tenantId: string, email: string): Promise<string | null> {
+    const user = email.trim() ? await this.deps.repo.findUserByEmail(tenantId, email.trim().toLowerCase()) : null;
+    if (!user || await this.deps.store.findEmployeeByUser(tenantId, user.id)) return null;
+    return user.id;
+  }
+
+  /**
+   * 退職した人の「M2Office の利用を止める」を作る（第11.14.1節）。
+   *
+   * @param dueOn 自動で止める日。空なら自動では止めず、担当者に選んでもらう
+   * @returns 作ったか（利用者でない人・事業主本人には作らない）
+   */
+  private async planStopLogin(tenantId: string, employee: HrEmployee, dueOn: string | null): Promise<boolean> {
+    if (!employee.userId || employee.category === 'owner') return false;
+    await this.deps.store.planStopLogin(tenantId, employee.id, dueOn);
+    return true;
+  }
+
+  /**
+   * 退職した人の利用を、止めないことにする・止めることにする（第11.14.1節）。
+   *
+   * @param keep `true` なら使い続ける。`false` なら、退職日の翌日（過ぎていれば今日）に止める
+   */
+  async keepLogin(tenantId: string, userId: string, taskId: string, keep: boolean): Promise<HrTask | { error: string }> {
+    const task = await this.deps.store.getTask(tenantId, taskId);
+    if (!task || task.code !== HR_STOP_LOGIN) return { error: '手続きが見つかりません' };
+    if (task.doneAt && !task.skipped) return { error: 'もう止めています。使い続けるときは、管理者が「ユーザーと権限」で再開してください' };
+    const leftOn = (await this.deps.store.getEmployee(tenantId, task.employeeId))?.leftOn ?? null;
+    const today = jstToday();
+    const next = leftOn ? addDaysIso(leftOn, 1) : today;
+    const saved = await this.deps.store.skipStopLogin(tenantId, taskId, keep, next < today ? today : next, userId);
+    if (!saved) return { error: '手続きが見つかりません' };
+    await this.audit(tenantId, userId, keep ? 'hr.task.keep-login' : 'hr.task.stop-login', 'hr_employee', task.employeeId, {});
+    return saved;
+  }
+
+  /** 退職日の翌日が来た、利用を止める人（{@link StopLoginSource}）。人事・給与を切っている会社では空。 */
+  async dueStopLogins(tenantId: string, now: Date): Promise<DueStopLogin[]> {
+    if (!(await this.settings(tenantId)).enabled) return [];
+    return this.deps.store.dueStopLogins(tenantId, jstToday(now));
+  }
+
+  /** 利用を止めたので、手続きを済んだにする（{@link StopLoginSource}）。 */
+  async markLoginStopped(tenantId: string, taskId: string): Promise<void> {
+    await this.deps.store.setTaskDone(tenantId, taskId, true, 'system');
+  }
+
+  /** 最後の管理者のため止められないことを、人事区画の人に 1 度だけ知らせる（{@link StopLoginSource}）。 */
+  async noticeCannotStop(tenantId: string, due: DueStopLogin, name: string): Promise<void> {
+    if (!(await this.deps.store.markCalendarAlert(tenantId, `stop-login:${due.taskId}`))) return;
+    for (const u of await this.deps.repo.listUsers(tenantId)) {
+      if (u.status !== 'active' || !(await this.deps.repo.listUserCompartments(tenantId, u.id)).includes(HR_COMPARTMENT)) continue;
+      await this.deps.repo.createNotification({
+        id: randomUUID(), tenantId, userId: u.id, kind: 'attendance', title: `${name}さんの利用を止められません`,
+        body: '退職した人が、ただ 1 人の管理者だからです。ほかの人を管理者にすると、自動で止めます。', runId: null, readAt: null, createdAt: new Date().toISOString(),
+      });
+    }
+  }
+
+  /** 手続きを済んだにする（戻すこともできる）。「M2Office の利用を止める」は M2Office が済ませるので、ここでは変えない。 */
   async setTaskDone(tenantId: string, userId: string, taskId: string, done: boolean): Promise<HrTask | null> {
+    if ((await this.deps.store.getTask(tenantId, taskId))?.code === HR_STOP_LOGIN) return null;
     const task = await this.deps.store.setTaskDone(tenantId, taskId, done, userId);
     if (task) await this.audit(tenantId, userId, done ? 'hr.task.done' : 'hr.task.reopen', 'hr_employee', task.employeeId, { code: task.code });
     return task;

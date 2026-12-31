@@ -16,6 +16,7 @@ import {
   fillApprovalCompartments, discardStaleRecordings, discardStaleLiveRecordings, PostgresSystemLogStore, SystemLogSink, attachLogSink, EvidenceBuilder, SYSTEM_LOG_KEEP_DAYS,
   assertDatabaseConfigured, buildGoogleAgent, googleAgentPreview, pacificDayOf,
   PostgresRepository, ToolRegistry, BUILTIN_TOOLS,
+  HrService, LeftPeople, PostgresPersonalDataStore,
   LawBulletinService, LawGaps, PostgresLawNoticeStore, LawWatch, lawTableStates, onsiteLawAi, runOnsiteLawWatch, PostgresLawBulletinStore, PostgresLawWatchStore, lawFactsFrom, officialPageReader, RunEngine, JmaWeather, OverseasWeather, Scheduler, scheduleChecks, syncExtensionTriggers, ExpenseService, PostgresExpenseStore, expensePeopleFrom, CrmService, PostgresCrmStore, PostgresCrmSurveyStore, CRM_FOLLOWUP_MAIL, CRM_SURVEY, PostgresGoogleCopies, crmContactsPortFrom, crmOutreachPortFrom, crmSourcesFrom, decisionSales, ProjectService, PostgresProjectStore, PROJECTS_WEEKLY_CHAT, ruleHrFactsFrom, ruleHrDiffsFrom, ruleTermsFrom, ruleExpenseDriftsFrom, extensionRulesFrom, overtimeUntilFrom, CompanyRuleService, PostgresCompanyRuleStore, PROJECTS_PARTNER_ASK, projectSourceOf, projectDecisionsFrom, projectStaffFrom, projectCardsFrom, AccountingService, PostgresAccountingStore, ReceptionService, PostgresReceptionStore, ReceptionDevices, PostgresDeviceStore, receptionCardOf, receptionPlacesOf, MailEntrance, PostgresMailEntranceStore, ChatEntrance, PostgresChatEntranceStore, FormEntrance, PostgresFormEntranceStore, SiteChatService, PostgresSiteChatStore, siteChatReaderFrom, CallEntrance, PostgresCallEntranceStore, ExtensionSettings, CommunityCatalog, reviewWithdrawn, CounterpartService, PostgresCounterpartStore, counterpartSourcesFrom, siteHandOff, outputSiteOf, siteChildFinished, CardService, PostgresContactStore, GoogleContactsService, KnowledgeEmbedder, MemoryEmbedder, cardsAccess, SignatureWatcher, BulkMailService, PostgresBulkMailStore, InventoryService, InventoryWatch, InventoryBookings, InventoryPublisher, InventorySales, PostgresSalesStore, ExternalApps, PostgresAppStore, PostgresInventoryStore, inventoryAccess, ColumnService, PostgresColumnStore, webColumnsAccess, InquiryService, PostgresInquiryStore, InquiryWatch, inquiriesAccess, contactBookFrom, CompetitorService, PostgresCompetitorStore, CompetitorWatch, competitorsAccess, crawlerUserAgent, isLocalPolicy, AnnouncementService, PostgresAnnouncementStore, announcementsAccess, ContractService, SalesDocService, PostgresSalesDocStore, salesDocsAccess, SalesDocWatch, salesInventoryFrom, PostgresContractStore, contractsAccess, CONTRACT_REVIEW_AGENT_ID, ReservationService, PostgresReservationStore, reservationsAccess, SubsidyService, PostgresSubsidyStore, MockResearchProvider, JGrantsApi, MockJGrants, subsidiesAccess, DecisionService, PostgresDecisionStore, decisionNumbersFrom, decisionProjectsFrom, decisionPublicDataFrom, DecisionRunner, decisionsAccess, MemberService, PostgresMemberStore, membersAccess, PrintDesignService, MediaStudioService, PostgresMediaStudioStore, mediaStudioAccess, signageForMedia, signageAccess, PostgresPrintDesignStore, printDesignsAccess, LibraryService, LibraryMailWatch, LibraryKeeper, PostgresLibraryStore, MailFiling, MailWatch, PostgresMailStore, libraryAccess, libraryReaderFor, libraryContactOf, MEMBER_LINE_SEND, signageForAnnouncements, ANNOUNCEMENT_PUBLISH, WEB_COLUMN_PLACE, SiteUpdateService, CompanyDesignService, PostgresCompanyDesignStore, PostgresSiteEditStore, PostgresWordPressUserStore, siteUpdatesAccess, SITE_UPDATE_APPLY, businessDayChecker, announcementMailFrom, WebReviewService, PostgresWebReviewStore, webReviewAccess, EffectService, PostgresEffectStore, webReviewColumnsFrom, inquiryCountsFrom, competitorLinksFrom, ColumnPlanner, columnMaterialsFrom, HttpPageFetcher, ColumnSignageService, PostgresColumnSignageStore, signageForColumns, SignageService, SignageInterrupts, PostgresSignageStore, applyStockChanges, sweepStockNotices, AttendanceService, PostgresAttendanceStore, PostgresHrStore, PostgresPayrollStore, PostgresLaborStore, PostgresShiftStore, LaborCalendar, hrAccess, LiveLawBook, NoticeService, PostgresNoticeStore, MemoService, PostgresMemoStore, ExtTableService, PostgresExtRecordStore, PostgresExtensionVersionStore, ExtensionBuilder, CrewGuideWriter, ExtRuleRunner, PostgresRuleFiringStore, PostgresExtensionUsageStore, ExtensionLifecycle, buildConnector, LocalFileStore, createLoggerFromEnv, ExtensionHub, HttpMcpClient, GoogleDataRetention, GoogleRevocation, agentUsesGoogle, BufferedHealthSink, PostgresHealthStore, installHealthSink, BufferedGoogleUsageSink, PostgresGoogleUsageStore, installGoogleUsageSink, GOOGLE_USAGE_KEEP_DAYS, usageDayOf, installPoolLogger, PostgresApiGapStore, installApiGapSink, geocoderFromUrl,
   NotificationDelivery, MockNotificationSender, RoutingNotificationSender, GoogleChatAppSender, SlackReceptionNotifier, ScheduleReplyWatcher, SCHEDULING_CONFIRM_AGENT_ID, purgeRecruitingRuns, tidyQaHistory, tidyRunRecords, purgeIncomeRuns, purgeIncomeReturns, runDemandForecasts, ConversationRotation, MemoryLearning, SecretaryConductor, PlanRunner, enqueueJob,
   loadExtensions, loadTemplates, OFFICIAL_AGENTS, TenantAiResolver, platformAi, platformKeyAllowed, PlatformAiSource, PostgresPlatformAiSettingsReader, envTenantCapJpy, secretBoxFromEnv, deploymentFromEnv, localLlmFromEnv,
@@ -716,6 +717,17 @@ const siteUpdates = new SiteUpdateService({
   },
   runStatus: async (tenantId, runId) => (await repo.getRun(tenantId, runId))?.status ?? null,
 });
+// 退職した人の利用を退職日の翌日に止め、止めてから 30 日で本人の記憶を消す（第11.14.1節、ADR-0237）
+const leftPeople = new LeftPeople({
+  repo, logger: log,
+  stopRuns: (tenantId, userId, now) => revocation.stopUserRuns(tenantId, userId, 'user-suspended', now),
+  purgeGoogle: (tenantId, userId, now) => retention.purgeUser(tenantId, userId, now),
+  disconnectAgent: (tenantId, userId) => googleAgent.service.disconnect(tenantId, userId),
+  purgeLibrary: (tenantId, userId) => library.purgeOwner(tenantId, userId),
+  removeWordPress: (tenantId, userId) => siteUpdates.removeWordPressUser(tenantId, userId),
+  hr: new HrService({ store: hrStore, repo }),
+  store: new PostgresPersonalDataStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'),
+});
 // コラムのテーマ案・予定表と先回り・予約から入れる（第32.18.4節）。材料はほかの拡張から（使っていなければ空）
 const columnPlanner = new ColumnPlanner({
   service: columns, store: columns.store, repo, llmFor: (tenantId) => ai.llmFor(tenantId), logger: log,
@@ -932,6 +944,9 @@ let lastKnowledgeEmbed = 0;
 /** 期限を過ぎた名刺（ごみ箱に 30 日・読み取れなかったもの 4 週）を消す見回りの間隔。 */
 const CARD_PURGE_INTERVAL_MS = Number(process.env['CARD_PURGE_INTERVAL_MS'] ?? 3_600_000);
 let lastCardPurge = 0;
+/** 退職した人の利用を止め、30 日後に本人の記憶を消す見回りの間隔（第11.14.1節。毎時）。 */
+const LEFT_PEOPLE_INTERVAL_MS = Number(process.env['LEFT_PEOPLE_INTERVAL_MS'] ?? 3_600_000);
+let lastLeftPeople = 0;
 /** 期限の来た体験版の会社を消す見回りの間隔（第23.3.2節「期限」。毎時。期限から 24 時間以内に消す）。 */
 const DEMO_PURGE_INTERVAL_MS = 3_600_000;
 /** 解約から 90 日を過ぎた会社を消す見回りの間隔（第23.3.3節。毎日）。 */
@@ -1880,6 +1895,15 @@ async function patrolOnce(): Promise<void> {
       if (n > 0) log.info('期限を過ぎた名刺を消しました', { cards: n });
     } catch (err) {
       log.error('名刺の消去の見回りで例外が発生しました', { err });
+    }
+  }
+  if (Date.now() - lastLeftPeople >= LEFT_PEOPLE_INTERVAL_MS) {
+    lastLeftPeople = Date.now();
+    try {
+      const r = await leftPeople.sweep(new Date());
+      if (r.stopped + r.purged > 0) log.info('退職した人の後始末をしました', r);
+    } catch (err) {
+      log.error('退職した人の後始末の見回りで例外が発生しました', { err });
     }
   }
   if (Date.now() - lastDemoPurge >= DEMO_PURGE_INTERVAL_MS) {

@@ -750,9 +750,9 @@ export function UserSettings({ meId, page }: { meId: string; page: string }) {
       const r = await api.admin.updateUser(u.id, { status: u.status === 'active' ? 'disabled' : 'active' });
       await load();
       return r;
-    }, (r) => (r.status === 'disabled' && (r.personalCards ?? 0) > 0
-      // 管理者は中身を見られないため件数だけを示す（仕様書 第27.7節、Q-94）
-      ? `停止しました。この人の「自分だけ」の名刺 ${r.personalCards} 件は、30 日後に削除されます（それまでに戻せば残ります）`
+    }, (r) => (r.status === 'disabled'
+      // 管理者は中身を見られないため、名刺は件数だけを示す（仕様書 第11.14.1節・第27.7節、Q-94）
+      ? `停止しました。この人の記憶と会話${(r.personalCards ?? 0) > 0 ? `・「自分だけ」の名刺 ${r.personalCards} 件` : ''}は、30 日後に削除されます（それまでに戻せば残ります）`
       : '保存しました'));
 
   return (

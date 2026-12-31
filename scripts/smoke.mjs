@@ -11070,5 +11070,68 @@ console.log('\n■ 163. ブリーフの会社の数字（締めた月の数字�
   }
 }
 
+console.log('\n■ 164. 退職した人の利用を退職日の翌日に止め、30 日後に記憶を消す（第11.14.1節、ADR-0237）');
+if (!process.env.SMOKE_ISOLATED) console.log('  －  見回りが 1 時間ごとのため、使い捨ての通しの確認（npm run smoke:isolated）だけで確かめる');
+else {
+  const { default: pg } = await import('pg');
+  const owner = new pg.Client({ connectionString: process.env.MIGRATION_DATABASE_URL ?? 'postgres://m2office:m2office@localhost:3105/m2office' });
+  await owner.connect();
+  const tag = `left${Date.now().toString(36)}`;
+  const { rows: saved } = await owner.query(`select hr from tenant_settings where tenant_id = 't-alpha'`);
+  const users = [];
+  const employees = [];
+  const jst = (days) => new Date(Date.now() + 9 * 3_600_000 + days * 86_400_000).toISOString().slice(0, 10);
+  const until = async (fn, ms = 20_000) => {
+    const deadline = Date.now() + ms;
+    while (Date.now() < deadline) { const v = await fn(); if (v) return v; await sleep(500); }
+    return null;
+  };
+  const statusOf = async (id) => (await owner.query('select status from users where id = $1', [id])).rows[0]?.status;
+  const join = async (name) => {
+    const email = `${tag}-${name}@alpha.example.jp`;
+    const user = await call('a', '/v1/admin/users', { method: 'POST', body: JSON.stringify({ email, displayName: `見本 ${name}`, roles: ['member'] }) });
+    const employee = await call('a', '/v1/hr/employees', { method: 'POST', body: JSON.stringify({ name: `見本 ${name}`, email, hiredOn: '2020-04-01' }) });
+    users.push(user.body?.id);
+    employees.push(employee.body?.employee?.id);
+    await owner.query(`insert into memories (id, tenant_id, user_id, text, source) values ($1, 't-alpha', $2, '朝は早い', 'secretary')`, [`${tag}-${name}`, user.body?.id]);
+    return { user: user.body?.id, employee: employee.body?.employee?.id };
+  };
+  const leave = (id, leftOn) => call('a', `/v1/hr/employees/${id}/leave`, { method: 'POST', body: JSON.stringify({ leftOn }) });
+  const task = async (id) => ((await call('a', `/v1/hr/employees/${id}`)).body?.tasks ?? []).find((t) => t.code === 'stop-login');
+  const memories = async (id) => Number((await owner.query('select count(*) from memories where user_id = $1', [id])).rows[0].count);
+  try {
+    await call('a', '/v1/admin/extensions/hr/enabled', { method: 'PUT', body: JSON.stringify({ enabled: true }) });
+    const [gone, stays, today] = [await join('A'), await join('B'), await join('C')];
+    // B は「止めない」を選んでから、退職日を過ぎた日に直す。C は今日が退職日
+    await leave(stays.employee, jst(30));
+    const byMember = await call('a', `/v1/hr/tasks/${(await task(stays.employee))?.id}/keep-login`, { method: 'PUT', body: JSON.stringify({ keep: true }) }, 'member');
+    const byOther = await call('b', `/v1/hr/tasks/${(await task(stays.employee))?.id}/keep-login`, { method: 'PUT', body: JSON.stringify({ keep: true }) });
+    const kept = await call('a', `/v1/hr/tasks/${(await task(stays.employee))?.id}/keep-login`, { method: 'PUT', body: JSON.stringify({ keep: true }) });
+    await Promise.all([leave(stays.employee, jst(-1)), leave(today.employee, jst(0)), leave(gone.employee, jst(-1))]);
+    const stopped = await until(async () => (await statusOf(gone.user)) === 'disabled' && (await task(gone.employee))?.doneAt);
+    const { rows: told } = await owner.query(`select user_id from notifications where tenant_id = 't-alpha' and title = '見本 Aさんの利用を止めました'`);
+    const denied = await fetch(`${API}/v1/me`, { headers: { 'x-tenant': 'a', 'x-user': `${tag}-A@alpha.example.jp` } });
+    stopped && denied.status >= 401 && told.length > 0 && told.every((n) => n.user_id !== gone.user)
+      ? ok('退職日の翌日が来た人の利用を自動で止め、止めた後に管理者へ知らせる') : ng('自動で止まらない', JSON.stringify({ stopped, denied: denied.status, told }));
+    byMember.status === 403 && byOther.status >= 400 && kept.status === 200 && kept.body?.task?.skipped === true
+      && (await statusOf(stays.user)) === 'active' && (await statusOf(today.user)) === 'active'
+      ? ok('「止めない」を選んだ人と、退職日当日の人は止めない。選べるのは人事の担当者だけ')
+      : ng('止めない人の扱いが違う', JSON.stringify({ byMember: byMember.status, byOther: byOther.status, kept: kept.body, stays: await statusOf(stays.user), today: await statusOf(today.user) }));
+    const soon = await memories(gone.user);
+    await owner.query(`update users set disabled_at = now() - interval '31 days' where id = $1`, [gone.user]);
+    const purged = await until(async () => (await memories(gone.user)) === 0);
+    const { rows: audits } = await owner.query(`select action, detail from audit_events where tenant_id = 't-alpha' and target_id = $1 and action in ('user.auto-disable', 'user.personal-purge') order by occurred_at`, [gone.user]);
+    soon === 1 && purged && (await memories(stays.user)) === 1 && audits.map((a) => a.action).join() === 'user.auto-disable,user.personal-purge' && audits[1].detail.removed >= 1 && !JSON.stringify(audits).includes('朝は早い')
+      ? ok('止めてから 30 日を過ぎると本人の記憶を消す。監査ログには件数だけを残し、ほかの人の記憶は残る') : ng('記憶の消し方が違う', JSON.stringify({ soon, purged, audits }));
+  } catch (err) {
+    ng('退職した人の確認が途中で止まった', String(err?.stack ?? err));
+  } finally {
+    await owner.query(`delete from hr_employees where tenant_id = 't-alpha' and id = any($1)`, [employees.filter(Boolean)]).catch(() => undefined);
+    await owner.query(`delete from users where tenant_id = 't-alpha' and id = any($1)`, [users.filter(Boolean)]).catch(() => undefined);
+    await owner.query(`update tenant_settings set hr = $1 where tenant_id = 't-alpha'`, [saved[0]?.hr ? JSON.stringify(saved[0].hr) : null]);
+    await owner.end();
+  }
+}
+
 console.log('');
 console.log(process.exitCode ? '\x1b[31m一部の確認に失敗しました\x1b[0m' : '\x1b[32mすべての確認を通過しました\x1b[0m');

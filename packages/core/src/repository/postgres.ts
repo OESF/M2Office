@@ -1259,7 +1259,9 @@ export class PostgresRepository implements Repository {
     await this.q(u.tenantId,
       // 止めた日時を持つ（止めてから 30 日で自分だけの名刺を削除するため。第27.7節、Q-94）。戻したら空にする
       `update users set display_name = $3, roles = $4, status = $5,
-              disabled_at = case when $5 = 'disabled' then coalesce(disabled_at, now()) else null end
+              disabled_at = case when $5 = 'disabled' then coalesce(disabled_at, now()) else null end,
+              -- 記憶などを消した印（第11.14.1節）。戻してからまた止めたら、もう一度 30 日を数える
+              personal_purged_at = case when $5 = 'disabled' then personal_purged_at else null end
         where tenant_id = $1 and id = $2`,
       [u.tenantId, u.id, u.displayName, u.roles, u.status]);
   }

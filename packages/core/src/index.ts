@@ -112,6 +112,10 @@ export { PEOPLE_FIELDS, byPerson } from './connectors/types.js';
 export * from './google/agent/index.js';
 export { watchGoogleUse, noteGoogleUse } from './google/use.js';
 export { PostgresGoogleCopies, type GoogleCopies } from './retention/google-copies.js';
+export {
+  LeftPeople, LastAdminError, PostgresPersonalDataStore, cleanUpSuspended, suspendUser, PERSONAL_DATA_KEEP_DAYS,
+  type DueStopLogin, type LeftPeopleDeps, type PersonalDataStore, type StopLoginSource, type SuspendDeps,
+} from './retention/left-people.js';
 export { GoogleMcpConnector } from './connectors/google/mcp.js';
 export { fromGooglePerson } from './connectors/google/people.js';
 

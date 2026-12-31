@@ -25,6 +25,7 @@ function learnRepo() {
   const memories: Memory[] = [];
   const knowledge: { body: string }[] = [];
   const repo = {
+    findUserById: async () => ({ status: 'active' }),
     getUserSettings: async () => structuredClone(DEFAULT_USER_SETTINGS),
     listConversationDigests: async () => [],
     saveConversationDigest: async () => undefined,

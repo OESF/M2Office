@@ -13,7 +13,7 @@ import { maskClientId,
   isValidInvoiceNumber, parsePresentationId, findSlideDesign, isCompanySlideDesign, COMPANY_SLIDE_DESIGN_ID, type AutomationPolicy, type CompanyInfo, type Role, type SlideTemplate, type TenantSettings,
   type AuditEvent, type User, type WritingStyle, DEFAULT_AI_PER_USER_SHARE, DEFAULT_QUOTE_STYLE, JOB_ORIGIN_LABELS, RUN_STATUSES, type JobOrigin, type RunStatus,
 } from '@m2office/shared';
-import { semanticSearchEnabled,
+import { cleanUpSuspended, semanticSearchEnabled,
   checkEffectWorks, effectWorkOf, GOOGLE_DATA_RETENTION_DAYS, KNOWLEDGE_MAX_CHARS,
   adminCallsOf, runRecordsSince, describeRule, scheduleBlocker, scheduleChecks, stepLabel, toolGoogleScopes, type AuditQuery, jstMonth, purposeLabel,
   detectKind, readQuoteSample, MAX_FILE_BYTES, serviceReport, monthRange,
@@ -507,14 +507,15 @@ export function adminRoute(deps: AppDeps) {
     let personalCards = 0;
     if (target.status === 'active' && next.status === 'disabled') {
       const now = new Date();
-      stoppedRuns = (await deps.revocation.stopUserRuns(tenant.id, next.id, 'user-suspended', now)).length;
-      await deps.retention.purgeUser(tenant.id, next.id, now);
-      // AI のための Google の許可を取り消す（第14.3.6.9節）
-      await deps.googleAgent.service.disconnect(tenant.id, next.id);
-      // 資料の目録も消す（第44.9節・第44.10節）。ドライブのファイルは Workspace の管理者の手順で引き継ぐ
-      await deps.library.service.purgeOwner(tenant.id, next.id);
-      // 本人の WordPress の接続も消す（第45.16節、Q-338）
-      await deps.siteUpdates.service.removeWordPressUser(tenant.id, next.id);
+      // Google から得たデータ・AI のための許可・資料の目録・WordPress の接続も消す。退職で自動で止まるときと同じ（第11.14.1節）
+      ({ stoppedRuns } = await cleanUpSuspended({
+        repo: deps.repo,
+        stopRuns: (t, u, at) => deps.revocation.stopUserRuns(t, u, 'user-suspended', at),
+        purgeGoogle: (t, u, at) => deps.retention.purgeUser(t, u, at),
+        disconnectAgent: (t, u) => deps.googleAgent.service.disconnect(t, u),
+        purgeLibrary: (t, u) => deps.library.service.purgeOwner(t, u),
+        removeWordPress: (t, u) => deps.siteUpdates.service.removeWordPressUser(t, u),
+      }, tenant.id, next.id, now));
       personalCards = await deps.cards.store.countPersonalContacts(tenant.id, next.id);
     }
     // 変える前のロールも残す（管理者が増えたことを、不正の兆しの見張りが見分けるため。第16.8.4節）

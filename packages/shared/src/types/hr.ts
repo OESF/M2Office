@@ -366,10 +366,16 @@ export interface HrTask {
   kind: 'hire' | 'leave';
   code: string;
   title: string;
+  /** 期限。`stop-login`（利用を止める）では自動で止まる日で、空なら自動では止まらない。 */
   dueOn: string | null;
   doneAt: string | null;
   doneBy: string | null;
+  /** 担当者が「止めない」を選んだ（`stop-login` だけ。第11.14.1節）。 */
+  skipped?: boolean;
 }
+
+/** 手続き「M2Office の利用を止める」の種類（第11.14.1節）。ほかの手続きと違い、M2Office が自分で済ませる。 */
+export const HR_STOP_LOGIN = 'stop-login';
 
 /** 一覧に出す従業員（いまの雇用条件の要点と、済んでいない手続きの数つき）。 */
 export interface HrEmployeeView extends HrEmployee {
