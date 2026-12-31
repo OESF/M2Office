@@ -12,6 +12,7 @@
  * - 「新店舗の件でメール来てる？」「アルファ商事から何か届いた？」: カテゴリーか差出人で絞って答える
  * - 「これは返事は要らない」「〇〇さんのメールは大事」「〇〇からのは宣伝でいい」: 振り分けを直して覚える（第9.5.1.1.2節。中身は推論が読む）
  * - 「メールについて何を覚えてる？」「〇〇さんのことは忘れて」: 覚えていることを答える・消す
+ * - 「`inquiry@` に来たものは、会社の問い合わせにも残して」「問い合わせに残すのをやめて」「このメールも問い合わせに残して」: 会社の問い合わせに残す（第9.5.1.1.4節 ①）
  * - 「メールの学びの数を運営に共有して」「共有をやめて」: ベータテストの数の共有を切り替える
  *
  * 推論に選ばせずに言い回しで見分ける。差出人・件名はデータとして扱う（不変則 I-6）。
@@ -40,6 +41,12 @@ export type MailCommand =
   | { kind: 'lessons' }
   /** 相手について覚えていることを消す（合うものが無ければ、ふつうの記憶の「忘れて」として扱う）。 */
   | { kind: 'forget'; who: string }
+  /** 宛先に届いたものを会社の問い合わせに残す（始める前に、会話で 1 度だけ確かめる）。`address` は本人が言った形（`inquiry@` など）。 */
+  | { kind: 'inquiryKeep'; address: string; text: string }
+  /** 会社の問い合わせに残すのをやめる。宛先を言わなければ全部。 */
+  | { kind: 'inquiryStop'; address: string | null }
+  /** 開いているメールを会社の問い合わせに残す。 */
+  | { kind: 'inquiryAdd' }
   /** 学びの週ごとの数を運営に共有する・やめる。 */
   | { kind: 'share'; on: boolean }
   /**
@@ -92,6 +99,8 @@ export function mailCommand(message: string): MailCommand | null {
   if (learn >= 0 && /運営|共有/.test(m.slice(learn))) return { kind: 'share', on: !/(やめ|止め|しないで|解除)/.test(m) };
   const f = /^(.+?)(さん|様|さま|社)?(のこと|からのメール(のこと)?)は忘れて/.exec(m);
   if (f && clean(f[1]!)) return { kind: 'forget', who: clean(f[1]!) };
+  const inquiry = inquiryCommand(m);
+  if (inquiry) return inquiry;
   const arrival = arrivalCommand(m);
   if (arrival) return arrival;
   // 振り分けの直し（「この手のメールは見なくていい」が、見回りを止める頼みに取られないよう、先に見る）
@@ -152,6 +161,33 @@ function arrivalCommand(m: string): MailCommand | null {
   return null;
 }
 
+/**
+ * 会社の問い合わせに残す頼み（第9.5.1.1.4節 ①）。
+ *
+ * @remarks 「`inquiry@` に来たメールは問い合わせにして」はカテゴリーの直しなので、「残す」「記録する」と言ったときだけ拾う
+ */
+function inquiryCommand(m: string): MailCommand | null {
+  const t = m.normalize('NFKC').slice(0, 200);
+  const at = t.search(/問い?合わ?せ/);
+  if (at < 0) return null;
+  const rest = t.slice(at);
+  const address = /[a-z0-9._+-]{1,64}@[a-z0-9.-]{0,100}/i.exec(t)?.[0].toLowerCase() ?? null;
+  if (/^問い?合わ?せ(の記録)?に(は|も)?(残す|記録する)(の|こと)?(を|は)?(もう)?(やめ|止め|とめ|停止)/.test(rest) || /^問い?合わ?せ(の記録)?に(は|も)?(もう)?(残さな|記録しな)(くて|いで)/.test(rest)) {
+    return { kind: 'inquiryStop', address };
+  }
+  if (/^(この|その|今の|いまの|さっきの|開いている)メール/.test(t)) {
+    return /^問い?合わ?せ(の記録)?に(は|も)?(残し|記録し)/.test(rest) || (/^.{2,8}メールも/.test(t) && /^問い?合わ?せ(の記録)?に(入れ|足し|追加)/.test(rest)) ? { kind: 'inquiryAdd' } : null;
+  }
+  return address && /^問い?合わ?せ(の記録)?に(は|も)?(残し|残す|記録し)/.test(rest) ? { kind: 'inquiryKeep', address, text: t } : null;
+}
+
+/** 「はい」「お願いします」（会社の問い合わせに残してよいかへの答え）。それ以外は `null` */
+export function inquiryAnswer(message: string): 'yes' | 'no' | null {
+  const m = trimEndMarks(message.trim().slice(0, 40)).replace(/[、,\s]/g, '');
+  if (/^(いいえ|いや|だめ|ダメ|駄目|やめ|止め|不要|いらない|要らない|やっぱり|キャンセル|よくない|良くない)/.test(m)) return 'no';
+  return /^(はい|うん|ええ|オーケー|ok|了解|(はい)?(いい|良い|よい|それでいい|大丈夫|問題ない)(です)?(よ)?|(はい)?(お願い|始めて|残して).{0,10})$/i.test(m) || /^はい(いい|良い|よい|大丈夫|それで).{0,8}$/.test(m) ? 'yes' : null;
+}
+
 /** 「〇〇からのメールは〇〇の件」か（目印の言葉を文字で探し、正規表現で文の頭から読ませない）。 */
 function fromSenderIsCategory(m: string): boolean {
   const at = m.search(/からの?メール[はを]/);
@@ -184,8 +220,14 @@ export function mailCategoryText(words: string, category: string | null, items: 
   return [`一覧に、${what}が ${items.length} 件あります。`, '', ...items.slice(0, 10).map((t) => `${line(t)}［${label[t.group] ?? ''}］`), '', ...caseLine, '[メールを開く](/mail)'].join('\n');
 }
 
-/** 覚えていることの答え（第9.5.1.1.2節「見る・直す・消す」）。 */
-export function mailLessonsText(items: { text: string; source: 'told' | 'behavior' }[]): string {
+/**
+ * 覚えていることの答え（第9.5.1.1.2節「見る・直す・消す」）。
+ *
+ * @param kept 会社の問い合わせにも残している宛先（`inquiry@` の形。第9.5.1.1.4節 ①）
+ */
+export function mailLessonsText(items: { text: string; source: 'told' | 'behavior' }[], kept: string[] = []): string {
+  const inquiry = kept.length ? ['', `${kept.map((a) => `「${a}」`).join('')}に届いたものは、会社の問い合わせにも残しています。やめるときは「問い合わせに残すのをやめて」と言ってください。`] : [];
+  if (!items.length && kept.length) return inquiry.join('\n').trim();
   if (!items.length) return 'メールの分け方について、まだ覚えていることはありません。違う分け方をしていたら「これは返事は要らない」のように言ってください。';
   const told = items.filter((x) => x.source === 'told');
   const seen = items.filter((x) => x.source === 'behavior');
@@ -193,7 +235,7 @@ export function mailLessonsText(items: { text: string; source: 'told' | 'behavio
     `メールの分け方について、${items.length} 件覚えています。`,
     ...(told.length ? ['', '**あなたが直したこと**', ...told.slice(0, 15).map((x) => `- ${x.text}`)] : []),
     ...(seen.length ? ['', '**ふだんの扱いから**', ...seen.slice(0, 15).map((x) => `- ${x.text}`)] : []),
-    '', '違っていれば「〇〇さんのことは忘れて」と言ってください。個人設定の「記憶とデータ」でも消せます。',
+    '', '違っていれば「〇〇さんのことは忘れて」と言ってください。個人設定の「記憶とデータ」でも消せます。', ...inquiry,
   ].join('\n');
 }
 

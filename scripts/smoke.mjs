@@ -4702,7 +4702,10 @@ console.log('\n■ 61. 人事・給与（内蔵の拡張。第30章、段 1: 台
     const { body: askNotice } = await call('a', '/v1/secretary', { method: 'POST', body: JSON.stringify({ message: `${tag} 勤怠さんの労働条件通知書を作って` }) });
     const { body: askCalc } = await call('a', '/v1/secretary', { method: 'POST', body: JSON.stringify({ message: '10月の給与を計算して' }) });
     const { body: askByMember } = await call('a', '/v1/secretary', { method: 'POST', body: JSON.stringify({ message: '労務の期限は？' }) }, 'member');
-    /30 日以内の労務の期限/.test(askDeadlines.text ?? '') && /労働条件通知書は/.test(askNotice.text ?? '') && /2026 年 10 月支給の給与を計算しました/.test(askCalc.text ?? '') && !/30 日以内の労務の期限/.test(askByMember.text ?? '')
+    // 年を言わない「10月」は、いちばん近い 10 月（4 月までは前の年）
+    const jstNow = new Date(Date.now() + 9 * 3_600_000);
+    const october = `${jstNow.getUTCMonth() < 4 ? jstNow.getUTCFullYear() - 1 : jstNow.getUTCFullYear()} 年 10 月支給の給与を計算しました`;
+    /30 日以内の労務の期限/.test(askDeadlines.text ?? '') && /労働条件通知書は/.test(askNotice.text ?? '') && (askCalc.text ?? '').includes(october) && !/30 日以内の労務の期限/.test(askByMember.text ?? '')
       ? ok('人事区画の人は秘書に給与の計算・労働条件通知書・労務の期限を頼め、区画の外の人には答えない') : ng('秘書への担当者の依頼が合わない', JSON.stringify({ d: askDeadlines.text, n: askNotice.text, c: askCalc.text, m: askByMember.text }).slice(0, 500));
     // 規程から設定の案（第30.8.2節）: 管理者だけ。読めなければ設定を変えない
     const rulesForm = () => { const f = new FormData(); f.append('file', new Blob(['第1条 賃金は毎月20日に締め、当月25日に支払う。'.repeat(3)], { type: 'text/plain' }), 'rules.txt'); return f; };
@@ -7998,10 +8001,15 @@ console.log('\n■ 105. 障害の知らせと稼働の報告（対象の会社�
     await owner.query(`select ops.close_incident($1,$2,'','op-smoke')`, [o.id, new Date(Date.now() - 3_600_000).toISOString()]);
     await owner.query(`select ops.close_incident($1,null,'','op-smoke')`, [m.id]);
     const { body: a2 } = await call('a', '/v1/admin/service-report');
-    const inc = (a2?.report?.incidents ?? []).find((i) => i.id === o.id);
-    a2?.reports?.[0]?.month === a2?.report?.month && a2.reports.length <= 12 && a2?.report?.downMinutes >= 59 && a2?.report?.maintenanceMinutes >= 119 && a2?.report?.uptime < 100 && (a2?.open ?? []).every((i) => i.id !== o.id)
+    // 月が変わってすぐに流すと、止まった時間は前の月に入る。始めた月と今の月の報告を合わせて見る
+    const jstMonth = (at) => new Date(Date.parse(at) + 9 * 3_600_000).toISOString().slice(0, 7);
+    const months = await Promise.all([...new Set([jstMonth(started), jstMonth(new Date().toISOString())])]
+      .map(async (m2) => (await call('a', `/v1/admin/service-report?month=${m2}`)).body?.report));
+    const total = (k) => months.reduce((n, r) => n + (r?.[k] ?? 0), 0);
+    const inc = months.flatMap((r) => r?.incidents ?? []).find((i) => i.id === o.id);
+    a2?.reports?.[0]?.month === a2?.report?.month && a2.reports.length <= 12 && total('downMinutes') >= 59 && total('maintenanceMinutes') >= 119 && months.some((r) => r?.uptime < 100) && (a2?.open ?? []).every((i) => i.id !== o.id)
       && inc?.updates?.length === 3 && inc.updates.at(-1).ended === true && /復旧しました/.test(inc.body)
-      ? ok('終えると復旧を知らせ、稼働率は止まった時間だけを数える（計画停止は別に数える）') : ng('稼働の報告が違う', JSON.stringify({ report: { ...a2?.report, incidents: undefined }, updates: inc?.updates?.length }));
+      ? ok('終えると復旧を知らせ、稼働率は止まった時間だけを数える（計画停止は別に数える）') : ng('稼働の報告が違う', JSON.stringify({ months: months.map((r) => ({ ...r, incidents: undefined })), updates: inc?.updates?.length }));
     const bad = await owner.query(`select ops.close_incident($1,null,'','op-smoke')`, [o.id]).then(() => 'ok', (e) => e.message);
     bad === 'not_pending' ? ok('終えたものは、もう一度終えられない') : ng('終えたものを終えられる', bad);
   } catch (err) {
@@ -10925,6 +10933,82 @@ console.log('\n■ 157. 受付の Slack への知らせと、会社が用意し�
     await call('a', '/v1/admin/extensions/reception/enabled', { method: 'PUT', body: JSON.stringify({ enabled: wasOn }) });
   }
   (await slack('GET')).body.connected === false ? ok('切断すると、鍵が残らない') : ng('切断しても鍵が残る');
+}
+
+console.log('\n■ 162. 本人の受信トレイに届いたものを、会社の問い合わせに残す（第9.5.1.1.4節 ①）');
+{
+  const { default: pg } = await import('pg');
+  const owner = new pg.Client({ connectionString: process.env.MIGRATION_DATABASE_URL ?? 'postgres://m2office:m2office@localhost:3105/m2office' });
+  await owner.connect();
+  const startedAt = new Date().toISOString();
+  const { rows: saved } = await owner.query(`select inquiries from tenant_settings where tenant_id = 't-alpha'`);
+  const BOX = 'inquiry@alpha.example.jp';
+  const say = async (message, who = 'member') => (await call('a', '/v1/secretary', { method: 'POST', body: JSON.stringify({ message }) }, who)).body?.text ?? '';
+  /** 見本の受信トレイのうち、n 番のメールを inquiry@ に届いたことにする（見本のメールは宛先を持たない）。 */
+  const arrive = (n) => owner.query(`update mail_threads set arrived_to = $1, inquiry_seen = '' where tenant_id = 't-alpha' and thread_id = $2`, [BOX, `mock-mail-t-alpha-${n}`]);
+  const patrol = async () => {
+    await owner.query(`update mail_watch set checked_at = null where tenant_id = 't-alpha' and user_id = (select id from users where tenant_id = 't-alpha' and email = 'member@alpha.example.jp')`);
+    await call('a', '/v1/mail', {}, 'member');
+  };
+  const filed = async () => (await owner.query(`select i.id, i.from_email, i.summary from inquiries i where i.tenant_id = 't-alpha' and i.created_at >= $1`, [startedAt])).rows;
+  const cleanup = async () => {
+    await owner.query(`delete from inquiry_inboxes where tenant_id = 't-alpha'`);
+    await owner.query(`delete from inquiry_mail_messages where tenant_id = 't-alpha' and mail_user_id is not null`);
+    await owner.query(`delete from inquiries where tenant_id = 't-alpha' and created_at >= $1`, [startedAt]);
+    await owner.query(`update mail_threads set arrived_to = '', inquiry_seen = '' where tenant_id = 't-alpha' and arrived_to = $1`, [BOX]);
+  };
+  try {
+    await call('a', '/v1/admin/extensions/inquiries/enabled', { method: 'PUT', body: JSON.stringify({ enabled: true }) });
+    await patrol();
+    await arrive(1);
+    await arrive(4);
+    const own = await say('member@ に来たものは、会社の問い合わせにも残して');
+    const asked = await say('inquiry@ に来たものは、会社の問い合わせにも残して');
+    await patrol();
+    const early = await filed();
+    const started = await say('はい');
+    /ふだんのアドレス/.test(own) && /使える人（\d+ 人）みんなに見えるように/.test(asked) && early.length === 0 && /会社の問い合わせにも残します/.test(started)
+      ? ok('秘書に頼むと、だれに見えるようになるかを 1 度だけ確かめ、「はい」の後に始める。本人のふだんのアドレスは断る')
+      : ng('問い合わせに残す頼み方が違う', JSON.stringify({ own, asked, early: early.length, started }).slice(0, 500));
+
+    await patrol();
+    await patrol();
+    const rows = await filed();
+    const logs = (await owner.query(`select message_id, mail_to from inquiry_mail_messages where tenant_id = 't-alpha' and mail_user_id is not null`)).rows;
+    rows.length === 1 && rows[0].from_email === 'sato@customer.example.jp' && logs.length === 1 && logs[0].message_id === 'mock-mail-t-alpha-1' && logs[0].mail_to === BOX
+      ? ok('頼んだ宛先に届いた問い合わせだけが 1 件残る。配信のメールとほかの宛先のメールは、会社の側に何も残らない')
+      : ng('残ったものが違う', JSON.stringify({ rows, logs }).slice(0, 500));
+
+    const id = rows[0]?.id;
+    const mine = (await call('a', `/v1/inquiries/${id}`, {}, 'member')).body;
+    const theirs = (await call('a', `/v1/inquiries/${id}`)).body;
+    const ev = mine.events?.[0]?.id;
+    const open = await call('a', `/v1/inquiries/events/${ev}/mail`, {}, 'member');
+    const openByOther = await call('a', `/v1/inquiries/events/${ev}/mail`);
+    const draft = await call('a', `/v1/inquiries/${id}/replies`, { method: 'POST', body: '{}' });
+    const b = await call('b', `/v1/inquiries/${id}`);
+    const bMail = await call('b', `/v1/inquiries/events/${ev}/mail`);
+    mine.replyBy?.mine === true && mine.replyBy.threadId === 'mock-mail-t-alpha-1' && theirs.replyBy?.mine === false && theirs.replyBy.threadId === null && theirs.events?.[0]?.mail === null
+      && open.status === 200 && /発注数量/.test(open.body.body ?? '') && openByOther.status >= 400 && draft.status === 400 && !JSON.stringify(theirs).includes('mock-mail-')
+      ? ok('ほかの人には要約だけを見せ、メールを開くのも返事をするのも、届いた本人だけ')
+      : ng('本人とほかの人の見え方が違う', JSON.stringify({ mine: mine.replyBy, theirs: theirs.replyBy, mail: theirs.events?.[0]?.mail, open: open.status, other: openByOther.status, draft: draft.body }).slice(0, 500));
+    b.status >= 400 && bMail.status >= 400 ? ok('ほかの会社からは見えない') : ng('ほかの会社から見える', `${b.status} ${bMail.status}`);
+
+    const held = await say('inquiry@ に来たものは、会社の問い合わせにも残して', 'admin');
+    const stopped = await say('問い合わせに残すのをやめて');
+    const left = (await owner.query(`select count(*)::int as n from inquiry_inboxes where tenant_id = 't-alpha'`)).rows[0].n;
+    const audits = (await owner.query(`select action, detail from audit_events where tenant_id = 't-alpha' and occurred_at >= $1 and action like 'inquiry.%'`, [startedAt])).rows;
+    !/よいですか/.test(held) && /やめました/.test(stopped) && left === 0 && (await filed()).length === 1
+      && ['inquiry.inbox_start', 'inquiry.inbox_stop'].every((a) => audits.some((x) => x.action === a)) && !JSON.stringify(audits).includes('@')
+      ? ok('「残すのをやめて」で止まり、残したものはそのまま。始めた・止めたことを、宛先を書かずに監査ログに残す')
+      : ng('やめ方が違う', JSON.stringify({ held, stopped, left, audits: audits.map((x) => x.action) }).slice(0, 500));
+  } catch (err) {
+    ng('問い合わせに残す確認が途中で止まった', String(err?.stack ?? err));
+  } finally {
+    await cleanup();
+    await owner.query(`update tenant_settings set inquiries = $1 where tenant_id = 't-alpha'`, [saved[0]?.inquiries ? JSON.stringify(saved[0].inquiries) : null]);
+    await owner.end();
+  }
 }
 
 console.log('');

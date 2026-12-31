@@ -34,7 +34,7 @@ import { MAIL_TRIAGE_RULE, mailCheckText, parseMailVerdicts } from './mail.js';
 import { CORRECTION_LIMITS, countCorrection, countRequest, phraseKey, rememberRoute, routeHints, routingPhrase } from '../memory/corrections.js';
 import { categoryAnswer, categoryTarget } from '../site-updates/terms.js';
 import { SITE_UPDATE_EDIT } from '../site-updates/agents.js';
-import { findThread, mailCategoryText, mailCommand, mailDraftsText, mailLessonsText, mailOverviewText, mailWaitingText, type MailCommand } from '../mail/secretary.js';
+import { findThread, inquiryAnswer, mailCategoryText, mailCommand, mailDraftsText, mailLessonsText, mailOverviewText, mailWaitingText, type MailCommand } from '../mail/secretary.js';
 import type { MailService } from '../mail/service.js';
 import { mailPeopleFor } from '../memory/feature-learning.js';
 import { answerAttendance, attendanceRequest, payslipRequest } from './attendance.js';
@@ -223,6 +223,8 @@ export class Secretary {
   private readonly siteAsks = new Map<string, { message: string; agentId: string; until: number }>();
   /** その日の会話で本人が答えたサイト（第47.6節）。日が変われば使わない。 */
   private readonly siteChoices = new Map<string, { date: string; key: string }>();
+  /** 会社の問い合わせに残してよいかを聞いている宛先（第9.5.1.1.4節 ①）。答えを待つのは 10 分。次の頼みが「はい」でなければ忘れる。 */
+  private readonly inquiryAsks = new Map<string, { address: string; at: number }>();
   /**
    * 「カテゴリー」がメールとサイトのどちらか分からず聞き返した頼み（仕様書 第45.17.1節）。答えが来たら、この頼みを続ける。
    *
@@ -462,6 +464,9 @@ export class Secretary {
     // 決まった言い回しで見分ける部分は、文の頭だけを見る（長い文を貼られても止まらないように。仕様書 第10.9.9節）。
     // 業務への取次・層 2 の判定・層 3 の対話には全文（message）を渡す
     const cmd = commandText(message);
+    // 会社の問い合わせに残してよいかを聞いていたら、ここで取り出す（ファイルの付いた頼みでも、聞いたことは忘れる）
+    const inquiryAsk = this.inquiryAsks.get(`${tenantId}\u0000${userId}`);
+    this.inquiryAsks.delete(`${tenantId}\u0000${userId}`);
     // ファイルが付いていれば、この応答の中では読まない。後ろへ回す（仕様書 第10.11.3節）。
     // 大きさで分けない。小さいものだけここで読む、という例外を作らない（第10.11.2節）
     if (files.length > 1) {
@@ -481,6 +486,14 @@ export class Secretary {
         return { reply: { layer: 'direct', text: text ?? '流れに足せませんでした。', evidence: [], ...(name ? { file: { name, note: null } } : {}), tokensUsed: 0 }, keep: true };
       }
       return this.handOff(tenantId, userId, message, fileId);
+    }
+
+    // 会社の問い合わせに残してよいかへの答え（第9.5.1.1.4節 ①）
+    const inquirySaid = inquiryAsk && Date.now() - inquiryAsk.at < 10 * 60_000 ? inquiryAnswer(cmd) : null;
+    if (inquiryAsk && inquirySaid && this.deps.mail?.filing) {
+      const text = inquirySaid === 'yes' ? await this.deps.mail.filing.start({ tenantId, userId }, inquiryAsk.address) : 'わかりました。会社の問い合わせには残しません。';
+      await this.audit(tenantId, userId, 'secretary.mail', inquirySaid === 'yes' ? 'inquiryStart' : 'inquiryCancel');
+      return { reply: { layer: 'light', text, evidence: [], tokensUsed: 0 }, keep: true };
     }
 
     // 1 人の AI の上限の割合を変える（管理者だけ。第6.6.2節）。人に表を作らせず、会社の上限に対する割合だけを会話で変える
@@ -628,6 +641,12 @@ export class Secretary {
     // 届いた宛先かカテゴリーで絞る問い（「inquiry@ に何か届いた？」「問い合わせのメール来てる？」。第9.5.1.1.3節）。
     // カテゴリーのほうは、一覧に合うメールがあるときだけここで答える（無ければ、問い合わせの記録などへの問いかもしれない）
     const mailAsk = this.deps.mail ? mailCommand(cmd) : null;
+    // 会社の問い合わせに残す頼み（第9.5.1.1.4節 ①）。問い合わせの記録の業務に取り次がれないよう、読み取りの前に見る
+    if (mailAsk && (mailAsk.kind === 'inquiryKeep' || mailAsk.kind === 'inquiryStop' || mailAsk.kind === 'inquiryAdd') && this.deps.mail!.filing) {
+      const answer = await this.answerMailCommand(tenantId, userId, mailAsk);
+      await this.audit(tenantId, userId, 'secretary.mail', mailAsk.kind);
+      return { reply: { layer: 'light', ...answer }, keep: true };
+    }
     if (mailAsk?.kind === 'categoryAsk' && (mailAsk.soft || mailAsk.words.endsWith('@'))) {
       const hit = mailAsk.soft ? (await this.deps.mail!.findByCategory({ tenantId, userId }, mailAsk.words).catch(() => ({ items: [] }))).items.length > 0 : true;
       if (hit) {
@@ -1809,7 +1828,19 @@ export class Secretary {
         return { text: r.text, evidence: note, tokensUsed: r.tokensUsed };
       }
       case 'lessons':
-        return done(mailLessonsText(await mail.lessonsView(o)));
+        return done(mailLessonsText(await mail.lessonsView(o), await mail.filing?.kept(o).catch(() => []) ?? []));
+      case 'inquiryKeep': {
+        const r = await mail.filing!.ask(o, c.address, c.text, await mail.notWatching(o));
+        if (r.confirm) this.inquiryAsks.set(`${tenantId}\u0000${userId}`, { address: r.confirm, at: Date.now() });
+        return done(r.text);
+      }
+      case 'inquiryStop':
+        return done(await mail.filing!.stop(o, c.address));
+      case 'inquiryAdd': {
+        // 開いているメールか、30 分以内に開いたメール
+        const item = this.working.get(`${tenantId}\u0000${userId}`)?.screen?.item;
+        return done(await mail.filing!.add(o, item?.kind === 'mail' ? item.id : await mail.lastOpened(o)));
+      }
       case 'forget':
         return done('メールの分け方で、その相手について覚えていることはありません。');
       case 'share':

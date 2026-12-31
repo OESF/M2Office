@@ -61,6 +61,22 @@ export class MailService {
     return this.deps.store;
   }
 
+  /** 会社の問い合わせに残す係（第9.5.1.1.4節 ①）。無ければ `null`。 */
+  get filing() {
+    return this.deps.watch.filing;
+  }
+
+  /** 見回りをしていないわけ（会社の問い合わせに残せるかを答えるため）。見ていれば `null`。 */
+  async notWatching(o: MailOwner) {
+    return this.deps.watch.reasonNotToWatch(o);
+  }
+
+  /** 30 分以内に開いたスレッド（「このメール」が指すもの）。無ければ `null`。 */
+  async lastOpened(o: MailOwner, now: Date = new Date()): Promise<string | null> {
+    const last = (await this.prefs(o)).lastOpened;
+    return last && now.getTime() - Date.parse(last.at) < 30 * 60_000 ? last.threadId : null;
+  }
+
   /** 学びの記録（見回りと同じもの。第9.5.1.1.2節）。 */
   get learner() {
     return this.deps.watch.learner;
@@ -299,7 +315,7 @@ export class MailService {
     const byId = new Map(cats.map((c) => [c.id, c]));
     const threads = open.filter((t) => t.group !== 'promo').slice(0, 60);
     // 「このメール」は、いま開いているスレッドか、30 分以内に開いたスレッド
-    const current = viewing?.kind === 'mail' ? viewing.id : prefs.lastOpened && now.getTime() - Date.parse(prefs.lastOpened.at) < 30 * 60_000 ? prefs.lastOpened.threadId : null;
+    const current = viewing?.kind === 'mail' ? viewing.id : await this.lastOpened(o, now);
     if (current && !threads.some((t) => t.threadId === current)) {
       const t = await store.thread(o, current);
       if (t) threads.unshift(t);

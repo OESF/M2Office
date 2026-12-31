@@ -37,6 +37,11 @@ test('秘書: 人事の担当者の依頼を見分ける（月・名前）。方
   assert.deepEqual(hrStaffRequest('今月の給与を計算して', today), { kind: 'calculate', month: '2026-09' });
   assert.deepEqual(hrStaffRequest('来月の給与を計算して', today), { kind: 'calculate', month: '2026-10' });
   assert.deepEqual(hrStaffRequest('11月の給料を計算してください', today), { kind: 'calculate', month: '2026-11' });
+  // 年を言わなければ、いちばん近い月（年の変わり目で、11 か月先を計算しない）
+  assert.deepEqual(hrStaffRequest('12月の給与を計算して', '2027-01-05'), { kind: 'calculate', month: '2026-12' });
+  assert.deepEqual(hrStaffRequest('1月の給与を計算して', '2026-12-25'), { kind: 'calculate', month: '2027-01' });
+  assert.deepEqual(hrStaffRequest('1月の給与を計算して', '2027-01-05'), { kind: 'calculate', month: '2027-01' });
+  assert.deepEqual(hrStaffRequest('2025年12月の給与を計算して', '2027-01-05'), { kind: 'calculate', month: '2025-12' });
   assert.deepEqual(hrStaffRequest('山田さんの労働条件通知書を作って', today), { kind: 'notice', name: '山田' });
   assert.deepEqual(hrStaffRequest('労務の期限は？', today), { kind: 'deadlines' });
   assert.deepEqual(hrStaffRequest('源泉の納付の期限を教えて', today), { kind: 'deadlines' });

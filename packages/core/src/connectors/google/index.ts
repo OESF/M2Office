@@ -274,7 +274,8 @@ export class GoogleWorkspaceConnector implements WorkspaceConnector {
       if (!/^[A-Za-z0-9_-]+$/.test(threadId)) return [];
       const t = await this.gmail(p, `/threads/${threadId}?format=full`) as { messages?: GmailMessage[] } | null;
       return Promise.all((t?.messages ?? []).map(async (m) => {
-        const base: MailMessage = { ...toSummary(m), body: m.payload ? extractBody(m.payload) : '' };
+        const replyTo = decodeHeaderWords(header(m.payload ?? {}, 'Reply-To'));
+        const base: MailMessage = { ...toSummary(m), body: m.payload ? extractBody(m.payload) : '', ...(replyTo ? { replyTo } : {}) };
         if (!opts?.html || !m.payload) return base;
         const html = await this.htmlOf(p, m.id, m.payload);
         return html ? { ...base, html } : base;

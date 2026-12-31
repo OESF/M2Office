@@ -11,6 +11,7 @@ import { createPool } from '../repository/pool.js';
 import type {
   Inquiry, InquiryChannel, InquiryEvent, InquiryMailSkipped, InquiryMonthStats, InquiryParty, InquiryReply, InquiryReplyStatus, InquiryStatus, InquiryTask, InquiryTemperature,
 } from '@m2office/shared';
+import { bracketed } from '../mail/learning.js';
 import type { InquiryReading, InquiryRecent } from './reading.js';
 
 /** 新しい問い合わせ。 */
@@ -81,8 +82,8 @@ export interface NewInquiryEvent {
   body: string | null;
   createdBy: string;
   at?: string;
-  /** 窓口のアカウントのメールなら、元のメールの参照と届いた宛先。 */
-  mail?: { messageId: string; threadId: string; to: string } | null;
+  /** メールなら、元のメールの参照と届いた宛先。`userId` は、だれの受信トレイか（窓口のアカウントなら省く。第9.5.1.1.4節）。 */
+  mail?: { messageId: string; threadId: string; to: string; userId?: string | null } | null;
   /** 届いたものの見立て（第60.18.5節）。推論が使えなければ省く。 */
   reading?: InquiryReading | null;
 }
@@ -107,8 +108,21 @@ export interface MailLog {
   from: string;
   subject: string;
   to: string;
+  /** 問い合わせでないと見分けた理由。本人の受信トレイの分では、本人が 1 通ずつ頼んだものに {@link ASKED_MAIL} が入る。 */
   reason: string;
   receivedAt: string;
+  /** だれの受信トレイのメールか。窓口のアカウントなら省く（第9.5.1.1.4節）。 */
+  userId?: string | null;
+}
+
+/** 本人が「このメールも問い合わせに残して」と頼んだものの印。残す宛先に無くても、その後のやり取りを足す。 */
+export const ASKED_MAIL = 'asked';
+
+/** 会社の問い合わせに残す宛先（第9.5.1.1.4節 ①）。1 つの宛先に 1 人。 */
+export interface InquiryInbox {
+  address: string;
+  userId: string;
+  createdAt: string;
 }
 
 /** 足す返事。 */
@@ -198,13 +212,36 @@ export interface InquiryStore {
   forgetBodies(tenantId: string, before: string): Promise<number>;
 
   // ---- 段 2: 窓口のアカウント・返事・月の振り返り（第33.18節） ----
-  /** すでに見たメール（渡した ID のうち）。 */
+  /** すでに見た窓口のアカウントのメール（渡した ID のうち）。 */
   seenMail(tenantId: string, messageIds: string[]): Promise<Set<string>>;
   /** 見たメールを記録する（同じ ID なら置き換える）。 */
   logMail(tenantId: string, m: MailLog): Promise<void>;
   mailLog(tenantId: string, messageId: string): Promise<MailLog | null>;
-  /** そのスレッドを問い合わせにしたなら、その問い合わせ。 */
-  inquiryOfThread(tenantId: string, threadId: string): Promise<string | null>;
+  /** そのスレッドを問い合わせにしたなら、その問い合わせ。スレッドの番号は受信トレイごとに違うので、だれのものかも合わせる（`userId` を省けば窓口のアカウント）。 */
+  inquiryOfThread(tenantId: string, threadId: string, userId?: string | null): Promise<string | null>;
+
+  // ---- 本人の受信トレイの分（第9.5.1.1.4節 ①） ----
+  /** 残している宛先（本人の分か、`userId` を省けば会社の全部）。 */
+  inboxes(tenantId: string, userId?: string): Promise<InquiryInbox[]>;
+  /** 宛先を本人のものにする。すでにだれかが残していれば `false`。 */
+  takeInbox(tenantId: string, address: string, userId: string): Promise<boolean>;
+  /**
+   * 残すのをやめる。1 通ずつ頼んだものも、その後のやり取りを足さなくする。残した問い合わせは消さない。
+   *
+   * @param address 省けば本人の全部
+   * @returns やめた宛先
+   */
+  dropInboxes(tenantId: string, userId: string, address?: string): Promise<string[]>;
+  /** 渡したスレッドのうち、続きを足すもの（残している宛先のものと、本人が 1 通ずつ頼んだもの）。 */
+  followedThreads(tenantId: string, userId: string, threadIds: string[]): Promise<Map<string, { inquiryId: string; to: string }>>;
+  /** 本人の受信トレイのこのメールを、もう残したか。つなぎ直して番号が変わっても分かるよう、届いた時刻でも見る。 */
+  inboxSeen(tenantId: string, userId: string, m: { id: string; date: string; direction: 'in' | 'out' }): Promise<boolean>;
+  /**
+   * 同じ 1 通が、ほかの受信トレイ（窓口のアカウントか、ほかの利用者）からもう入っていれば、その問い合わせ。
+   * グループに届いたメールは何人もの受信トレイに入るため。差出人と件名が同じで、届いた時刻の差が 10 分以内なら同じとみなす
+   */
+  sameMail(tenantId: string, m: { from: string; subject: string; date: string }, userId: string | null): Promise<string | null>;
+
   /** これらのスレッドに、窓口のアカウントへ届いたメール（問い合わせでないと見分けたものも。古い順）。配った案内への返事を数える（第60.19.4節）。 */
   arrivedOn(tenantId: string, threadIds: string[]): Promise<Pick<MailLog, 'threadId' | 'inquiryId' | 'subject' | 'receivedAt'>[]>;
   /** 問い合わせでないと見分けたメール（新しい順）。 */
@@ -253,7 +290,7 @@ interface TaskRow {
 
 interface EventRow {
   id: string; at: Date | string; direction: 'in' | 'out'; channel: InquiryChannel; summary: string; body: string | null; created_by: string;
-  mail_message_id: string | null; mail_thread_id: string | null; mail_to: string | null;
+  mail_message_id: string | null; mail_thread_id: string | null; mail_to: string | null; mail_user_id?: string | null;
 }
 
 interface ReplyRow {
@@ -264,7 +301,13 @@ interface ReplyRow {
 const toEvent = (r: EventRow): InquiryEvent => ({
   id: r.id, at: iso(r.at), direction: r.direction, channel: r.channel, summary: r.summary, body: r.body, createdBy: r.created_by, createdByName: '',
   mail: r.mail_message_id ? { messageId: r.mail_message_id, threadId: r.mail_thread_id ?? '', to: r.mail_to ?? '' } : null,
+  inbox: r.mail_user_id ? { userId: r.mail_user_id, name: '', mine: false } : null,
 });
+
+/** 同じ 1 通とみなす、届いた時刻の差。 */
+const SAME_MAIL_MS = 10 * 60_000;
+/** 差出人のメールアドレスだけ（比べるため）。 */
+const plainFrom = (v: string) => (bracketed(v) ?? v).trim().toLowerCase();
 
 const toReply = (r: ReplyRow): StoredReply => ({
   id: r.id, inquiryId: r.inquiry_id, channel: r.channel ?? 'mail', to: r.to_address, from: r.from_address, subject: r.subject, body: r.body, status: r.status, runId: r.run_id,
@@ -458,10 +501,10 @@ export class PostgresInquiryStore implements InquiryStore {
   async addEvent(tenantId: string, inquiryId: string, e: NewInquiryEvent): Promise<string> {
     const id = `iqe-${randomUUID()}`;
     await this.q(tenantId,
-      `insert into inquiry_events (id, tenant_id, inquiry_id, at, direction, channel, summary, body, created_by, mail_message_id, mail_thread_id, mail_to, signal, fresh)
-       values ($1, $2, $3, coalesce($4::timestamptz, now()), $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+      `insert into inquiry_events (id, tenant_id, inquiry_id, at, direction, channel, summary, body, created_by, mail_message_id, mail_thread_id, mail_to, signal, fresh, mail_user_id)
+       values ($1, $2, $3, coalesce($4::timestamptz, now()), $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
       [id, tenantId, inquiryId, e.at ?? null, e.direction, e.channel, e.summary, e.body, e.createdBy, e.mail?.messageId ?? null, e.mail?.threadId ?? null, e.mail?.to ?? null,
-        e.reading?.signal ?? null, e.reading?.fresh ?? null]);
+        e.reading?.signal ?? null, e.reading?.fresh ?? null, e.mail?.userId ?? null]);
     return id;
   }
 
@@ -566,21 +609,21 @@ export class PostgresInquiryStore implements InquiryStore {
   async seenMail(tenantId: string, messageIds: string[]): Promise<Set<string>> {
     if (messageIds.length === 0) return new Set();
     const rows = await this.q<{ message_id: string }>(tenantId,
-      `select message_id from inquiry_mail_messages where tenant_id = $1 and message_id = any($2::text[])`, [tenantId, messageIds]);
+      `select message_id from inquiry_mail_messages where tenant_id = $1 and message_id = any($2::text[]) and mail_user_id is null`, [tenantId, messageIds]);
     return new Set(rows.map((r) => r.message_id));
   }
 
   async logMail(tenantId: string, m: MailLog): Promise<void> {
     await this.q(tenantId,
-      `insert into inquiry_mail_messages (tenant_id, message_id, thread_id, direction, status, inquiry_id, from_text, subject, mail_to, reason, received_at)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+      `insert into inquiry_mail_messages (tenant_id, message_id, thread_id, direction, status, inquiry_id, from_text, subject, mail_to, reason, received_at, mail_user_id)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
        on conflict (tenant_id, message_id) do update set status = excluded.status, inquiry_id = excluded.inquiry_id, reason = excluded.reason`,
-      [tenantId, m.messageId, m.threadId, m.direction, m.status, m.inquiryId, m.from.slice(0, 300), m.subject.slice(0, 300), m.to, m.reason, m.receivedAt]);
+      [tenantId, m.messageId, m.threadId, m.direction, m.status, m.inquiryId, m.from.slice(0, 300), m.subject.slice(0, 300), m.to, m.reason, m.receivedAt, m.userId ?? null]);
   }
 
   async mailLog(tenantId: string, messageId: string): Promise<MailLog | null> {
     const rows = await this.q<{ message_id: string; thread_id: string; direction: 'in' | 'out'; status: 'inquiry' | 'skipped'; inquiry_id: string | null; from_text: string; subject: string; mail_to: string; reason: string; received_at: Date | string }>(tenantId,
-      `select * from inquiry_mail_messages where tenant_id = $1 and message_id = $2`, [tenantId, messageId]);
+      `select * from inquiry_mail_messages where tenant_id = $1 and message_id = $2 and mail_user_id is null`, [tenantId, messageId]);
     const r = rows[0];
     return r ? {
       messageId: r.message_id, threadId: r.thread_id, direction: r.direction, status: r.status, inquiryId: r.inquiry_id, from: r.from_text,
@@ -591,15 +634,65 @@ export class PostgresInquiryStore implements InquiryStore {
   async arrivedOn(tenantId: string, threadIds: string[]): Promise<Pick<MailLog, 'threadId' | 'inquiryId' | 'subject' | 'receivedAt'>[]> {
     if (!threadIds.length) return [];
     const rows = await this.q<{ thread_id: string; inquiry_id: string | null; subject: string; received_at: Date | string }>(tenantId,
-      `select thread_id, inquiry_id, subject, received_at from inquiry_mail_messages where tenant_id = $1 and thread_id = any($2::text[]) and direction = 'in' order by received_at`, [tenantId, threadIds]);
+      `select thread_id, inquiry_id, subject, received_at from inquiry_mail_messages where tenant_id = $1 and thread_id = any($2::text[]) and direction = 'in' and mail_user_id is null order by received_at`, [tenantId, threadIds]);
     return rows.map((r) => ({ threadId: r.thread_id, inquiryId: r.inquiry_id, subject: r.subject, receivedAt: iso(r.received_at) }));
   }
 
-  async inquiryOfThread(tenantId: string, threadId: string): Promise<string | null> {
+  async inquiryOfThread(tenantId: string, threadId: string, userId: string | null = null): Promise<string | null> {
     const rows = await this.q<{ inquiry_id: string }>(tenantId,
       `select m.inquiry_id from inquiry_mail_messages m join inquiries i on i.tenant_id = m.tenant_id and i.id = m.inquiry_id
-        where m.tenant_id = $1 and m.thread_id = $2 and m.status = 'inquiry' order by m.received_at desc limit 1`, [tenantId, threadId]);
+        where m.tenant_id = $1 and m.thread_id = $2 and m.status = 'inquiry' and m.mail_user_id is not distinct from $3 order by m.received_at desc limit 1`, [tenantId, threadId, userId]);
     return rows[0]?.inquiry_id ?? null;
+  }
+
+  async inboxes(tenantId: string, userId?: string): Promise<InquiryInbox[]> {
+    const rows = await this.q<{ address: string; user_id: string; created_at: Date | string }>(tenantId,
+      `select address, user_id, created_at from inquiry_inboxes where tenant_id = $1 and ($2::text is null or user_id = $2) order by address`, [tenantId, userId ?? null]);
+    return rows.map((r) => ({ address: r.address, userId: r.user_id, createdAt: iso(r.created_at) }));
+  }
+
+  async takeInbox(tenantId: string, address: string, userId: string): Promise<boolean> {
+    const rows = await this.q<{ address: string }>(tenantId,
+      `insert into inquiry_inboxes (tenant_id, address, user_id) values ($1, $2, $3) on conflict do nothing returning address`, [tenantId, address, userId]);
+    return rows.length > 0;
+  }
+
+  async dropInboxes(tenantId: string, userId: string, address?: string): Promise<string[]> {
+    const rows = await this.q<{ address: string }>(tenantId,
+      `delete from inquiry_inboxes where tenant_id = $1 and user_id = $2 and ($3::text is null or address = $3) returning address`, [tenantId, userId, address ?? null]);
+    if (address === undefined) {
+      await this.q(tenantId, `update inquiry_mail_messages set reason = '' where tenant_id = $1 and mail_user_id = $2 and reason = $3`, [tenantId, userId, ASKED_MAIL]);
+    }
+    return rows.map((r) => r.address).sort();
+  }
+
+  async followedThreads(tenantId: string, userId: string, threadIds: string[]): Promise<Map<string, { inquiryId: string; to: string }>> {
+    if (!threadIds.length) return new Map();
+    const rows = await this.q<{ thread_id: string; inquiry_id: string; mail_to: string }>(tenantId,
+      `select distinct on (m.thread_id) m.thread_id, m.inquiry_id, m.mail_to
+         from inquiry_mail_messages m join inquiries i on i.tenant_id = m.tenant_id and i.id = m.inquiry_id
+        where m.tenant_id = $1 and m.mail_user_id = $2 and m.thread_id = any($3::text[]) and m.status = 'inquiry' and m.direction = 'in'
+          and (m.reason = $4 or exists (select 1 from inquiry_inboxes b where b.tenant_id = m.tenant_id and b.user_id = $2 and b.address = m.mail_to))
+        order by m.thread_id, m.received_at desc`, [tenantId, userId, threadIds, ASKED_MAIL]);
+    return new Map(rows.map((r) => [r.thread_id, { inquiryId: r.inquiry_id, to: r.mail_to }]));
+  }
+
+  async inboxSeen(tenantId: string, userId: string, m: { id: string; date: string; direction: 'in' | 'out' }): Promise<boolean> {
+    const rows = await this.q<{ hit: number }>(tenantId,
+      `select 1 as hit from inquiry_mail_messages where tenant_id = $1 and mail_user_id = $2 and message_id = $3
+       union all
+       select 1 from inquiry_events where tenant_id = $1 and mail_user_id = $2 and at = $4::timestamptz and direction = $5 limit 1`, [tenantId, userId, m.id, m.date, m.direction]);
+    return rows.length > 0;
+  }
+
+  async sameMail(tenantId: string, m: { from: string; subject: string; date: string }, userId: string | null): Promise<string | null> {
+    const at = Date.parse(m.date);
+    const rows = await this.q<{ inquiry_id: string; from_text: string }>(tenantId,
+      `select m.inquiry_id, m.from_text from inquiry_mail_messages m join inquiries i on i.tenant_id = m.tenant_id and i.id = m.inquiry_id
+        where m.tenant_id = $1 and m.direction = 'in' and m.status = 'inquiry' and m.mail_user_id is distinct from $2
+          and m.received_at between $3 and $4 and m.subject = $5`,
+      [tenantId, userId, new Date(at - SAME_MAIL_MS).toISOString(), new Date(at + SAME_MAIL_MS).toISOString(), m.subject.slice(0, 300)]);
+    return rows.find((r) => plainFrom(r.from_text) === plainFrom(m.from))?.inquiry_id ?? null;
   }
 
   async countSkippedMails(tenantId: string): Promise<number> {
@@ -738,6 +831,7 @@ export class MemoryInquiryStore implements InquiryStore {
   readonly rows = new Map<string, Omit<Inquiry, 'nextTask'> & { tenantId: string; idleNotifiedAt: string | null; lineUserId?: string | null }>();
   readonly allEvents: (InquiryEvent & { tenantId: string; inquiryId: string; createdAt: string; reading: InquiryReading | null })[] = [];
   readonly mails: (MailLog & { tenantId: string })[] = [];
+  readonly inboxRows: (InquiryInbox & { tenantId: string })[] = [];
   readonly cursors = new Map<string, string>();
   readonly allReplies: (StoredReply & { tenantId: string })[] = [];
   readonly reviews = new Map<string, InquiryMonthStats>();
@@ -857,7 +951,9 @@ export class MemoryInquiryStore implements InquiryStore {
     const now = new Date().toISOString();
     this.allEvents.push({
       id, tenantId, inquiryId, at: e.at ?? now, direction: e.direction, channel: e.channel, summary: e.summary, body: e.body,
-      createdBy: e.createdBy, createdByName: '', createdAt: now, mail: e.mail ?? null, reading: e.reading ?? null,
+      createdBy: e.createdBy, createdByName: '', createdAt: now, reading: e.reading ?? null,
+      mail: e.mail ? { messageId: e.mail.messageId, threadId: e.mail.threadId, to: e.mail.to } : null,
+      inbox: e.mail?.userId ? { userId: e.mail.userId, name: '', mine: false } : null,
     });
     return id;
   }
@@ -948,7 +1044,7 @@ export class MemoryInquiryStore implements InquiryStore {
   }
 
   async seenMail(tenantId: string, messageIds: string[]): Promise<Set<string>> {
-    return new Set(this.mails.filter((m) => m.tenantId === tenantId && messageIds.includes(m.messageId)).map((m) => m.messageId));
+    return new Set(this.mails.filter((m) => m.tenantId === tenantId && !m.userId && messageIds.includes(m.messageId)).map((m) => m.messageId));
   }
 
   async logMail(tenantId: string, m: MailLog): Promise<void> {
@@ -958,19 +1054,54 @@ export class MemoryInquiryStore implements InquiryStore {
   }
 
   async mailLog(tenantId: string, messageId: string): Promise<MailLog | null> {
-    const m = this.mails.find((x) => x.tenantId === tenantId && x.messageId === messageId);
+    const m = this.mails.find((x) => x.tenantId === tenantId && !x.userId && x.messageId === messageId);
     if (!m) return null;
     const { tenantId: _t, ...rest } = m;
     return rest;
   }
 
   async arrivedOn(tenantId: string, threadIds: string[]): Promise<Pick<MailLog, 'threadId' | 'inquiryId' | 'subject' | 'receivedAt'>[]> {
-    return this.mails.filter((m) => m.tenantId === tenantId && m.direction === 'in' && threadIds.includes(m.threadId)).sort((a, b) => a.receivedAt.localeCompare(b.receivedAt))
+    return this.mails.filter((m) => m.tenantId === tenantId && !m.userId && m.direction === 'in' && threadIds.includes(m.threadId)).sort((a, b) => a.receivedAt.localeCompare(b.receivedAt))
       .map(({ threadId, inquiryId, subject, receivedAt }) => ({ threadId, inquiryId, subject, receivedAt }));
   }
 
-  async inquiryOfThread(tenantId: string, threadId: string): Promise<string | null> {
-    const hit = this.mails.filter((m) => m.tenantId === tenantId && m.threadId === threadId && m.status === 'inquiry' && m.inquiryId && this.rows.has(m.inquiryId))
+  async inboxes(tenantId: string, userId?: string): Promise<InquiryInbox[]> {
+    return this.inboxRows.filter((b) => b.tenantId === tenantId && (userId === undefined || b.userId === userId))
+      .map(({ tenantId: _t, ...b }) => b).sort((a, b) => a.address.localeCompare(b.address));
+  }
+
+  async takeInbox(tenantId: string, address: string, userId: string): Promise<boolean> {
+    if (this.inboxRows.some((b) => b.tenantId === tenantId && b.address === address)) return false;
+    this.inboxRows.push({ tenantId, address, userId, createdAt: new Date().toISOString() });
+    return true;
+  }
+
+  async dropInboxes(tenantId: string, userId: string, address?: string): Promise<string[]> {
+    const out = this.inboxRows.filter((b) => b.tenantId === tenantId && b.userId === userId && (address === undefined || b.address === address));
+    for (const b of out) this.inboxRows.splice(this.inboxRows.indexOf(b), 1);
+    if (address === undefined) for (const m of this.mails) if (m.tenantId === tenantId && m.userId === userId && m.reason === ASKED_MAIL) m.reason = '';
+    return out.map((b) => b.address).sort();
+  }
+
+  async followedThreads(tenantId: string, userId: string, threadIds: string[]): Promise<Map<string, { inquiryId: string; to: string }>> {
+    const mine = new Set((await this.inboxes(tenantId, userId)).map((b) => b.address));
+    const rows = this.mails.filter((m) => m.tenantId === tenantId && m.userId === userId && threadIds.includes(m.threadId) && m.status === 'inquiry' && m.direction === 'in'
+      && m.inquiryId && this.rows.has(m.inquiryId) && (m.reason === ASKED_MAIL || mine.has(m.to))).sort((a, b) => a.receivedAt.localeCompare(b.receivedAt));
+    return new Map(rows.map((m) => [m.threadId, { inquiryId: m.inquiryId!, to: m.to }]));
+  }
+
+  async inboxSeen(tenantId: string, userId: string, m: { id: string; date: string; direction: 'in' | 'out' }): Promise<boolean> {
+    return this.mails.some((x) => x.tenantId === tenantId && x.userId === userId && x.messageId === m.id)
+      || this.allEvents.some((e) => e.tenantId === tenantId && e.inbox?.userId === userId && e.direction === m.direction && Date.parse(e.at) === Date.parse(m.date));
+  }
+
+  async sameMail(tenantId: string, m: { from: string; subject: string; date: string }, userId: string | null): Promise<string | null> {
+    return this.mails.find((x) => x.tenantId === tenantId && x.direction === 'in' && x.status === 'inquiry' && (x.userId ?? null) !== userId && x.inquiryId && this.rows.has(x.inquiryId)
+      && x.subject.slice(0, 300) === m.subject.slice(0, 300) && plainFrom(x.from) === plainFrom(m.from) && Math.abs(Date.parse(x.receivedAt) - Date.parse(m.date)) <= SAME_MAIL_MS)?.inquiryId ?? null;
+  }
+
+  async inquiryOfThread(tenantId: string, threadId: string, userId: string | null = null): Promise<string | null> {
+    const hit = this.mails.filter((m) => m.tenantId === tenantId && (m.userId ?? null) === userId && m.threadId === threadId && m.status === 'inquiry' && m.inquiryId && this.rows.has(m.inquiryId))
       .sort((a, b) => b.receivedAt.localeCompare(a.receivedAt))[0];
     return hit?.inquiryId ?? null;
   }

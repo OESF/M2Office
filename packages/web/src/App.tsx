@@ -1016,6 +1016,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
             <>
               <ViewTitle>問い合わせの記録 <HelpTip article="start-inquiries">電話や来店の問い合わせを、1 行書くか秘書に話すだけで残します。次にやることの期限が近づくと知らせます。</HelpTip></ViewTitle>
               <Inquiries inquiryId={view.inquiryId} members={!!me.members} onMember={(memberId) => setView({ kind: 'members', memberId })} onOpen={(inquiryId) => setView({ kind: 'inquiries', inquiryId })}
+                onMail={(threadId) => setView({ kind: 'mail', threadId })}
                 onContact={(contactId) => setView({ kind: 'cards', contactId })} userId={me.user.id} changeKey={inquiryChangeKey} admin={me.user.roles.includes('admin')}
                 {...(me.webColumns ? { onColumn: async (theme: string) => { const { id } = await api.columns.create(theme, 'お客様からよく聞かれる質問です'); setView({ kind: 'columns', columnId: id }); } } : {})} />
             </>

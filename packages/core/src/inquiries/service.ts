@@ -14,7 +14,7 @@ import { ANSWER_GUARD, material } from '../llm/material.js';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import {
   INQUIRIES_EXTENSION_ID, INQUIRY_SOURCE_UNKNOWN, canUseAgent,
-  type Inquiry, type InquiryChannel, type InquiryDetail, type InquiryFaqTopic, type InquiryMailSkipped, type InquiryParty, type InquiryReply, type InquirySettings, type InquiryStatus,
+  type Inquiry, type InquiryChannel, type InquiryDetail, type InquiryEvent, type InquiryFaqTopic, type InquiryMailSkipped, type InquiryParty, type InquiryReply, type InquirySettings, type InquiryStatus,
   type InquiryTask, type InquiryTemperature,
 } from '@m2office/shared';
 import type { LlmProvider } from '../llm/provider.js';
@@ -25,12 +25,13 @@ import { jpDate, periodText } from '../announcements/draft.js';
 import type { InquiryContactBook } from './contacts.js';
 import { hasSensitive, readInquiry, stripSensitive } from './extract.js';
 import { INQUIRY_RECENT_DAYS, type InquiryRecent } from './reading.js';
-import type { InquiryPatch, InquiryQuery, InquiryStore, StoredReply } from './store.js';
+import type { MailConnector } from '../connectors/types.js';
+import { ASKED_MAIL, type InquiryPatch, type InquiryQuery, type InquiryStore, type StoredReply } from './store.js';
 import { INQUIRY_MAILBOX_USER } from '../google/agent/products.js';
 import type { GooglePatrol } from '../google/agent/patrol.js';
 import { withGoogleGaps } from '../google/agent/scope.js';
 import { MAILBOX_KIND, MailboxUnavailableError, openMailbox, type MailItem, type Mailbox, type MailboxDeps } from './mailbox.js';
-import { guessMail, readMail, sentSummary, type MailReading } from './mail.js';
+import { guessMail, readMail, readMailByAi, sentSummary, type MailReading } from './mail.js';
 import { LINE_KIND, LINE_THREAD_DAYS, LineApiClient, LineUnavailableError, MockLineClient, openLine, readLine, verifyLineSignature, type LineDeps } from './line.js';
 import { jsonPart } from '../llm/json.js';
 
@@ -54,6 +55,19 @@ const MAIL_OVERLAP_MS = 10 * 60_000;
 /** 1 回に、Google の設定で読めなかったメールがこの数になったら、残りを試さない（どれも同じわけで読めないため）。 */
 const BLOCKED_READS_MAX = 5;
 const EMAIL = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
+
+/** 送ったメールの記録のうち、どれも同じ所。 */
+const sentLog = (m: MailItem) => ({ messageId: m.id, threadId: m.threadId, direction: 'out' as const, from: m.from, subject: m.subject, to: m.to[0] ?? '', receivedAt: m.date });
+
+/**
+ * 最後に届いたメールが利用者の受信トレイのものなら、だれのどのスレッドか（返事をするのは本人。第9.5.1.1.4節 ①）。
+ *
+ * @returns 窓口のアカウント・LINE・電話などが最後なら `null`。Google を切断してたどれなくなったものも `null`（いままでどおり窓口のアカウントから返せる）
+ */
+function replyInbox(events: readonly InquiryEvent[]): { userId: string; threadId: string } | null {
+  const last = [...events].reverse().find((e) => e.direction === 'in');
+  return last?.inbox && last.mail ? { userId: last.inbox.userId, threadId: last.mail.threadId } : null;
+}
 
 /** 問い合わせを扱う人。 */
 export interface InquiryViewer {
@@ -79,6 +93,8 @@ export interface InquiryServiceDeps {
   contacts?: InquiryContactBook | null;
   /** 窓口のアカウントを開くもの（第33.6節）。無ければメールを扱わない。 */
   mailbox?: MailboxDeps | null;
+  /** 利用者の受信トレイのメールを読むもの（第9.5.1.1.4節 ①）。本人が「メールを開く」を押したときだけ使う。無ければ開けない。 */
+  inboxMail?: Pick<MailConnector, 'get'> | null;
   /** MCP に切り替えた会社の、窓口のメールを見る間隔（第14.3.6.7節）。無ければ呼ばれるたびに見る。 */
   patrol?: Pick<GooglePatrol, 'turn' | 'hold'>;
   /** LINE 公式アカウントを開くもの（第33.6.2節）。無ければ LINE を扱わない。 */
@@ -453,9 +469,15 @@ export class InquiryService {
     const [events, tasks, replies] = await Promise.all([store.events(who.tenantId, id), store.tasks(who.tenantId, id), store.replies(who.tenantId, id)]);
     for (const r of replies) if (r.status === 'awaiting') await this.syncReply(who, r.id);
     const fresh = replies.some((r) => r.status === 'awaiting') ? await store.replies(who.tenantId, id) : replies;
+    const by = replyInbox(events);
     return {
       inquiry: this.named(inquiry, names),
-      events: events.map((e) => ({ ...e, createdByName: names.get(e.createdBy) ?? '' })),
+      events: events.map((e) => {
+        const inbox = e.inbox ? { ...e.inbox, name: names.get(e.inbox.userId) ?? '', mine: e.inbox.userId === who.userId } : null;
+        // メールを開けるのは、届いた本人だけ（第9.5.1.1.4節 ①）
+        return { ...e, createdByName: names.get(e.createdBy) ?? '', inbox, mail: inbox && !inbox.mine ? null : e.mail };
+      }),
+      replyBy: by ? { name: names.get(by.userId) ?? '', mine: by.userId === who.userId, threadId: by.userId === who.userId ? by.threadId : null } : null,
       tasks: tasks.map((t) => ({ ...t, assigneeName: names.get(t.assignee) ?? '' })),
       replies: fresh.map((r) => ({ ...r, createdByName: names.get(r.createdBy) ?? '' })),
     };
@@ -868,19 +890,12 @@ export class InquiryService {
       const m = head && !(await store.inquiryOfThread(tenantId, head.threadId)) ? head : await read(id);
       if (!m) continue;
       const inquiryId = await store.inquiryOfThread(tenantId, m.threadId);
-      const log = { messageId: m.id, threadId: m.threadId, direction: 'out' as const, from: m.from, subject: m.subject, to: m.to[0] ?? '', receivedAt: m.date };
       if (!inquiryId) {
         // 問い合わせのスレッドでない送信（取引先への連絡など）は扱わない
-        await store.logMail(tenantId, { ...log, status: 'skipped', inquiryId: null, reason: 'こちらから送ったメール' });
+        await store.logMail(tenantId, { ...sentLog(m), status: 'skipped', inquiryId: null, reason: 'こちらから送ったメール' });
         continue;
       }
-      await store.addEvent(tenantId, inquiryId, {
-        direction: 'out', channel: 'mail', summary: sentSummary(m), body: null, createdBy: MAILBOX_ACTOR, at: m.date,
-        mail: { messageId: m.id, threadId: m.threadId, to: m.fromAddress },
-      });
-      await this.closeReplyTasks(tenantId, inquiryId);
-      await store.update(tenantId, inquiryId, { lastAt: m.date, idleNotifiedAt: null });
-      await store.logMail(tenantId, { ...log, status: 'inquiry', inquiryId, reason: '' });
+      await this.takeSent(tenantId, m, inquiryId, null);
       out.sent += 1;
     }
     if (held > 0) {
@@ -894,6 +909,54 @@ export class InquiryService {
     }
     await store.setMailCursor(tenantId, now.toISOString());
     return out;
+  }
+
+  /** こちらから送ったメール 1 通を会話の履歴に足し、「返事をする」を済みにする。 @param userId だれの受信トレイから送ったか（窓口のアカウントなら `null`） */
+  private async takeSent(tenantId: string, m: MailItem, inquiryId: string, userId: string | null): Promise<void> {
+    const { store } = this.deps;
+    await store.addEvent(tenantId, inquiryId, {
+      direction: 'out', channel: 'mail', summary: sentSummary(m), body: null, createdBy: userId ?? MAILBOX_ACTOR, at: m.date,
+      mail: { messageId: m.id, threadId: m.threadId, to: m.fromAddress, userId },
+    });
+    await this.closeReplyTasks(tenantId, inquiryId);
+    await store.update(tenantId, inquiryId, { lastAt: m.date, idleNotifiedAt: null });
+    await store.logMail(tenantId, { ...sentLog(m), status: 'inquiry', inquiryId, reason: '', userId });
+  }
+
+  // ---- 本人の受信トレイの分（第9.5.1.1.4節 ①） ----------------------------------------
+
+  /**
+   * 本人の受信トレイに届いたメール 1 通を、会社の問い合わせに残す。
+   *
+   * @param to 届いた宛先（残すと決めた宛先）
+   * @param opts.asked 本人が「このメールも問い合わせに残して」と頼んだ（見分けずに残す）
+   * @returns `known` はもう入っている（窓口のアカウントからの分も）、`skipped` は問い合わせでない、`unread` は AI が読めなかった（次の見回りで見る）
+   * @remarks 呼ぶ前に {@link inquiriesAccess} で本人が使えるかを確かめること。問い合わせでないメールについては、会社の側に何も残さない。返事は送らない
+   */
+  async takeInboxMail(who: InquiryViewer, m: MailItem, to: string, opts: { asked?: boolean } = {}): Promise<{ r: 'created' | 'appended' | 'skipped' | 'known' | 'unread'; inquiryId: string | null }> {
+    const { tenantId, userId } = who;
+    const { store } = this.deps;
+    if (await store.inboxSeen(tenantId, userId, { id: m.id, date: m.date, direction: 'in' })) return { r: 'known', inquiryId: await store.inquiryOfThread(tenantId, m.threadId, userId) };
+    const same = await store.sameMail(tenantId, m, userId);
+    if (same) return { r: 'known', inquiryId: same };
+    const llm = await this.deps.llmFor(tenantId).catch(() => null);
+    const today = { date: dateIn('Asia/Tokyo', new Date(m.date)) };
+    const recent = await this.recentFrom(tenantId, { email: guessMail(m, today).from.email });
+    const reading = opts.asked ? await readMail(llm, m, today, to, true, recent) : await readMailByAi(llm, m, today, to, recent);
+    if (!reading) return { r: 'unread', inquiryId: null };
+    return this.takeMail(tenantId, m, reading, to, userId, opts.asked === true, { userId, asked: opts.asked === true });
+  }
+
+  /** 本人が自分のメールから送った返事を、会話の履歴に足す（M2Office のメールの画面から送っても、Gmail で直接返しても同じ）。もう足してあれば何もしない。 */
+  async takeInboxSent(who: InquiryViewer, m: MailItem, inquiryId: string): Promise<boolean> {
+    if (await this.deps.store.inboxSeen(who.tenantId, who.userId, { id: m.id, date: m.date, direction: 'out' })) return false;
+    await this.takeSent(who.tenantId, m, inquiryId, who.userId);
+    return true;
+  }
+
+  /** 残す宛先を始めた・やめたことを監査ログに残す（宛先は残さない）。 */
+  async auditInbox(who: InquiryViewer, action: 'start' | 'stop', reason?: 'no-access'): Promise<void> {
+    await this.audit(who, `inquiry.inbox_${action}`, 'inbox', reason ? { reason } : {});
   }
 
   /** 同じお客様から最近届いたもの（見立ての手がかり。第60.18.5節）。読めなければ手がかり無しで進める。 */
@@ -911,17 +974,29 @@ export class InquiryService {
   /**
    * 届いたメール 1 通を問い合わせに取り込む。同じスレッド・同じメールアドレスの対応中の問い合わせがあれば足す。
    *
+   * @param inbox 利用者の受信トレイに届いたものなら、その人（第9.5.1.1.4節 ①）。窓口のアカウントなら省く
    * @returns 新しく作った・足した・問い合わせでないと、取り込んだ問い合わせの ID
    */
-  private async takeMail(tenantId: string, m: MailItem, reading: MailReading, to: string, owner: string, force = false): Promise<{ r: 'created' | 'appended' | 'skipped'; inquiryId: string | null }> {
+  private async takeMail(
+    tenantId: string, m: MailItem, reading: MailReading, to: string, owner: string, force = false, inbox: { userId: string; asked: boolean } | null = null,
+  ): Promise<{ r: 'created' | 'appended' | 'skipped'; inquiryId: string | null }> {
     const { store } = this.deps;
-    const log = { messageId: m.id, threadId: m.threadId, direction: 'in' as const, from: m.from, subject: m.subject, to, receivedAt: m.date };
-    const threadInquiry = await store.inquiryOfThread(tenantId, m.threadId);
+    const actor = inbox?.userId ?? MAILBOX_ACTOR;
+    const reason = inbox?.asked ? ASKED_MAIL : '';
+    const log = { messageId: m.id, threadId: m.threadId, direction: 'in' as const, from: m.from, subject: m.subject, to, receivedAt: m.date, userId: inbox?.userId ?? null };
+    // 同じ 1 通が、利用者の受信トレイからもう入っていれば足さない（窓口のアカウントがグループのメンバーのとき、両方に届く）
+    const same = inbox ? null : await store.sameMail(tenantId, m, null);
+    if (same) {
+      await store.logMail(tenantId, { ...log, status: 'inquiry', inquiryId: same, reason: '' });
+      return { r: 'appended', inquiryId: same };
+    }
+    const threadInquiry = await store.inquiryOfThread(tenantId, m.threadId, inbox?.userId ?? null);
     if (!threadInquiry && !reading.isInquiry && !force) {
-      await store.logMail(tenantId, { ...log, status: 'skipped', inquiryId: null, reason: reading.reason || '問い合わせではない' });
+      // 本人の受信トレイの分は、差出人と件名も会社の側に残さない
+      if (!inbox) await store.logMail(tenantId, { ...log, status: 'skipped', inquiryId: null, reason: reading.reason || '問い合わせではない' });
       return { r: 'skipped', inquiryId: null };
     }
-    const mail = { messageId: m.id, threadId: m.threadId, to };
+    const mail = { messageId: m.id, threadId: m.threadId, to, userId: inbox?.userId ?? null };
     // 同じスレッドか、同じメールアドレスの対応中の問い合わせなら続きにする（名前だけでは続きにしない）
     let targetId = threadInquiry;
     if (!targetId && reading.from.email) {
@@ -931,17 +1006,17 @@ export class InquiryService {
     if (targetId) {
       const target = await store.get(tenantId, targetId);
       if (target) {
-        await store.addEvent(tenantId, target.id, { direction: 'in', channel: reading.channel, summary: reading.summary, body: null, createdBy: MAILBOX_ACTOR, at: m.date, mail, reading: reading.reading });
+        await store.addEvent(tenantId, target.id, { direction: 'in', channel: reading.channel, summary: reading.summary, body: null, createdBy: actor, at: m.date, mail, reading: reading.reading });
         if (!target.nextTask) {
-          await store.addTask(tenantId, target.id, { assignee: owner, what: reading.task?.what ?? '返事をする', due: reading.task?.due ?? null, createdBy: MAILBOX_ACTOR });
+          await store.addTask(tenantId, target.id, { assignee: owner, what: reading.task?.what ?? '返事をする', due: reading.task?.due ?? null, createdBy: actor });
         }
         const from: InquiryParty = {
           name: target.from.name || reading.from.name, company: target.from.company || reading.from.company,
           phone: target.from.phone || reading.from.phone, email: target.from.email || reading.from.email,
         };
         await store.update(tenantId, target.id, { from, lastAt: m.date, status: 'open', idleNotifiedAt: null });
-        await store.logMail(tenantId, { ...log, status: 'inquiry', inquiryId: target.id, reason: '' });
-        await this.auditSystem(tenantId, 'inquiry.mail_append', target.id, { channel: reading.channel, sensitiveRemoved: reading.sensitive });
+        await store.logMail(tenantId, { ...log, status: 'inquiry', inquiryId: target.id, reason });
+        await this.auditSystem(tenantId, 'inquiry.mail_append', target.id, { channel: reading.channel, sensitiveRemoved: reading.sensitive, ...(inbox ? { inbox: true } : {}) });
         return { r: 'appended', inquiryId: target.id };
       }
     }
@@ -950,14 +1025,15 @@ export class InquiryService {
       : null;
     const id = await store.create(tenantId, {
       from: reading.from, contactId: linked?.contactId ?? null, channel: reading.channel, category: reading.category, summary: reading.summary,
-      source: reading.source || INQUIRY_SOURCE_UNKNOWN, temperature: reading.temperature, receivedBy: MAILBOX_ACTOR, createdBy: MAILBOX_ACTOR,
+      source: reading.source || INQUIRY_SOURCE_UNKNOWN, temperature: reading.temperature, receivedBy: actor, createdBy: actor,
     });
     await store.update(tenantId, id, { lastAt: m.date });
-    const eventId = await store.addEvent(tenantId, id, { direction: 'in', channel: reading.channel, summary: reading.summary, body: null, createdBy: MAILBOX_ACTOR, at: m.date, mail, reading: reading.reading });
-    if (reading.task) await store.addTask(tenantId, id, { assignee: owner, what: reading.task.what, due: reading.task.due, createdBy: MAILBOX_ACTOR, eventId });
-    await store.logMail(tenantId, { ...log, status: 'inquiry', inquiryId: id, reason: '' });
-    await this.auditSystem(tenantId, 'inquiry.mail_create', id, { channel: reading.channel, sensitiveRemoved: reading.sensitive, contactCreated: !!linked?.created });
-    await this.closureReply(tenantId, id, owner, m.date);
+    const eventId = await store.addEvent(tenantId, id, { direction: 'in', channel: reading.channel, summary: reading.summary, body: null, createdBy: actor, at: m.date, mail, reading: reading.reading });
+    if (reading.task) await store.addTask(tenantId, id, { assignee: owner, what: reading.task.what, due: reading.task.due, createdBy: actor, eventId });
+    await store.logMail(tenantId, { ...log, status: 'inquiry', inquiryId: id, reason });
+    await this.auditSystem(tenantId, 'inquiry.mail_create', id, { channel: reading.channel, sensitiveRemoved: reading.sensitive, contactCreated: !!linked?.created, ...(inbox ? { inbox: true } : {}) });
+    // 休業の返事の下書きは窓口のアカウントから送るもの。本人の受信トレイの分は、本人がメールの画面から返す
+    if (!inbox) await this.closureReply(tenantId, id, owner, m.date);
     return { r: 'created', inquiryId: id };
   }
 
@@ -1035,6 +1111,7 @@ export class InquiryService {
    */
   async mailOf(who: InquiryViewer, eventId: string): Promise<{ from: string; to: string[]; subject: string; date: string; body: string } | { error: string }> {
     const ev = await this.deps.store.event(who.tenantId, eventId);
+    if (ev?.inbox) return this.inboxMailOf(who, ev);
     if (!ev?.mail) return { error: 'メールの履歴ではありません' };
     try {
       const box = await this.openBox(who.tenantId, 'person');
@@ -1047,7 +1124,14 @@ export class InquiryService {
     }
   }
 
-  /** 問い合わせでないと見分けたメール。 */
+  /** 利用者の受信トレイに届いたメールの中身。開けるのは、届いた本人だけ（第9.5.1.1.4節 ①）。 */
+  private async inboxMailOf(who: InquiryViewer, ev: InquiryEvent): Promise<{ from: string; to: string[]; subject: string; date: string; body: string } | { error: string }> {
+    if (ev.inbox?.userId !== who.userId) return { error: 'このメールを開けるのは、届いた本人だけです' };
+    if (!ev.mail || !this.deps.inboxMail) return { error: 'Google との接続を切断したため、メールをたどれません' };
+    const m = await this.deps.inboxMail.get(who, ev.mail.messageId).catch(() => null);
+    return m ? { from: m.from, to: ev.mail.to ? [ev.mail.to] : [], subject: m.subject, date: m.receivedAt, body: m.body } : { error: 'メールを読めませんでした（Gmail で削除したか、Google につながっていません）' };
+  }
+
   /** 問い合わせでないと見分けたメール（新しい順に 50 件ずつ。`total` はすべての数。仕様書 第6.8節 原則 u14）。 */
   async skippedMails(who: InquiryViewer, offset = 0): Promise<{ items: InquiryMailSkipped[]; total: number }> {
     const [items, total] = await Promise.all([
@@ -1106,9 +1190,13 @@ export class InquiryService {
     // LINE の相手の問い合わせは、LINE で返す（第33.6.2節）
     const lineUserId = await store.lineUserIdOf(who.tenantId, inquiryId);
     if (lineUserId) return this.draftLineReply(who, inquiry, lineUserId, instruction);
-    if (!tenant.inquiries.mailbox) return { error: '窓口のアカウントをつないでいないため、返事を送れません。管理者に頼んでください（電話やいつものメールで返事をしてください）' };
     const events = await store.events(who.tenantId, inquiryId);
-    const lastMail = [...events].reverse().find((e) => e.mail && e.direction === 'in') ?? null;
+    // 利用者の受信トレイに届いたものは、本人が自分のメールの画面から返す（第9.5.1.1.4節 ①、Q-738）
+    const by = replyInbox(events);
+    if (by?.userId === who.userId) return { error: 'これはあなたのメールに届いたものです。メールの画面から返事をしてください' };
+    if (by) return { error: `これは${(await this.names(who.tenantId)).get(by.userId) ?? 'ほかの人'}さんのメールに届いたものです。返事は、本人がメールの画面から送ります` };
+    if (!tenant.inquiries.mailbox) return { error: '窓口のアカウントをつないでいないため、返事を送れません。管理者に頼んでください（電話やいつものメールで返事をしてください）' };
+    const lastMail = [...events].reverse().find((e) => e.mail && !e.inbox && e.direction === 'in') ?? null;
     let original: MailItem | null = null;
     let sendAs: string[] = [tenant.inquiries.mailbox.email];
     try {

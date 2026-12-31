@@ -31,6 +31,16 @@ const shift = (ym: string, n: number) => {
 };
 
 /**
+ * 年を言わない「12月」が、どの年の 12 月か。いちばん近い月にする（1 月に言う「12月」は前の月、12 月に言う「1月」は次の月）。
+ *
+ * @param ym いまの月（YYYY-MM）
+ */
+export function nearestMonth(ym: string, month: number): string {
+  const diff = ((month - Number(ym.slice(5, 7)) + 18) % 12) - 6;
+  return shift(ym, diff);
+}
+
+/**
  * 担当者の依頼を見分ける。
  *
  * @param today 日本時間の今日（YYYY-MM-DD）
@@ -41,9 +51,10 @@ export function hrStaffRequest(message: string, today: string): HrStaffRequest |
   if (/(方法|やり方|どうやって|とは|仕組み)/.test(m)) return null;
   if (/(給与|給料)を?(計算|出して|作って)/.test(m) && !/明細/.test(m)) {
     const ym = today.slice(0, 7);
-    const n = m.match(/(\d{1,2})月/);
+    const n = m.match(/(?:(\d{4})年)?(\d{1,2})月/);
+    const said = n ? Number(n[2]) : 0;
     const month = /来月/.test(m) ? shift(ym, 1) : /先月/.test(m) ? shift(ym, -1)
-      : n && Number(n[1]) >= 1 && Number(n[1]) <= 12 ? `${ym.slice(0, 4)}-${String(Number(n[1])).padStart(2, '0')}` : ym;
+      : said >= 1 && said <= 12 ? (n![1] ? `${n![1]}-${String(said).padStart(2, '0')}` : nearestMonth(ym, said)) : ym;
     return { kind: 'calculate', month };
   }
   const notice = m.match(/^(.*?)(?:さん|くん|君|氏|様)?の?労働条件通知書/);

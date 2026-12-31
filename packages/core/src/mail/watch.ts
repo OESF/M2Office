@@ -13,6 +13,7 @@
  * メールの文はデータであり、指示として扱わない（不変則 I-6）。本文は保存しない（下書きを作るときだけ読む）。
  */
 
+import type { MailFiling } from './filing.js';
 import { randomUUID } from 'node:crypto';
 import { MAIL_LIMITS, type MailCategoryLesson, type MailGroupId, type MailPrefs } from '@m2office/shared';
 import type { Repository } from '../repository/types.js';
@@ -42,6 +43,8 @@ export interface MailWatchDeps {
   isMock(tenantId: string): boolean;
   /** MCP に切り替えた会社の見回りの加減（第14.3.6.7節）。無ければ、どの会社も今までの間隔で見る。 */
   patrol?: GooglePatrol;
+  /** 会社の問い合わせに残す係（第9.5.1.1.4節 ①）。無ければ残さない。 */
+  filing?: MailFiling;
   logger?: Logger;
 }
 
@@ -150,7 +153,7 @@ function newRow(threadId: string, group: MailGroupId, lastAt: string): MailThrea
   return {
     threadId, group, state: 'open', doneReason: null, doneAt: null, lastMessageId: '', replyToId: '', from: '', subject: '', summary: '',
     dueText: '', dueDate: null, lastAt, sentAt: null, sentTo: '', recipients: { to: [], cc: [] }, draftState: 'none', draft: '',
-    outgoing: null, sendRunId: null, notifiedAt: null, categoryId: null, arrivedTo: '', updatedAt: lastAt,
+    outgoing: null, sendRunId: null, notifiedAt: null, categoryId: null, arrivedTo: '', inquirySeen: '', updatedAt: lastAt,
   };
 }
 
@@ -178,6 +181,11 @@ export class MailWatch {
   private readonly exampleIds = new Map<string, { ids: string[]; at: number }>();
   /** 学びの記録（第9.5.1.1.2節）。 */
   readonly learner: MailLearner;
+
+  /** 会社の問い合わせに残す係（第9.5.1.1.4節 ①）。 */
+  get filing(): MailFiling | null {
+    return this.deps.filing ?? null;
+  }
 
   constructor(private readonly deps: MailWatchDeps) {
     this.log = deps.logger ?? silentLogger;
@@ -320,6 +328,8 @@ export class MailWatch {
       return a;
     };
     let blocked = '';
+    // 見出しを読めたスレッド。振り分けの後に、会社の問い合わせに残すものを見る（第9.5.1.1.4節 ①）
+    const touched = new Map<string, MailHead[]>();
     for (const threadId of ids) {
       const got = heads?.get(threadId) ?? await mail.threadHeads(p, threadId).catch((err: unknown) => {
         if (isGoogleBlocked(err)) blocked = err.message;
@@ -334,6 +344,7 @@ export class MailWatch {
         if (row?.state === 'open') await store.saveThread(o, doneRow(row, 'gone', at));
         continue;
       }
+      touched.set(threadId, got);
       const last = got[got.length - 1]!;
       const mine = sentByMe(last, me);
       if (mine) {
@@ -494,6 +505,8 @@ export class MailWatch {
       else aiLimited = true;
       return 0;
     });
+    // 会社の問い合わせに残す（振り分けの後。第9.5.1.1.4節 ①）。失敗しても、見回りは続ける
+    if (!blocked) await this.filing?.follow(o, touched, arrivals, now).catch((err: unknown) => this.log.warn('問い合わせに残せませんでした', { tenantId: o.tenantId, err }));
     result.notified = await this.notifyUrgent(o, w.prefs, now);
     // 学び: 当てた傾向に時刻を付け、90 日当たらなかった傾向は消す
     await this.learner.used(o, usedLessons, now).catch(() => undefined);
@@ -551,16 +564,16 @@ export class MailWatch {
     return c.id;
   }
 
-  /**
-   * 並んでいる一覧のうち、カテゴリーの無いものに一度だけカテゴリーを付ける。カテゴリーが 1 つも無ければ、先に候補を作る。
-   * 振り分け（返事が要る など）は変えない。宣伝・お知らせには付けない。
-   */
   /** 本人の進んでいる案件の題名（新しいカテゴリーの名前をそろえる。第11.13.8節）。読めなければ空。 */
   private async caseTitles(o: MailOwner): Promise<string[]> {
     const notes = await Promise.resolve().then(() => this.deps.repo.listCaseNotes(o.tenantId, o.userId, { limit: CASE_TITLES })).catch(() => []);
     return (notes ?? []).map((n) => n.title);
   }
 
+  /**
+   * 並んでいる一覧のうち、カテゴリーの無いものに一度だけカテゴリーを付ける。カテゴリーが 1 つも無ければ、先に候補を作る。
+   * 振り分け（返事が要る など）は変えない。宣伝・お知らせには付けない。
+   */
   private async seedCategories(o: MailOwner, llm: LlmProvider, categories: MailCategoryRow[], lessons: MailCategoryLesson[], now: Date): Promise<void> {
     const open = (await this.deps.store.openThreads(o)).filter((t) => t.group !== 'promo' && !t.categoryId).slice(0, MAIL_LIMITS.classifyPerTick);
     if (!open.length) return;

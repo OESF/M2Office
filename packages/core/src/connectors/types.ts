@@ -116,6 +116,8 @@ export interface MailHead {
 
 export interface MailMessage extends MailSummary {
   body: string;
+  /** `Reply-To` の値。Google グループは差出人をグループの名前に書き換えることがあり、そのときの本当の差出人はここにある。無ければ省く。返さない接続口（MCP）もある。 */
+  replyTo?: string;
   /** HTML の本文（`thread` に `html: true` を渡し、HTML の部分があるときだけ。外から届いたままなので、画面に出す前に動くものを外す）。 */
   html?: string;
   /**

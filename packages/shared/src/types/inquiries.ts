@@ -70,6 +70,11 @@ export interface InquiryEvent {
   createdByName: string;
   /** 窓口のアカウントのメールなら、元のメールの参照と、どの宛先（別名）に届いたか。本文は持たない（開いたときに読む）。 */
   mail: { messageId: string; threadId: string; to: string } | null;
+  /**
+   * 窓口のアカウントではなく、利用者の受信トレイに届いたメールなら、その人（第9.5.1.1.4節 ①）。
+   * メールを開けるのは本人だけなので、本人でない人に返すときは `mail` を `null` にする
+   */
+  inbox?: { userId: string; name: string; mine: boolean } | null;
 }
 
 /** 問い合わせ 1 件。 */
@@ -132,6 +137,11 @@ export interface InquiryDetail {
   tasks: InquiryTask[];
   /** 返事（新しい順）。 */
   replies: InquiryReply[];
+  /**
+   * 最後に届いたものが利用者の受信トレイのメールなら、返事をする人（第9.5.1.1.4節 ①）。`threadId` は本人にだけ返す（メールの画面を開くため）。
+   * 窓口のアカウントから返せるもの・Google を切断してたどれなくなったものは `null`
+   */
+  replyBy: { name: string; mine: boolean; threadId: string | null } | null;
 }
 
 /** 窓口のアカウントのメールのうち、問い合わせでないと見分けたもの（第33.6節「問い合わせにしないもの」）。 */

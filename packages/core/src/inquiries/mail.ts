@@ -108,19 +108,30 @@ function mailPrompt(m: MailItem, today: Today, address: string, recent: InquiryR
  * @remarks 推論が使えない・答えが読めないときは {@link guessMail}。メールマガジンの見出しがあるものは、推論が問い合わせとしても問い合わせにしない
  */
 export async function readMail(llm: LlmProvider | null, m: MailItem, today: Today, address: string, force = false, recent: InquiryRecent | null = null): Promise<MailReading> {
+  const r = await readMailByAi(llm, m, today, address, recent) ?? guessMail(m, today);
+  return force ? { ...r, isInquiry: true, reason: '' } : r;
+}
+
+/**
+ * AI が読んだときだけ結果を返す。本人の受信トレイのメールを見分けるのに使う（第9.5.1.1.4節 ①）。
+ *
+ * @returns 推論が使えない・答えが読めないなら `null`。決まった言葉では見分けない（問い合わせでないメールの要約を、会社に見せないため）
+ * @remarks 開発の環境と自動テストの見本の推論では、{@link guessMail} の結果を返す
+ */
+export async function readMailByAi(llm: LlmProvider | null, m: MailItem, today: Today, address: string, recent: InquiryRecent | null = null): Promise<MailReading | null> {
   const guess = guessMail(m, today);
-  const done = (r: MailReading) => (force ? { ...r, isInquiry: true, reason: '' } : r);
-  if (!llm || llm.name === 'stub' || llm.name === 'unconfigured') return done(guess);
+  if (!llm || llm.name === 'unconfigured') return null;
+  if (llm.name === 'stub') return guess;
   try {
     const res = await llm.complete({ tier: 'fast', messages: [{ role: 'user', content: mailPrompt(m, today, address, recent) }] });
     const v = JSON.parse(jsonPart(res.text) ?? 'null') as Record<string, unknown> | null;
-    if (!v) return done(guess);
+    if (!v) return null;
     const from = (v['from'] ?? {}) as Record<string, unknown>;
     const task = v['task'] as Record<string, unknown> | null;
     const summary = stripSensitive(s(v['summary'], 400));
     const channel = v['channel'] === 'form' ? 'form' : 'mail';
     const what = task ? stripSensitive(s(task['what'], 120)).text : '';
-    return done({
+    return {
       isInquiry: v['isInquiry'] === true && !m.bulk,
       reason: v['isInquiry'] === true && m.bulk ? 'メールマガジン・一斉の配信' : s(v['reason'], 60) || (v['isInquiry'] === true ? '' : '問い合わせではない'),
       channel,
@@ -135,9 +146,9 @@ export async function readMail(llm: LlmProvider | null, m: MailItem, today: Toda
       task: what ? { what, due: task && DATE.test(s(task['due'])) ? s(task['due']) : null } : { what: '返事をする', due: null },
       sensitive: v['sensitive'] === true || summary.removed || hasSensitive(m.body),
       reading: readingOf(v),
-    });
+    };
   } catch {
-    return done(guess);
+    return null;
   }
 }
 

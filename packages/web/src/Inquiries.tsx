@@ -61,12 +61,14 @@ function recordedText(r: Extract<InquiryRecorded, { kind: string }>): string {
  * @param onOpen 問い合わせを開く・一覧に戻る（`null`）
  * @param onContact 名刺管理の連絡先を開く
  */
-export function Inquiries({ inquiryId, onOpen, onContact, changeKey = '', onColumn, admin = false, members = false, onMember }: {
+export function Inquiries({ inquiryId, onOpen, onContact, changeKey = '', onColumn, admin = false, members = false, onMember, onMail }: {
   inquiryId: string | null;
   /** 会員とポイントを使えるか（同じ人の会員とポイントを出す。第40.8節）。 */
   members?: boolean;
   /** 会員を開く。 */
   onMember?: (memberId: string) => void;
+  /** 自分のメールの画面で、1 件を開く（返事をするため）。 */
+  onMail?: (threadId: string) => void;
   /** 会社の管理者か（本人から求められたときのまとめての削除を出す。第33.21節）。 */
   admin?: boolean;
   onOpen: (inquiryId: string | null) => void;
@@ -80,7 +82,7 @@ export function Inquiries({ inquiryId, onOpen, onContact, changeKey = '', onColu
   // サイトのチャットを始めた会社には「チャット」のタブを出す（第51.7.2節）
   const chatStarted = useSiteChatStarted();
   if (inquiryId && inquiryId !== SITE_CHAT_TAB) {
-    return <InquiryView key={inquiryId} id={inquiryId} onBack={() => onOpen(null)} onContact={onContact} onOpen={(id) => onOpen(id)} changeKey={changeKey} admin={admin} members={members} {...(onMember ? { onMember } : {})} />;
+    return <InquiryView key={inquiryId} id={inquiryId} onBack={() => onOpen(null)} onContact={onContact} onOpen={(id) => onOpen(id)} changeKey={changeKey} admin={admin} members={members} {...(onMember ? { onMember } : {})} {...(onMail ? { onMail } : {})} />;
   }
   const chat = inquiryId === SITE_CHAT_TAB;
   return (
@@ -229,9 +231,9 @@ function InquiryList({ onOpen, changeKey, onColumn }: { onOpen: (id: string) => 
 }
 
 /** 1 件の問い合わせ。 */
-function InquiryView({ id, onBack, onContact, onOpen, changeKey, admin, members, onMember }: {
+function InquiryView({ id, onBack, onContact, onOpen, changeKey, admin, members, onMember, onMail }: {
   id: string; onBack: () => void; onContact: (contactId: string) => void; onOpen: (id: string) => void; changeKey: string; admin: boolean;
-  members: boolean; onMember?: (memberId: string) => void;
+  members: boolean; onMember?: (memberId: string) => void; onMail?: (threadId: string) => void;
 }) {
   const [d, setD] = useState<InquiryDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -357,6 +359,7 @@ function InquiryView({ id, onBack, onContact, onOpen, changeKey, admin, members,
             <div>{e.summary}</div>
             {e.body && e.body !== e.summary && <details><summary className="small">書いた文</summary><p className="small">{e.body}</p></details>}
             {e.mail && <MailBody eventId={e.id} />}
+            {e.inbox && !e.inbox.mine && e.direction === 'in' && <p className="small muted">{e.inbox.name || 'ほかの人'}さんのメールに届きました</p>}
           </li>
         ))}
       </ol>
@@ -370,7 +373,7 @@ function InquiryView({ id, onBack, onContact, onOpen, changeKey, admin, members,
           onClick={() => void act(async () => { const r = await api.inquiries.append(i.id, more.trim()); setMore(''); return r; }, '足しました', '足せませんでした')}>続きを追加</button>
       </div>
 
-      <Replies inquiryId={i.id} replies={d.replies} onChanged={load} />
+      <Replies inquiryId={i.id} replies={d.replies} by={d.replyBy} {...(onMail ? { onMail } : {})} onChanged={load} />
 
       <div className="row inquiries-danger">
         <button className="btn ghost small danger" disabled={busy}
@@ -410,7 +413,7 @@ export function ContactInquiries({ contactId, onOpen }: { contactId: string; onO
   );
 }
 
-/** 会話の履歴のメールの中身を、開いたときだけ窓口のアカウントから読む（本文は M2Office に写していない）。 */
+/** 会話の履歴のメールの中身を、開いたときだけ窓口のアカウント（自分のメールに届いたものなら自分の Gmail）から読む（本文は M2Office に写していない）。 */
 function MailBody({ eventId }: { eventId: string }) {
   const [mail, setMail] = useState<{ from: string; subject: string; date: string; body: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -436,7 +439,11 @@ function MailBody({ eventId }: { eventId: string }) {
 }
 
 /** 返事（第33.18節）。下書きを書いてもらい、直して「承認へ進む」。承認の後に窓口のアカウントから送る。 */
-function Replies({ inquiryId, replies, onChanged }: { inquiryId: string; replies: InquiryReply[]; onChanged: () => void }) {
+function Replies({ inquiryId, replies, by, onMail, onChanged }: {
+  inquiryId: string; replies: InquiryReply[];
+  /** 利用者の受信トレイに届いたもの（第9.5.1.1.4節 ①）。返事は本人が自分のメールの画面から送る。 */
+  by: InquiryDetail['replyBy']; onMail?: (threadId: string) => void; onChanged: () => void;
+}) {
   const draft = replies.find((r) => r.status === 'draft') ?? null;
   const [edit, setEdit] = useState<{ to: string; subject: string; body: string } | null>(draft ? { to: draft.to, subject: draft.subject, body: draft.body } : null);
   const [instruction, setInstruction] = useState('');
@@ -451,14 +458,18 @@ function Replies({ inquiryId, replies, onChanged }: { inquiryId: string; replies
   return (
     <div className="inquiries-replies">
       <h3>返事</h3>
-      <div className="row">
+      {by ? (
+        <p>{by.mine
+          ? by.threadId && onMail ? <button className="btn ghost small" onClick={() => onMail(by.threadId!)}>メールの画面で返事をする</button> : 'あなたのメールに届きました'
+          : `${by.name || 'ほかの人'}さんのメールに届きました`}</p>
+      ) : <div className="row">
         <input value={instruction} maxLength={200} aria-label="書き方の頼み" placeholder="書き方の頼み（もっと丁寧に・来週伺えると伝える など）" onChange={(e) => setInstruction(e.target.value)} />
         <button className="btn ghost small" disabled={busy} onClick={() => void run(() => api.inquiries.draftReply(inquiryId, instruction.trim()).then(() => setInstruction('')), draft ? '書き直しました' : '下書きを書きました', '下書きを書けませんでした')}>
           {busy ? <Busy>書いています…</Busy> : draft ? '下書きを書き直す' : '返事の下書き'}
         </button>
         <NoteText note={note} />
-      </div>
-      {draft && edit && (
+      </div>}
+      {!by && draft && edit && (
         <div className="inquiries-reply-edit">
           {draft.channel === 'line'
             ? <label>宛先<input value="この問い合わせの LINE の相手" disabled /></label>

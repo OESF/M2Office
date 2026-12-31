@@ -326,7 +326,7 @@ export const NOT_EXPORTED: Readonly<Record<string, string>> = {
     'chat_last_mentions', 'chat_pending_replies', 'chat_window_bindings', 'company_rule_reviews', 'competitor_jobs', 'connection_health', 'crm_consents', 'crm_forgotten', 'crm_imports', 'crm_import_items', 'decision_issue_states', 'decision_shares',
     'delivery_recipients', 'delivery_state', 'delivery_stops', 'disabled_connector_tools', 'exp_state', 'ext_app_events', 'ext_app_refs', 'ext_app_usage', 'extension_field_removals', 'extension_record_changes',
     'extension_removals', 'extension_rule_firings', 'extension_tidied', 'extension_use_days', 'form_entrance_log', 'google_api_gaps', 'google_api_usage', 'google_contact_prefs', 'google_mcp_usage',
-    'help_misses', 'help_ratings', 'hr_alerts', 'hr_calendar_alerts', 'inquiry_line_events', 'inquiry_mail_cursors', 'inquiry_mail_messages', 'inventory_app_receipts', 'law_notices', 'learning_weeks',
+    'help_misses', 'help_ratings', 'hr_alerts', 'hr_calendar_alerts', 'inquiry_line_events', 'inquiry_mail_cursors', 'inquiry_mail_messages', 'inquiry_inboxes', 'inventory_app_receipts', 'law_notices', 'learning_weeks',
     'library_mail_watch', 'library_owner_state', 'library_shares', 'library_thread_watch', 'library_tombstones', 'lookup_deliveries', 'mail_entrance_log', 'mail_learning_weeks', 'mail_signature_cursors',
     'mail_watch', 'mail_window_names', 'memory_candidates', 'notifications', 'project_alerts', 'project_asks', 'project_calendar_prefs', 'project_partner_mails', 'reception_device_presence',
     'reception_voice_days', 'report_export_folders', 'report_export_prefs', 'sales_closing_runs', 'sales_mail_cursors', 'sales_mail_seen', 'sales_watch_runs', 'secretary_reroutes', 'security_suppressions',

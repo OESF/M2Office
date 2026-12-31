@@ -37,6 +37,10 @@ const CLEAR_IDS = [
   `update reservations set calendar_event_id = null where tenant_id = $1 and user_id = $2 and calendar_event_id is not null`,
   `update inquiry_tasks set event_id = null where tenant_id = $1 and assignee = $2 and event_id is not null`,
   `delete from sales_mail_seen where tenant_id = $1 and user_id = $2`,
+  // 本人の受信トレイから会社の問い合わせに残した分（第9.5.1.1.4節 ①）。要約は残し、メールをたどる番号だけを消す。残す頼みも終わる
+  `update inquiry_events set mail_message_id = null, mail_thread_id = null where tenant_id = $1 and mail_user_id = $2 and mail_message_id is not null`,
+  `delete from inquiry_mail_messages where tenant_id = $1 and mail_user_id = $2`,
+  `delete from inquiry_inboxes where tenant_id = $1 and user_id = $2`,
 ];
 
 /** PostgreSQL の置き場から消す。1 つの取引で行い、途中で失敗したらどれも消さない。 */

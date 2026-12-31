@@ -19,7 +19,7 @@ const NOW = new Date('2027-01-05T01:00:00Z');
 const row = (threadId: string, over: Partial<MailThreadRow> = {}): MailThreadRow => ({
   threadId, group: 'reply', state: 'open', doneReason: null, doneAt: null, lastMessageId: threadId, replyToId: threadId, from: '佐藤 <sato@example.com>', subject: `件名 ${threadId}`,
   summary: '一言', dueText: '', dueDate: null, lastAt: '2027-01-04T00:00:00Z', sentAt: null, sentTo: '', recipients: { to: [], cc: [] }, draftState: 'none', draft: '', categoryId: null,
-  outgoing: null, sendRunId: null, arrivedTo: '', ...over,
+  outgoing: null, sendRunId: null, arrivedTo: '', inquirySeen: '', ...over,
 } as unknown as MailThreadRow);
 
 test('ラベル: 本人が作ったものだけを選ぶ。種類を返さないつなぎでは、ID の形で見分ける', () => {
