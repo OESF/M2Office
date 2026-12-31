@@ -7,13 +7,14 @@
  */
 
 import { randomUUID } from 'node:crypto';
+import { Readable } from 'node:stream';
 import { Hono, type Context } from 'hono';
 import { maskClientId,
   agentDisplayName,
   isValidInvoiceNumber, parsePresentationId, findSlideDesign, isCompanySlideDesign, COMPANY_SLIDE_DESIGN_ID, type AutomationPolicy, type CompanyInfo, type Role, type SlideTemplate, type TenantSettings,
   type AuditEvent, type User, type WritingStyle, DEFAULT_AI_PER_USER_SHARE, DEFAULT_QUOTE_STYLE, JOB_ORIGIN_LABELS, RUN_STATUSES, type JobOrigin, type RunStatus,
 } from '@m2office/shared';
-import { cleanUpSuspended, semanticSearchEnabled,
+import { cleanUpSuspended, exportKnowledge, semanticSearchEnabled,
   checkEffectWorks, effectWorkOf, GOOGLE_DATA_RETENTION_DAYS, KNOWLEDGE_MAX_CHARS,
   adminCallsOf, runRecordsSince, describeRule, scheduleBlocker, scheduleChecks, stepLabel, toolGoogleScopes, type AuditQuery, jstMonth, purposeLabel,
   detectKind, readQuoteSample, MAX_FILE_BYTES, serviceReport, monthRange,
@@ -550,6 +551,20 @@ export function adminRoute(deps: AppDeps) {
     const consolidated = last[0] ? { at: last[0].occurredAt, detail: last[0].detail } : null;
     // 意味での検索の準備（第11.7.6.1節）。データベースに pgvector が無い・意味での検索を切っているときは出さない
     return c.json({ items, compartments, consolidated, semantic: embed?.available && semanticSearchEnabled() ? { ready: embed.ready, total: embed.total } : null });
+  });
+
+  /**
+   * 会社の知識を ZIP で書き出す（第11.14.2節）。書き出す人が入っている権限区画のものだけを入れ、監査ログには件数だけを残す。
+   */
+  app.get('/knowledge/export', async (c) => {
+    const { tenant, user } = c.get('ctx');
+    const { name, counts, body } = await exportKnowledge(deps.repo, tenant.id, await deps.repo.listUserCompartments(tenant.id, user.id), new Date());
+    await audit(deps, tenant.id, user.id, 'knowledge.export', 'knowledge', '', { ...counts });
+    const source = Readable.from(body, { objectMode: false });
+    source.on('error', (err) => deps.log.error('会社の知識の書き出しが途中で止まりました', { tenantId: tenant.id, err }));
+    return new Response(Readable.toWeb(source) as unknown as ReadableStream, {
+      headers: { 'Content-Type': 'application/zip', 'Content-Disposition': `attachment; filename="${name}"`, 'Cache-Control': 'no-store' },
+    });
   });
 
   /** 秘書が答えられなかった問い（第11.13.6節）。同じ問いをまとめ、回数・最後に聞かれた日・答えが入ったか。誰が聞いたかは返さない。 */

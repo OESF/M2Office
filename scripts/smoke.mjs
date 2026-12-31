@@ -11133,5 +11133,51 @@ else {
   }
 }
 
+console.log('\n■ 165. 会社の知識の書き出し（OKF の形の ZIP。本人が入っている権限区画のものだけ。第11.14.2節、ADR-0237）');
+{
+  const { default: pg } = await import('pg');
+  const { default: JSZip } = await import('jszip');
+  const owner = new pg.Client({ connectionString: process.env.MIGRATION_DATABASE_URL ?? 'postgres://m2office:m2office@localhost:3105/m2office' });
+  await owner.connect();
+  const tag = `書き出し${Date.now().toString(36)}`;
+  const at = (await owner.query('select now() as t')).rows[0].t;
+  const area = `smoke-x${Date.now().toString(36)}`;
+  const made = [];
+  let areaId = null;
+  const add = async (title, extra = {}) => { const r = await call('a', '/v1/admin/knowledge', { method: 'POST', body: JSON.stringify({ title: `${tag}${title}`, body: `${tag}${title}の本文`, ...extra }) }); made.push(r.body?.id); return r.body?.id; };
+  const take = async (tenant = 'a', who = 'admin') => {
+    const res = await fetch(`${API}/v1/admin/knowledge/export`, { headers: { 'x-tenant': tenant, 'x-user': `${who}@${tenant === 'a' ? 'alpha' : 'beta'}.example.jp` } });
+    if (res.status !== 200) return { status: res.status, all: '', files: {} };
+    const zip = await JSZip.loadAsync(new Uint8Array(await res.arrayBuffer()));
+    const files = {};
+    for (const [path, f] of Object.entries(zip.files)) if (!f.dir) files[path] = await f.async('string');
+    return { status: 200, type: res.headers.get('content-type'), files, all: JSON.stringify(files) };
+  };
+  try {
+    const comp = await call('a', '/v1/admin/compartments', { method: 'POST', body: JSON.stringify({ name: area, description: '確認用' }) });
+    areaId = comp.body?.id;
+    const open = await add('就業規則');
+    await call('a', `/v1/admin/knowledge/${open}`, { method: 'PUT', body: JSON.stringify({ title: `${tag}就業規則`, body: `${tag}改定した本文` }) });
+    await add('秘密の決まり', { compartment: area });
+    const [mine, member, other] = await Promise.all([take(), take('a', 'member'), take('b')]);
+    const text = (part) => Object.entries(mine.files).find(([, t]) => t.includes(part))?.[1] ?? '';
+    mine.status === 200 && mine.type === 'application/zip' && /okf_version: "0.2"/.test(mine.files['index.md'] ?? '') && mine.files['index.md'].includes(`${tag}就業規則`)
+      && /status: "stable"/.test(text(`${tag}改定した本文`)) && /status: "deprecated"/.test(text(`${tag}就業規則の本文`))
+      ? ok('会社の知識を、一覧つきの ZIP で書き出せる。前の版は、使っていない印を付けて入れる') : ng('書き出しが合わない', JSON.stringify({ status: mine.status, files: Object.keys(mine.files) }).slice(0, 700));
+    !mine.all.includes('秘密の決まり') && !mine.all.includes(area) && /入れていないもの: \d+ 件/.test(mine.files['index.md'] ?? '') && member.status === 403 && other.status === 200 && !other.all.includes(tag)
+      ? ok('入っていない権限区画のものは件数だけを書く。管理者でない人は書き出せず、ほかの会社のものは入らない')
+      : ng('見えてはいけないものが入っている', JSON.stringify({ member: member.status, other: other.status, index: mine.files['index.md']?.slice(0, 300) }));
+    const { rows: audits } = await owner.query(`select detail from audit_events where tenant_id = 't-alpha' and action = 'knowledge.export' and occurred_at >= $1`, [at]);
+    audits.length === 1 && audits[0].detail.count === Object.keys(mine.files).length - 1 && audits[0].detail.hidden >= 1 && !JSON.stringify(audits).includes(tag)
+      ? ok('監査ログには件数だけを残す') : ng('監査ログが合わない', JSON.stringify(audits));
+  } catch (err) {
+    ng('会社の知識の書き出しの確認が途中で止まった', String(err?.stack ?? err));
+  } finally {
+    await owner.query(`delete from knowledge_items where tenant_id = 't-alpha' and id = any($1)`, [made.filter(Boolean)]).catch(() => undefined);
+    if (areaId) await owner.query(`delete from compartments where tenant_id = 't-alpha' and id = $1`, [areaId]).catch(() => undefined);
+    await owner.end();
+  }
+}
+
 console.log('');
 console.log(process.exitCode ? '\x1b[31m一部の確認に失敗しました\x1b[0m' : '\x1b[32mすべての確認を通過しました\x1b[0m');

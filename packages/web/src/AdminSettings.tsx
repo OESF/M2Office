@@ -919,7 +919,13 @@ function KnowledgeItems({ page }: { page: string }) {
     <>
       <PageTitle trail={['知識', KNOWLEDGE_TITLES[page] ?? KNOWLEDGE_TITLES['rules']!]} help={KNOWLEDGE_HELP[page] ?? KNOWLEDGE_HELP['rules']} />
       {/* 決まりづくり（第63.12節）。登録したものの一覧の上に置く */}
-      {isRule && <CompanyRules onChanged={load} after={<h3>登録した決まり</h3>} />}
+      {isRule && <CompanyRules onChanged={load} after={(
+        <div className="row">
+          <h3 className="grow">登録した決まり</h3>
+          {/* 議事録と秘書が学んだことも入るので、「まとめて」と書く（第11.14.2節） */}
+          <button className="btn ghost small" disabled={saver.busy} onClick={() => void saver.run(() => api.admin.exportKnowledge(), 'ダウンロードしました')}>知識をまとめて書き出す</button>
+        </div>
+      )} />}
       {/* 意味での検索の準備（第11.7.6.1節）。作り終えるまでの節も、言葉では見つかる */}
       {isRule && semantic && semantic.total > 0 && <p className="muted small">意味での検索の準備: {semantic.ready} / {semantic.total} 節</p>}
       {category === 'learned' && consolidated && (

@@ -101,6 +101,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   'user.invite': '利用者を招待した',
   'user.invite_refused': '窓口のアカウントを利用者として招待しようとしたので断った',
   'user.update': '利用者の役割・状態を変えた',
+  'knowledge.export': '会社の知識を書き出した',
   'user.auto-disable': '退職した人の利用を止めた',
   'user.personal-purge': '止めた人の記憶と会話を消した',
   'group.create': 'グループを作った',

@@ -4278,6 +4278,12 @@ export const api = {
       /** 意味での検索の準備（埋め込みを作り終えた節の数。仕様書 第11.7.6.1節）。使えないデータベースでは `null`。 */
       semantic: { ready: number; total: number } | null;
     }>('/admin/knowledge'),
+    /** 会社の知識を ZIP でダウンロードする（仕様書 第11.14.2節）。 */
+    exportKnowledge: async () => {
+      const blob = await fetchBlob('/admin/knowledge/export');
+      if (!blob) throw new ApiError('書き出せませんでした', 502);
+      saveBlob(blob, `knowledge-${new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10)}.zip`);
+    },
     /** 登録・直す。社内規程は版を残し、施行日（`effectiveFrom`）が先なら施行日まで前の版で答える（仕様書 第11.11.2節）。 */
     saveKnowledge: (id: string | 'new', item: { title: string; body: string; source: string; compartment: string | null; effectiveFrom?: string | null }) =>
       call<{ id: string; sections: KnowledgeSectionView[]; version?: number; applied?: boolean }>(`/admin/knowledge/${id}`, { method: 'PUT', body: JSON.stringify(item) }),

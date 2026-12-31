@@ -21,12 +21,13 @@ import { ConnectorUnavailableError, type DriveConnector } from '../connectors/ty
 import type { GooglePatrol } from '../google/agent/patrol.js';
 import type { Logger } from '../log/logger.js';
 import type { Repository } from '../repository/types.js';
+import { OKF_VERSION, okfFileBase, okfFrontMatter, okfLink, okfText } from '../okf.js';
 import { LIBRARY_OKF_FOLDER, type LibraryService } from './service.js';
 import { libraryLinkReason, type LibraryLink } from './links.js';
 import { libraryTagKey, libraryVersionKey, type LibraryOwnerStateRow, type LibraryStore, type LibraryViewer } from './store.js';
 
 /** OKF の版（最上位の `index.md` に書く）。 */
-export const LIBRARY_OKF_VERSION = '0.2';
+export const LIBRARY_OKF_VERSION = OKF_VERSION;
 /** 整理した M2Office を表す OKF の書き手（モデル名は書かない。第44.16節）。 */
 const OKF_GENERATED_BY = 'process:m2office-library';
 /** 書き出す文書に並べる関連する資料の数。 */
@@ -54,25 +55,10 @@ const VIEWS_OVERLAP_MS = 86_400_000;
 const VIEWS_LIMIT = 5000;
 
 /**
- * 頭書き（YAML）を `---` で囲む。
- *
- * @remarks
- * Google ドライブの表示などは頭書きを Markdown の段落として描き、行を 1 つにつなげて読みにくくする。
- * そこで各行の終わりに空白 2 つ（Markdown の改行。YAML では意味を持たない）を置き、閉じの `---` の前に空行を入れる
- * （空行が無いと、すぐ上の行が `---` で大きな見出しになる）。
- */
-function frontMatter(lines: string[]): string[] {
-  return ['---', ...lines.map((l) => `${l}  `), '', '---'];
-}
-
-/** YAML の文字（JSON の文字は YAML の二重引用符の文字として読める）。 */
-const q = (s: string) => JSON.stringify(s);
-
-/**
  * 資料 1 つのファイル名。題名と資料の ID の一部（予約の名前 `index.md`・`log.md` にならない）。
  */
 export function libraryOkfFileName(item: Pick<LibraryItem, 'id' | 'title' | 'originalName'>): string {
-  const base = libraryTitleOf(item).replace(/[\u0000-\u001f\\/:*?"<>|#[\]^]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60) || '資料';
+  const base = okfFileBase(libraryTitleOf(item), '資料');
   return `${base} (${item.id.replace(/^lib-/, '').slice(0, 8)}).md`;
 }
 
@@ -104,7 +90,7 @@ export function libraryOkfTags(item: Pick<LibraryItem, 'tags'>): string[] {
 }
 
 /** 相対のリンクの行き先（Markdown のリンクが「(」「)」で切れないよう、それも符号にする）。 */
-export const libraryOkfLink = (fileName: string) => encodeURI(fileName).replace(/\(/g, '%28').replace(/\)/g, '%29');
+export const libraryOkfLink = okfLink;
 
 /** 文書に並べる関連する資料。 */
 export interface LibraryOkfRelated {
@@ -127,22 +113,22 @@ export function libraryOkfDocument(item: LibraryItem, related: LibraryOkfRelated
   const tags = libraryOkfTags(item);
   const keywords = [...new Set(item.keywords.map((k) => k.trim()).filter(Boolean))].slice(0, 20);
   const verifiedAt = [item.verifiedAt, item.viewedAt ?? null, item.edited.length > 0 ? item.updatedAt : null].filter((x): x is string => !!x).sort().at(-1) ?? null;
-  const head = frontMatter([
-    `type: ${q(item.docType || '資料')}`,
-    `title: ${q(title)}`,
-    ...(item.summary ? [`description: ${q(item.summary)}`] : []),
-    ...(item.driveUrl ? [`resource: ${q(item.driveUrl)}`] : []),
-    ...(tags.length ? [`tags: [${tags.map(q).join(', ')}]`] : []),
-    ...(keywords.length ? [`keywords: [${keywords.map(q).join(', ')}]`] : []),
-    `generated: { by: ${q(OKF_GENERATED_BY)}, at: ${q(item.updatedAt)} }`,
-    ...(verifiedAt ? [`verified: { by: ${q('human:owner')}, at: ${q(verifiedAt)} }`] : []),
-    ...(newer ? [`status: ${q('deprecated')}`] : []),
+  const head = okfFrontMatter([
+    `type: ${okfText(item.docType || '資料')}`,
+    `title: ${okfText(title)}`,
+    ...(item.summary ? [`description: ${okfText(item.summary)}`] : []),
+    ...(item.driveUrl ? [`resource: ${okfText(item.driveUrl)}`] : []),
+    ...(tags.length ? [`tags: [${tags.map(okfText).join(', ')}]`] : []),
+    ...(keywords.length ? [`keywords: [${keywords.map(okfText).join(', ')}]`] : []),
+    `generated: { by: ${okfText(OKF_GENERATED_BY)}, at: ${okfText(item.updatedAt)} }`,
+    ...(verifiedAt ? [`verified: { by: ${okfText('human:owner')}, at: ${okfText(verifiedAt)} }`] : []),
+    ...(newer ? [`status: ${okfText('deprecated')}`] : []),
     ...(item.driveUrl ? [
       'sources:',
-      `  - id: ${q('original')}`,
-      `    resource: ${q(item.driveUrl)}`,
-      `    title: ${q(item.originalName)}`,
-      `    last_modified: ${q(item.receivedAt)}`,
+      `  - id: ${okfText('original')}`,
+      `    resource: ${okfText(item.driveUrl)}`,
+      `    title: ${okfText(item.originalName)}`,
+      `    last_modified: ${okfText(item.receivedAt)}`,
     ] : []),
   ]);
   const line = (label: string, value: string | null) => (value ? [`- ${label}: ${value}`] : []);
@@ -179,7 +165,7 @@ const indexLine = (i: LibraryItem, summary: boolean) =>
  * @remarks AI やノートの道具が、どのタグからでも資料をたどれるようにする。タグは正規化して同じものを 1 つにまとめ、最初に出た書き方で示す
  */
 export function libraryOkfIndex(items: LibraryItem[]): string {
-  const out = [...frontMatter([`okf_version: ${q(LIBRARY_OKF_VERSION)}`]), '# M2Office 資料', ''];
+  const out = [...okfFrontMatter([`okf_version: ${okfText(LIBRARY_OKF_VERSION)}`]), '# M2Office 資料', ''];
   const groups = new Map<string, { name: string; items: LibraryItem[] }>();
   for (const i of items) {
     for (const name of i.tags ?? []) {

@@ -47,7 +47,7 @@ const MIN = 60_000;
 const HOUR = 60 * MIN;
 
 /** 書き出し・持ち出しの操作。 */
-const EXPORT_ACTIONS = ['contact.export', 'inventory.export', 'hr.export', 'hr.books.export', 'audit.export', 'print.export'];
+const EXPORT_ACTIONS = ['contact.export', 'inventory.export', 'hr.export', 'hr.books.export', 'audit.export', 'print.export', 'knowledge.export'];
 /** 権限の変更の操作（頭）。 */
 const PERMISSION_PREFIXES = ['user.invite', 'user.update', 'settings.update', 'compartment.', 'group.', 'extension.install', 'extension.uninstall',
   'app.create', 'app.approve', 'app.rekey', 'app.resume', 'connection.'];
