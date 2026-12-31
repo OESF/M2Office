@@ -117,11 +117,12 @@ test('走らせ直し: 2 つの形の setup.sh は、設定のファイルを替
     // その段だけを、sudo を素通しにして動かす
     const dir = mkdtempSync(join(tmpdir(), 'm2o-keep-')); mkdirSync(join(dir, 'out'));
     writeFileSync(join(dir, 'm2office.env'), 'A=1\nGEOCODER_URL=http://127.0.0.1:3110/geocode\n'); writeFileSync(join(dir, 'out/m2office.env'), 'A=2\n');
-    const run = (env: string) => spawnSync('/bin/bash', ['-c', `set -euo pipefail
+    writeFileSync(join(dir, 'step.sh'), `set -euo pipefail
       sudo() { "$@"; }; info() { echo "$*"; }; die() { echo "$*" >&2; exit 1; }
       work=$1; ENV_FILE=$2; NODE_BIN=$3; SCRIPT_DIR=$4; KEEP_ENV=$4/keep-env.mjs; PATH=$(dirname "$3"):$PATH
       ${body.slice(from, to)}
-      echo 替える`, '_', dir, env, process.execPath, join(root, 'deploy/onsite')], { encoding: 'utf8', env: { ...process.env, LANG: 'ja_JP.UTF-8', LC_ALL: 'ja_JP.UTF-8' } });
+      echo 替える`);
+    const run = (env: string) => spawnSync('/bin/bash', [join(dir, 'step.sh'), dir, env, process.execPath, join(root, 'deploy/onsite')], { encoding: 'utf8', env: { ...process.env, LANG: 'ja_JP.UTF-8', LC_ALL: 'ja_JP.UTF-8' } });
     const ok = run(join(dir, 'm2office.env'));
     assert.equal(ok.stdout, '手で足した行を残しました: GEOCODER_URL\n替える\n', form + ok.stderr);
     assert.match(readFileSync(join(dir, 'out/m2office.env'), 'utf8'), /^A=2\n[^]*\nGEOCODER_URL=http:\/\/127\.0\.0\.1:3110\/geocode\n$/);

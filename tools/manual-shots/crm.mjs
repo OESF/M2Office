@@ -9,6 +9,7 @@
  *   SHOTS_URL で画面のアドレスを変えられる（既定 http://a.localhost:3104。`WEB_HTTPS=false WEB_PORT=3104 npm run dev -w packages/web`）
  */
 
+import { writeFileSync } from 'node:fs';
 import { KOMUTEN, ME, RELATIONS, deals, event, followup, followups, forecast, review, rows, stages } from './crm-sample.mjs';
 import { BASE, js, openShots } from './shots.mjs';
 
@@ -68,6 +69,21 @@ const type = (text) => `const el = document.querySelector('textarea[aria-label="
 /** 図に要らない部分（同じ会社・足す欄など）を外す。 */
 const trim = (sel) => `document.querySelectorAll(${js(sel)}).forEach((x) => x.remove());`;
 
+// ---- ほかの業務とのつながりの図 ----------------------------------------------------------------------
+
+/** 左（経緯が集まる元）・右（つながる先）に並べる業務と、その一言。 */
+const FROM = [['名刺管理', '名刺を交換した'], ['問い合わせの記録', '相談・注文・不満の声'], ['受付', '来社した'], ['秘書に話す・「書く」', '訪問・電話・約束'], ['メールと予定', '「残す」と答えた人の一言だけ'], ['会社の知識', '打ち合わせの議事録']];
+const TO = [['見積書・販売の書類と受注', '額と段階が進む'], ['契約書の管理', '更新の時期を知らせる'], ['プロジェクト管理', '受注から納品まで'], ['お知らせ・まとめてのメール', '案内の効果を数える'], ['競合の分析', 'ぶつかっている会社の動き'], ['意思決定支援・会計', '売上の見込みを材料に']];
+/** 図の HTML。画面の見本ではないので、画面の色だけをそろえる。 */
+const connect = () => {
+  const list = (rows, side) => rows.map(([name, note]) => `<li class="${side}"><b>${name}</b><span>${note}</span></li>`).join('');
+  return `<meta charset="utf-8"><style>body{margin:0;background:#fff;font-family:"Hiragino Sans",sans-serif;color:#1c2733}main{display:grid;grid-template-columns:1fr 300px 1fr;gap:56px;padding:12px;align-items:center}
+ul{list-style:none;margin:0;padding:0;display:grid;gap:14px}li{position:relative;border:1.5px solid #b9c4cd;border-radius:10px;padding:11px 14px;background:#f5f7f9}b{display:block;font-size:19px}span{font-size:16px;color:#4d5b68}
+li::after{content:"→";position:absolute;top:50%;transform:translateY(-50%);font-size:30px;color:#0f766e}li.from::after{right:-46px}li.to::after{content:"⇄";left:-46px}
+section{border:3px solid #0f766e;border-radius:16px;background:#e6f2ef;padding:22px 20px;text-align:center}h1{font-size:28px;margin:0 0 14px;color:#0f766e}section p{font-size:18px;margin:8px 0;padding:9px;background:#fff;border-radius:8px}</style>
+<main><ul>${list(FROM, 'from')}</ul><section><h1>顧客管理</h1><p>お客様ごとの<br>経緯</p><p>動いている商談</p><p>次にやること<br>（毎朝の知らせ）</p><p>売上の見込みと<br>月 1 回の振り返り</p></section><ul>${list(TO, 'to')}</ul></main>`;
+};
+
 // ---- 撮る ---------------------------------------------------------------------------------------
 
 const { shot, compose, close } = await openShots(OUT);
@@ -94,6 +110,7 @@ try {
     { caption: '② 棒を押すと、その月の商談が出ます', data: await phone({ steps: [crm('deals'), "document.querySelector('.crm-month.now + .crm-month').click();", 'await new Promise((r) => setTimeout(r, 400));', trim('.crm-forecast ~ *')] }) },
     { caption: '③「振り返り」（先月の営業のまとめ）', data: await phone({ steps: [crm('review')] }) },
   ], 1200);
+  writeFileSync(new URL('connect.png', OUT), Buffer.from(await shot({ url: `data:text/html;charset=utf-8,${encodeURIComponent(connect())}`, width: 1120, scale: 1.6 }), 'base64'));
 } finally {
   await close();
 }
