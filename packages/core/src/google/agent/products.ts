@@ -39,7 +39,7 @@ export const GOOGLE_MCP_PRODUCTS: Readonly<Record<GoogleMcpProduct, GoogleMcpPro
   gmail: {
     label: 'Gmail', service: 'gmailmcp.googleapis.com', scopes: ['gmail.readonly', 'gmail.compose'],
     tools: {
-      search_threads: read(10), get_thread: read(), get_message: read(),
+      search_threads: read(10), get_thread: read(), get_message: read(), list_labels: read(),
       send_message: write(), create_draft: write(),
     },
   },

@@ -62,7 +62,7 @@ export type Route =
   | { kind: 'media'; workId: string | null }
   | { kind: 'library'; itemId: string | null }
   /** メール（仕様書 第9.5.1.1節）。`threadId` があれば 1 件を開く。 */
-  | { kind: 'mail'; threadId: string | null }
+  | { kind: 'mail'; threadId: string | null; categoryId?: string }
   /** Webの分析（仕様書 第34.18節）。`month`（YYYY-MM）があればその月の便り。 */
   | { kind: 'webReview'; month: string | null }
   /** 宣言で作る拡張機能の表（仕様書 第50.5節）。`/x/{拡張機能}/{表}/{記録}`。表と記録は省ける。 */
@@ -110,6 +110,11 @@ export function parseRoute(pathname: string): Route {
   if (head === 'crm' && second === 'accounts') {
     const a = id(rest[0]);
     return a && rest.length === 1 ? { kind: 'crm', tab: null, accountId: a } : { kind: 'unknown' };
+  }
+  // カテゴリーで絞ったメールの一覧（ブリーフの「ほか N 件」から開く。仕様書 第9.5.1.1.4節）
+  if (head === 'mail' && second === 'category') {
+    const c = id(rest[0]);
+    return c && rest.length === 1 ? { kind: 'mail', threadId: null, categoryId: c } : { kind: 'unknown' };
   }
   // その月の営業の振り返り（`/crm/review/2026-11`。仕様書 第60.18.4節）
   if (head === 'crm' && second === 'review' && rest.length === 1) return /^\d{4}-(0[1-9]|1[0-2])$/.test(rest[0]!) ? { kind: 'crm', tab: 'review', accountId: null, month: rest[0]! } : { kind: 'unknown' };
@@ -193,7 +198,7 @@ export function routePath(route: Route): string {
     case 'decisions': return route.decisionId ? `/decisions/${enc(route.decisionId)}` : '/decisions';
     case 'members': return route.memberId ? `/members/${enc(route.memberId)}` : '/members';
     case 'library': return route.itemId ? `/library/${enc(route.itemId)}` : '/library';
-    case 'mail': return route.threadId ? `/mail/${enc(route.threadId)}` : '/mail';
+    case 'mail': return route.categoryId ? `/mail/category/${enc(route.categoryId)}` : route.threadId ? `/mail/${enc(route.threadId)}` : '/mail';
     case 'media': return route.workId ? `/media/${enc(route.workId)}` : '/media';
     case 'printDesigns': return route.designId ? `/print-designs/${enc(route.designId)}` : '/print-designs';
     case 'webReview': return route.month ? `/web-review/${enc(route.month)}` : '/web-review';

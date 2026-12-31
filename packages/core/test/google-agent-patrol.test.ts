@@ -98,6 +98,13 @@ const msg = (id: string, over: Record<string, unknown> = {}) => ({
   id, subject: 'お見積りのご依頼', sender: 'c@out.example', toRecipients: ['u@x.example'], snippet: '見積をご教示ください', date: NOW().toISOString(), labelIds: ['INBOX'], ...over,
 });
 
+test('ラベルの名前は、本人が作ったものだけを読む（第9.5.1.1.4節）', async () => {
+  const s = await setup((c) => (c.tool === 'list_labels' ? ok({ labels: [{ labelId: 'INBOX', name: 'INBOX' }, { labelId: 'Label_1', name: '新店舗' }] }) : ok({})));
+  assert.deepEqual([...await s.mail.labelNames!(O)], [['Label_1', '新店舗']]);
+  const empty = await setup(() => ok({}));
+  assert.equal((await empty.mail.labelNames!(O)).size, 0);
+});
+
 test('前回からの分は検索 1 回で済み、見出しも読み直さない。長いスレッドだけ取り直す', async () => {
   let threads: unknown[] = [];
   const s = await setup((c) => (c.tool === 'search_threads' ? ok({ threads }) : ok({ id: c.args['threadId'] as string, messages: [msg('m9')] })));

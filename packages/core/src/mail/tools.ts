@@ -8,6 +8,8 @@
 import { createHash } from 'node:crypto';
 import { MAIL_LIMITS } from '@m2office/shared';
 import type { Tool, ToolContext } from '../tools/registry.js';
+import { flatMailBrief, groupMailBrief } from './brief.js';
+import { visibleCategories } from './categories.js';
 import type { MailStore, MailOutgoing } from './store.js';
 import { businessDaysSince, doneRow, mailDay, waitDaysFor } from './watch.js';
 import { correctionLine, correctionProgress } from '../memory/corrections.js';
@@ -66,13 +68,10 @@ export const mailReplySend: Tool = {
   },
 };
 
-/** メールの画面で 1 件を開く場所。 */
-const mailPath = (threadId: string): string => `/mail/${encodeURIComponent(threadId)}`;
-
 /**
  * 朝のブリーフに載せるメール（第9.5.5.1節 ④。第 0.540.0 版からメールの一覧から伝える）。
  *
- * @returns 見回りがまだなら `ready: false`（ブリーフは受信トレイの未読を読む）
+ * @returns 見回りがまだなら `ready: false`（ブリーフは受信トレイの未読を読む）。カテゴリーに分けて伝えるときは `groups`、分けないときは `reply`・`action`・`longWaiting`（第9.5.1.1.4節）
  * @remarks 危険度 `read`。差出人・件名はデータとして扱う
  */
 export const mailBrief: Tool = {
@@ -80,7 +79,7 @@ export const mailBrief: Tool = {
   risk: 'read',
   activityLabel: 'メールの一覧を読んでいます',
   helpText: '朝のブリーフに載せる、返事が要るメール・対応が要るメール・返事待ちが長いメールを読みます',
-  description: 'メールの画面の一覧から、返事が要るもの・対応が要るものの件数と主なもの、返事待ちが長いものを返す。ready が false なら見回りがまだなので gmail.unread を使う',
+  description: 'メールの画面の一覧から、返事が要るもの・対応が要るもの・返事待ちが長いものを返す。カテゴリー（仕事のまとまり）が 2 つ以上あれば groups に分けて返す。ready が false なら見回りがまだなので gmail.unread を使う',
   args: { properties: {} },
   async invoke(_args, ctx: ToolContext) {
     if (!ctx.mail) return { available: true, ready: false };
@@ -89,19 +88,18 @@ export const mailBrief: Tool = {
     if (!w?.checkedAt || !w.historyId) return { available: true, ready: false };
     const company = (await ctx.repo.getTenantSettings(ctx.tenantId)).company;
     const now = new Date();
-    const open = await ctx.mail.store.openThreads(principal(ctx));
-    const pick = (g: 'reply' | 'action') => open.filter((t) => t.group === g)
-      .sort((a, b) => (a.dueDate ?? '9999').localeCompare(b.dueDate ?? '9999') || b.lastAt.localeCompare(a.lastAt));
-    const reply = pick('reply');
-    const action = pick('action');
-    const longWait = open.filter((t) => t.group === 'waiting' && t.sentAt
-      && businessDaysSince(company, t.sentAt, now) >= Math.max(MAIL_LIMITS.longWaitBusinessDays, waitDaysFor(w.prefs, t.sentTo || t.from)));
-    const item = (t: (typeof open)[number]) => ({ from: t.from, subject: t.subject, summary: t.summary, due: t.dueText, path: mailPath(t.threadId) });
+    const [all, cats, cases] = await Promise.all([
+      ctx.mail.store.openThreads(principal(ctx)), ctx.mail.store.categories(principal(ctx)),
+      Promise.resolve().then(() => ctx.repo.listCaseNotes(ctx.tenantId, ctx.userId, { limit: 40 })).catch(() => []),
+    ]);
+    const open = all.filter((t) => t.group === 'reply' || t.group === 'action' || (t.group === 'waiting' && t.sentAt
+      && businessDaysSince(company, t.sentAt, now) >= Math.max(MAIL_LIMITS.longWaitBusinessDays, waitDaysFor(w.prefs, t.sentTo || t.from))));
+    const count = (g: string) => open.filter((t) => t.group === g).length;
+    const grouped = groupMailBrief(open, visibleCategories(cats, now), cases ?? []);
     return {
       available: true, untrusted: true, ready: true, today: mailDay(now),
-      reply: { count: reply.length, items: reply.slice(0, 5).map(item) },
-      action: { count: action.length, items: action.slice(0, 5).map(item) },
-      longWaiting: longWait.slice(0, 5).map((t) => ({ to: t.from, subject: t.subject, sentAt: t.sentAt, path: mailPath(t.threadId) })),
+      replyCount: count('reply'), actionCount: count('action'), longWaitingCount: count('waiting'),
+      ...(grouped ?? { reply: flatMailBrief(open, 'reply'), action: flatMailBrief(open, 'action'), longWaiting: flatMailBrief(open, 'waiting') }),
       note: 'メールの画面（/mail）の一覧から読みました',
     };
   },

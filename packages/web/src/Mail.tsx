@@ -93,10 +93,11 @@ const splitList = (v: string) => v.split(/[,、\n]/).map((x) => x.trim()).filter
  * メールの画面。
  *
  * @param threadId 開いている 1 件（無ければ一覧）
+ * @param categoryId URL で指した、絞るカテゴリー（ブリーフの「ほか N 件」から）
  * @param onOpen 1 件を開く・一覧へ戻る（`null`）
  */
-export function MailScreen({ threadId, onOpen }: { threadId: string | null; onOpen: (threadId: string | null) => void }) {
-  return threadId ? <MailThread threadId={threadId} onBack={() => onOpen(null)} /> : <MailList onOpen={(id) => onOpen(id)} />;
+export function MailScreen({ threadId, categoryId, onOpen }: { threadId: string | null; categoryId?: string; onOpen: (threadId: string | null) => void }) {
+  return threadId ? <MailThread threadId={threadId} onBack={() => onOpen(null)} /> : <MailList categoryId={categoryId} onOpen={onOpen} />;
 }
 
 /**
@@ -113,12 +114,15 @@ export function openMailCategory(categoryId: string): void {
 }
 
 /** 一覧。 */
-function MailList({ onOpen }: { onOpen: (threadId: string) => void }) {
+function MailList({ categoryId, onOpen }: { categoryId?: string; onOpen: (threadId: string | null) => void }) {
   const [data, setData] = useState<MailOverview | null>(null);
   const [error, setError] = useState<string | null>(null);
   // 絞っているカテゴリー（無ければすべて）
   const [cat, setCatState] = useState<string | null>(listView.cat);
   const setCat = (v: string | null) => { listView.cat = v; setCatState(v); };
+  // 選び直したら、URL のカテゴリーは外す（読み込み直したときに、前の絞り込みに戻さない）
+  const choose = (v: string | null) => { setCat(v); if (categoryId) onOpen(null); };
+  useEffect(() => { if (categoryId) setCat(categoryId); }, [categoryId]);
   const [folds, setFolds] = useState<Set<'read' | 'promo'>>(() => new Set(listView.open));
   const toggle = (g: 'read' | 'promo', open: boolean) => {
     if (open === listView.open.has(g)) return;
@@ -151,9 +155,9 @@ function MailList({ onOpen }: { onOpen: (threadId: string) => void }) {
       <LastFetch watch={watch} />
       {data.categories.length > 0 && (
         <div className="mail-cats" role="group" aria-label="カテゴリー">
-          <button type="button" className={active ? 'chip-btn' : 'chip-btn on'} onClick={() => setCat(null)}>すべて</button>
+          <button type="button" className={active ? 'chip-btn' : 'chip-btn on'} onClick={() => choose(null)}>すべて</button>
           {data.categories.map((c) => (
-            <button key={c.id} type="button" className={active === c.id ? 'chip-btn on' : 'chip-btn'} onClick={() => setCat(active === c.id ? null : c.id)}>
+            <button key={c.id} type="button" className={active === c.id ? 'chip-btn on' : 'chip-btn'} onClick={() => choose(active === c.id ? null : c.id)}>
               {c.name} <span className="mail-count">{c.count}</span>
             </button>
           ))}

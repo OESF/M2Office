@@ -598,6 +598,7 @@ Google の公式の説明（2026 年 9 月時点）で確かめた内容。**審
 | 接続口 | MCP の道具 | 変わること |
 |---|---|---|
 | メールの一覧・検索 | `search_threads` | スレッドの単位で返る。前回からの差分は、日時で探す |
+| Gmail のラベルの名前 | `list_labels` | 本人が作ったものだけを使う（ID が `Label_` で始まるもの）。カテゴリーの手がかり（第9.5.1.1.4節） |
 | メールの本文 | `get_thread`・`get_message` | HTML は `FULL_CONTENT` のときだけ |
 | 送信・返信・下書き | `send_message`・`create_draft` | 添付は合わせて 25 MB まで。**差出人の欄が無いので、送信元の別名は使えない。** 自由な見出しも付けられず、宣伝のメールの配信停止の印（`List-Unsubscribe`）は付かない（停止の URL は、本文の末尾に今までどおり入る） |
 | 予定 | `list_events`・`create_event`・`update_event`・`delete_event` | 今と同じ |

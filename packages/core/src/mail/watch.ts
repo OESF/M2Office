@@ -29,6 +29,7 @@ import type { MailCategoryRow, MailOwner, MailStore, MailThreadRow, MailWatchRow
 import { CASE_TITLES, CATEGORY_NONE, categoryKey, categoryRule, cleanCategoryNote, findCategory, mergeCategories, newCategory, promptCategories, proposeCategories, visibleCategories } from './categories.js';
 import { preferencesForAgent } from '../memory/corrections.js';
 import { arrivalCategoryLesson, arrivalOf, companyDomainOf, isCompanyGroup, isPlusOf, type Arrival } from './arrival.js';
+import { MailLabels } from './labels.js';
 import { MailLearner, bracketed, categoryLessonsOf, domainOfAddress, groupLessonFor, groupLessonRule, lessonAddress, styleFor, type GroupLesson, type MailLessonRow } from './learning.js';
 
 /** 見回りが使うもの。 */
@@ -169,6 +170,8 @@ export interface MailTickResult {
 /** メールの見回り。 */
 export class MailWatch {
   private readonly log: Logger;
+  /** 本人が Gmail で付けたラベルの一覧（第9.5.1.1.4節）。 */
+  private readonly labels: MailLabels;
   /** 似たカテゴリーをまとめた時刻（1 人ずつ。1 日に 1 回まで）。 */
   private readonly mergedAt = new Map<string, number>();
   /** 下書きの見本のスレッドの ID（MCP の会社だけ。本文は覚えない）。 */
@@ -179,6 +182,7 @@ export class MailWatch {
   constructor(private readonly deps: MailWatchDeps) {
     this.log = deps.logger ?? silentLogger;
     this.learner = new MailLearner({ store: deps.store, repo: deps.repo });
+    this.labels = new MailLabels(deps.mail);
   }
 
   /**
@@ -298,7 +302,7 @@ export class MailWatch {
     const result: MailTickResult = { looked: ids.length, classified: 0, drafted: 0, notified: 0 };
     const user = await this.deps.repo.findUserById(o.tenantId, o.userId);
     const me = (user?.email ?? '').toLowerCase();
-    const inbound: { row: MailThreadRow; head: MailHead }[] = [];
+    const inbound: { row: MailThreadRow; head: MailHead; heads: MailHead[] }[] = [];
     const sent: { row: MailThreadRow | null; head: MailHead; heads: MailHead[] }[] = [];
     // 学び（第9.5.1.1.2節）。本人の直しとふるまいから覚えた傾向
     const allLessons = await store.lessons(o);
@@ -377,7 +381,7 @@ export class MailWatch {
         await store.saveThread(o, { ...fresh, group: 'promo', summary: '', dueText: '', dueDate: null, draftState: 'none', draft: '', categoryId: null });
         continue;
       }
-      inbound.push({ row: fresh, head: last });
+      inbound.push({ row: fresh, head: last, heads: got });
     }
 
     // 振り分け（推論）。使えなければ「目を通すだけ」に入れ、画面に止めていることを出す
@@ -402,13 +406,15 @@ export class MailWatch {
     }
 
     const todo = queue.slice(0, MAIL_LIMITS.classifyPerTick);
+    // 本人が Gmail で付けたラベル（第9.5.1.1.4節）。推論に渡すものがあるときだけ、一覧を読む
+    const labelsOf = usable && (todo.length || sent.length) ? await this.labels.reader(p, now) : () => [];
 
     // カテゴリー（第9.5.1.1.1節）。最初の 1 回は、並べるメールをまとめて見て候補を作る。本人の直しは例として渡す（学び）
     const categories = await store.categories(o);
     const lessons = categoryLessonsOf(allLessons);
     if (usable && firstRun && !categories.length && todo.length >= 3) {
       try {
-        const proposed = await proposeCategories(llm!, todo.map((x) => ({ from: x.head.from, subject: x.head.subject, head: x.head.snippet, to: x.row.arrivedTo })));
+        const proposed = await proposeCategories(llm!, todo.map((x) => ({ from: x.head.from, subject: x.head.subject, head: x.head.snippet, to: x.row.arrivedTo, labels: labelsOf(x.heads) })));
         for (const c of proposed.categories) {
           const row = newCategory(c.name, c.note, now.toISOString());
           await store.saveCategory(o, row);
@@ -428,7 +434,7 @@ export class MailWatch {
       let verdicts: Awaited<ReturnType<typeof classifyInbound>>['verdicts'] | null = null;
       if (usable && !aiLimited) {
         try {
-          verdicts = (await classifyInbound(llm!, today, todo.map((x) => ({ ...this.inputOf(x.head), to: x.row.arrivedTo, prev: nameOf(x.row.categoryId) })),
+          verdicts = (await classifyInbound(llm!, today, todo.map((x) => ({ ...this.inputOf(x.head), to: x.row.arrivedTo, labels: labelsOf(x.heads), prev: nameOf(x.row.categoryId) })),
             [catRule, groupLessonRule(hits)].filter(Boolean).join('\n\n'))).verdicts;
         } catch (err) {
           if (err instanceof AiLimitError) aiLimited = true;
@@ -462,7 +468,7 @@ export class MailWatch {
     // 本人が送ったもの: 返事を待っているかを見分ける
     if (sent.length && usable && !aiLimited) {
       try {
-        const waiting = await classifySent(llm!, today, sent.map((x) => ({ from: x.head.to.join(', '), subject: x.head.subject, head: x.head.snippet, at: x.head.receivedAt, prev: nameOf(x.row?.categoryId ?? null) })), catRule);
+        const waiting = await classifySent(llm!, today, sent.map((x) => ({ from: x.head.to.join(', '), subject: x.head.subject, head: x.head.snippet, at: x.head.receivedAt, labels: labelsOf(x.heads), prev: nameOf(x.row?.categoryId ?? null) })), catRule);
         for (let i = 0; i < sent.length; i++) {
           const { row, head } = sent[i]!;
           if (!waiting[i]?.waiting) continue;

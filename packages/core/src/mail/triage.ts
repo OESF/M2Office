@@ -10,7 +10,8 @@ import { material } from '../llm/material.js';
 import { MAIL_LIMITS } from '@m2office/shared';
 import type { LlmProvider } from '../llm/provider.js';
 import { arrivalRule } from './arrival.js';
-import { CATEGORY_NONE, categoryOf, cleanCategoryNote } from './categories.js';
+import { labelRule } from './labels.js';
+import { CATEGORY_NONE, categoryOf, cleanCategoryNote, withoutLabelPath } from './categories.js';
 import { jsonPart } from '../llm/json.js';
 
 /** 届いたメールの振り分け。 */
@@ -36,6 +37,8 @@ export interface TriageInput {
   at?: string;
   /** 届いた宛先（別名か会社のグループ。本人の本来のアドレスに届いたものには付けない。第9.5.1.1.3節）。 */
   to?: string;
+  /** 本人が Gmail で付けているラベルの名前（第9.5.1.1.4節）。 */
+  labels?: string[];
   /** そのスレッドの前のカテゴリー（話が変わっていなければ同じにする）。 */
   prev?: string;
 }
@@ -125,7 +128,7 @@ export function parseSent(text: string, count: number): { waiting: boolean; cate
 }
 
 /** 推論に渡す 1 通の形（冒頭は 200 字まで）。 */
-const payload = (items: TriageInput[]) => JSON.stringify(items.map((m, i) => ({ i, from: m.from, ...(m.to ? { to: m.to } : {}), subject: m.subject, head: m.head.slice(0, 200), ...(dateOf(m.at) ? { date: dateOf(m.at) } : {}), ...(m.prev ? { prev: m.prev } : {}) })));
+const payload = (items: TriageInput[]) => JSON.stringify(items.map((m, i) => ({ i, from: m.from, ...(m.to ? { to: m.to } : {}), ...(m.labels?.length ? { labels: m.labels } : {}), subject: m.subject, head: m.head.slice(0, 200), ...(dateOf(m.at) ? { date: dateOf(m.at) } : {}), ...(m.prev ? { prev: m.prev } : {}) })));
 
 /**
  * 届いたメールを振り分ける。20 通ずつ推論に渡す。
@@ -139,10 +142,10 @@ export async function classifyInbound(llm: LlmProvider, today: string, items: Tr
     const chunk = items.slice(i, i + 20);
     const res = await llm.complete({
       tier: 'fast',
-      messages: [{ role: 'system', content: [inboundRule(today), categories, arrivalRule(chunk)].filter(Boolean).join('\n\n') }, { role: 'user', content: payload(chunk) }],
+      messages: [{ role: 'system', content: [inboundRule(today), categories, arrivalRule(chunk), labelRule(chunk)].filter(Boolean).join('\n\n') }, { role: 'user', content: payload(chunk) }],
     });
     tokensUsed += res.tokensUsed;
-    verdicts.push(...parseInbound(res.text, chunk.length));
+    verdicts.push(...parseInbound(res.text, chunk.length).map((v, n) => ({ ...v, category: withoutLabelPath(v.category, chunk[n]!.labels) })));
   }
   return { verdicts, tokensUsed };
 }
@@ -159,9 +162,9 @@ export async function classifySent(llm: LlmProvider, today: string, items: Triag
     const chunk = items.slice(i, i + 20);
     const res = await llm.complete({
       tier: 'fast',
-      messages: [{ role: 'system', content: [sentRule(today), categories].filter(Boolean).join('\n\n') }, { role: 'user', content: payload(chunk) }],
+      messages: [{ role: 'system', content: [sentRule(today), categories, labelRule(chunk)].filter(Boolean).join('\n\n') }, { role: 'user', content: payload(chunk) }],
     });
-    out.push(...parseSent(res.text, chunk.length));
+    out.push(...parseSent(res.text, chunk.length).map((v, n) => ({ ...v, category: withoutLabelPath(v.category, chunk[n]!.labels) })));
   }
   return out;
 }

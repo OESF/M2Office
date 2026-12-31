@@ -15,6 +15,7 @@ import {
 import { GOOGLE_API_ENDPOINTS, GoogleTokenSource, callGoogle, type GoogleApiEndpoints } from './http.js';
 import { buildRawMessage, decodeEntities, decodeHeaderWords, extractBody, extractHtml, fromBase64Url, inlineCidImages, header, isBulkMail, mailAttachmentListOf, senderAuthenticated, type GmailPart } from './mime.js';
 import { externalOf, pickSpace, spaceIdOf, toChatText } from './chat.js';
+import { userLabels } from './labels.js';
 import { googleDocs, googleDrive } from './drive.js';
 import { CONVERSATION_MAIL } from './mcp-threads.js';
 import { googleSheets } from './sheets.js';
@@ -309,6 +310,10 @@ export class GoogleWorkspaceConnector implements WorkspaceConnector {
         if (!token) break;
       }
       return { historyId: latest, threadIds: [...threads] };
+    },
+    labelNames: async (p: ConnectorPrincipal): Promise<Map<string, string>> => {
+      const res = await this.gmail(p, '/labels');
+      return userLabels((res?.['labels'] ?? []) as { id?: string; name?: string; type?: string }[]);
     },
     /** 検索に合うメールのスレッドの ID を、新しい順に重ねずに返す（第9.5.1.1節の最初の見直し）。 */
     threadIdsOf: async (p: ConnectorPrincipal, query: string, limit: number): Promise<string[]> => {

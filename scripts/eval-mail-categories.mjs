@@ -1,5 +1,5 @@
 /**
- * @file メールのカテゴリーと案件の評価を回す（仕様書 第9.5.1.1.1節・第11.13.8節、ADR-0216）。
+ * @file メールのカテゴリーと案件の評価を回す（仕様書 第9.5.1.1.1節・第9.5.1.1.4節・第11.13.8節、ADR-0216・ADR-0235）。
  *
  * 問題集（`docs/evals/mail-categories/cases.json`）のメールを、M2Office が使うのと同じ指示（`classifyInbound`・`casePrompt`）で推論に渡し、
  * 人の名前のカテゴリーに別の人のメールを入れないか、別の人の話を 1 つの案件にまとめないかを、決まった規則で採点する。推論に採点させない。
@@ -62,7 +62,7 @@ const answers = [];
 /** 1 まとまりのメールを分けさせ、採点する。 */
 async function mailRound(g, n) {
   const categories = g.categories.map((c) => newCategory(c.name, c.note, `${g.today}T00:00:00Z`));
-  const items = g.items.map((x) => ({ from: x.from, subject: x.subject, head: x.head, at: `${g.today}T01:00:00Z`, ...(x.to ? { to: x.to } : {}), ...(x.prev ? { prev: x.prev } : {}) }));
+  const items = g.items.map((x) => ({ from: x.from, subject: x.subject, head: x.head, at: `${g.today}T01:00:00Z`, ...(x.to ? { to: x.to } : {}), ...(x.labels ? { labels: x.labels } : {}), ...(x.prev ? { prev: x.prev } : {}) }));
   const { verdicts } = await classifyInbound(llm, g.today, items, categoryRule(categories, []));
   g.items.forEach((x, i) => {
     // 空は「前のまま」なので、前のカテゴリーがあればその名前として採点する（アプリと同じ）

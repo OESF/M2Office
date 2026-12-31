@@ -71,11 +71,13 @@ export function arrivalOf(h: { to: readonly string[]; cc: readonly string[]; lis
 export const arrivalLabel = (address: string) => `${address.split('@')[0]}@`;
 
 /** 振り分けの推論に足す、届いた宛先の決まり。宛先の分かるメールが無ければ空。 */
-export function arrivalRule(items: readonly { to?: string }[]): string {
+export function arrivalRule(items: readonly { to?: string; labels?: string[] }[]): string {
   if (!items.some((x) => x.to)) return '';
   return [
     'to があるメールは、本人のふだんのアドレスではなく、会社の用途ごとのアドレス（別名かグループ）に届いたものです。人からの質問や依頼は、本人宛てと同じに扱う。営業の売り込みと一斉の配信は promo にする。',
     'to の @ の前の名前が用途を表していれば（inquiry・contact・info・support なら「問い合わせ」、recruit なら「採用」、billing なら「請求」など）、その用途を短い日本語で category に書く。一度きりの話題でも付ける。',
+    // 離れた所に書くと、宛先の用途のほうに引かれる（第9.5.1.1.4節「重さ」）
+    ...(items.some((x) => x.to && x.labels?.length) ? ['ただし、labels があり、その中に仕事のまとまり（取り組み・相手・用件）を表すものがあれば、to の用途は書かず、そのラベルのほうを category に書く（例: to が info@ で labels が「採用説明会」なら「採用説明会」）。labels が「あとで読む」のような、まとまりを表さないものだけなら、to の用途を書く。'] : []),
     'ただし、いまのカテゴリーに、続いている案件や相手としてはっきり合うものがあれば、そちらを先にする。to の名前から用途が分からなければ、to を手がかりにしない。',
   ].join('\n');
 }

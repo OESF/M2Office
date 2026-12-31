@@ -8,6 +8,7 @@
 import { GoogleMcpToolError, type GoogleMcpClient } from '../../google/agent/client.js';
 import { ConnectorUnavailableError, type BusySlot, type CalendarEvent, type ConnectorPrincipal, type MailHead, type MailMessage, type MailSummary, type TaskItem, type WorkspaceConnector } from '../types.js';
 import { googleDocs } from './drive.js';
+import { userLabels } from './labels.js';
 import { mcpChat } from './mcp-chat.js';
 import { mcpDrive, mcpFilesIo } from './mcp-files.js';
 import { mcpMeet } from './mcp-meet.js';
@@ -181,6 +182,10 @@ export class GoogleMcpConnector implements WorkspaceConnector {
     },
     // 履歴の道具が無いので、「前に見た時刻」を番号の代わりにする
     historyStart: async () => `t${Date.now()}`,
+    labelNames: async (p) => {
+      const res = await this.client.call(p, 'gmail', 'list_labels', {});
+      return userLabels(((res['labels'] ?? []) as { labelId?: string; id?: string; name?: string; type?: string }[]).map((l) => ({ ...l, id: l.labelId ?? l.id })));
+    },
     historySince: async (p, start) => {
       const last = Number(/^t(\d+)$/.exec(start)?.[1] ?? NaN);
       const now = Date.now();

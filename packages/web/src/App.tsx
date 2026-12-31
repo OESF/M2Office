@@ -174,7 +174,7 @@ type View =
   | { kind: 'printDesigns'; designId: string | null }
   | { kind: 'media'; workId: string | null }
   | { kind: 'library'; itemId: string | null }
-  | { kind: 'mail'; threadId: string | null }
+  | { kind: 'mail'; threadId: string | null; categoryId?: string }
   | { kind: 'webReview'; month: string | null }
   /** 宣言で作る拡張機能の表（仕様書 第50.5節）。`name` は秘書に添える画面の名前。 */
   | { kind: 'extApp'; extensionId: string; table: string | null; recordId: string | null; name?: string }
@@ -197,7 +197,7 @@ function viewPath(v: View): string {
     case 'sales': return routePath({ kind: 'sales', itemId: v.itemId });
     case 'members': return routePath({ kind: 'members', memberId: v.memberId });
     case 'library': return routePath({ kind: 'library', itemId: v.itemId });
-    case 'mail': return routePath({ kind: 'mail', threadId: v.threadId });
+    case 'mail': return routePath(v);
     case 'printDesigns': return routePath({ kind: 'printDesigns', designId: v.designId });
     case 'media': return routePath({ kind: 'media', workId: v.workId });
     case 'webReview': return routePath({ kind: 'webReview', month: v.month });
@@ -237,7 +237,7 @@ function viewOf(r: Route): View | null {
     case 'sales': return { kind: 'sales', itemId: r.itemId };
     case 'members': return { kind: 'members', memberId: r.memberId };
     case 'library': return { kind: 'library', itemId: r.itemId };
-    case 'mail': return { kind: 'mail', threadId: r.threadId };
+    case 'mail': return r;
     case 'printDesigns': return { kind: 'printDesigns', designId: r.designId };
     case 'media': return { kind: 'media', workId: r.workId };
     case 'webReview': return { kind: 'webReview', month: r.month };
@@ -1053,7 +1053,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
           {view.kind === 'mail' && (
             <>
               <ViewTitle>メール <HelpTip article="mail">15 分ごとにメールを見て、返事が要るもの・対応が要るもの・返事待ちを並べます。下書きを直して、ここから返事を送れます。</HelpTip></ViewTitle>
-              <MailScreen threadId={view.threadId} onOpen={(threadId) => setView({ kind: 'mail', threadId })} />
+              <MailScreen threadId={view.threadId} categoryId={view.categoryId} onOpen={(threadId) => setView({ kind: 'mail', threadId })} />
             </>
           )}
           {view.kind === 'library' && (

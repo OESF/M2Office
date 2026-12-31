@@ -101,7 +101,7 @@ export function categoryRule(categories: MailCategoryRow[], lessons: MailCategor
     '新しい名前を書いたときと、選んだカテゴリーに説明が無いときは、note に、だれとの・何のまとまりかを 40 字以内で書く（次のメールを見分ける手がかりにする）。それ以外は note を空にする。',
     ...(caseTitles.length ? [`本人の進んでいる案件: ${caseTitles.slice(0, CASE_TITLES).map((t) => `「${t}」`).join('、')}。新しい名前を作るときは、同じ相手の同じまとまりの案件があれば、その題名を短くした名前にする（相手が違えば使わない。いまのカテゴリーの名前は変えない）。`] : []),
     '一度きりの話題・宣伝・お知らせ・自動の通知には付けない（空にする）。迷ったら空にする。',
-    `前のカテゴリー（prev）があれば、話が変わっていない限り同じにする。ただし、prev が上の決まりに合わない（別の人の名前になっているなど）ときは引き継がず、合う名前を書く。合うものが無ければ ${CATEGORY_NONE} と書く。`,
+    `前のカテゴリー（prev）があれば、話が変わっていない限り同じにする。ただし、prev が人の名前なら、差出人（送ったメールなら相手）がその人かを先に確かめ、違う人なら、件名や用件が同じに見えても引き継がない（件名か本文に、その人との同じ用件だと書いてあるときを除く）。ほかにも上の決まりに合わなければ引き継がず、合う名前を書く。合うものが無ければ ${CATEGORY_NONE} と書く。`,
     taught,
   ].filter(Boolean).join('\n');
 }
@@ -110,6 +110,17 @@ export function categoryRule(categories: MailCategoryRow[], lessons: MailCategor
 export function categoryOf(v: unknown): string {
   const name = typeof v === 'string' ? cleanCategoryName(v) : '';
   return name === CATEGORY_NONE ? '' : name;
+}
+
+/**
+ * カテゴリーの名前が、入れ子のラベル（「取引先/アルファ商事」）をそのまま写したものなら、終わりの名前だけにする（第9.5.1.1.4節）。
+ *
+ * @param name 推論が付けた名前。どのラベルを使うかは推論が決めたままで、ここでは書き方だけをそろえる
+ * @param labels そのメールに付いているラベル。`/` は、Gmail がラベルの入れ子に使う区切り
+ */
+export function withoutLabelPath(name: string, labels: readonly string[] | undefined): string {
+  const path = name && labels?.find((l) => l.includes('/') && cleanCategoryName(l) === name);
+  return path ? cleanCategoryName(path.slice(path.lastIndexOf('/') + 1)) || name : name;
 }
 
 /** 推論の答えの JSON を取り出す。読めなければ `null`。 */
@@ -131,6 +142,8 @@ export interface CategorySample {
   head: string;
   /** 届いた宛先（別名か会社のグループ。第9.5.1.1.3節）。 */
   to?: string;
+  /** 本人が Gmail で付けているラベルの名前（第9.5.1.1.4節）。 */
+  labels?: string[];
 }
 
 /**
@@ -144,17 +157,18 @@ export async function proposeCategories(llm: LlmProvider, samples: CategorySampl
     `2 通以上のメールにまたがるまとまりだけにする。宣伝・お知らせ・自動の通知・一度きりの話題には作らない。名前は ${MAIL_LIMITS.categoryNameChars} 字以内で、本人が見て分かる短いもの。10 個まで。`,
     'note には、だれとの・何のまとまりかを 40 字以内で書く（相手の会社・プロジェクトの中身など。次のメールを振り分ける手がかりにする）。',
     PERSON_RULE,
+    ...(samples.some((s) => s.labels?.length) ? ['labels は、本人が Gmail で付けたラベル。仕事のまとまりを表すもの（取り組み・相手・用件の名前）は、本人の分け方なので、その名前でカテゴリーを作る（「取引先/〇〇」のような入れ子は、終わりの名前だけにする）。「あとで読む」「重要」「2025年」のような、まとまりを表さないものは使わない。'] : []),
     '次の形の JSON だけを返す: {"categories": [{"name": "", "note": ""}]}',
     GUARD,
   ].join('\n');
-  const list = JSON.stringify(samples.slice(0, 200).map((s) => ({ from: s.from, ...(s.to ? { to: s.to } : {}), subject: s.subject, head: s.head.slice(0, 120) })));
+  const list = JSON.stringify(samples.slice(0, 200).map((s) => ({ from: s.from, ...(s.to ? { to: s.to } : {}), ...(s.labels?.length ? { labels: s.labels } : {}), subject: s.subject, head: s.head.slice(0, 120) })));
   const res = await llm.complete({ tier: 'fast', messages: [{ role: 'system', content: rule }, { role: 'user', content: list }] });
   const o = jsonOf(res.text);
   const raw = Array.isArray(o?.['categories']) ? o!['categories'] as unknown[] : [];
   const out: { name: string; note: string }[] = [];
   for (const x of raw) {
     if (!x || typeof x !== 'object') continue;
-    const name = categoryOf((x as Record<string, unknown>)['name']);
+    const name = withoutLabelPath(categoryOf((x as Record<string, unknown>)['name']), samples.flatMap((s) => s.labels ?? []));
     const note = cleanCategoryNote((x as Record<string, unknown>)['note']);
     if (name && !out.some((c) => categoryKey(c.name) === categoryKey(name))) out.push({ name, note });
   }

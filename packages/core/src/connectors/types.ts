@@ -264,6 +264,13 @@ export interface MailConnector {
    */
   historyStart?(p: ConnectorPrincipal): Promise<string>;
   /**
+   * 本人が Gmail で作ったラベルの、ID と名前（カテゴリーの手がかり。第9.5.1.1.4節）。読むだけ。
+   *
+   * @returns Gmail がはじめから持つもの（受信トレイ・重要・プロモーションなど）は入れない
+   * @remarks 持たない接続口では未定義
+   */
+  labelNames?(p: ConnectorPrincipal): Promise<Map<string, string>>;
+  /**
    * 履歴の番号から後に、メールが届いた・送った・ラベルが変わったスレッドの ID を返す（第9.5.1.1節）。
    *
    * @returns 新しい履歴の番号と、変わったスレッドの ID。番号が古すぎて読めなければ `null`（直近を見直す）
