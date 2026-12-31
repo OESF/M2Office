@@ -10,6 +10,8 @@ import type { LlmProvider } from '../llm/provider.js';
 import type { EstatApi, EstatClass, EstatMeta, EstatTable, EstatValue } from './api.js';
 import { ESTAT_SOURCES, plainName, type EstatSource, type StatView } from './sources.js';
 
+/** 統計を選ぶモデル。標準のモデルでは、使える統計を選び落とすことが多く、同じ相談でも答えが揺れた（2026-12-31 の評価） */
+const PICK_TIER = 'advanced';
 /** 1 つの相談で使う統計の数。 */
 export const STATS_MAX = 4;
 /** 表の番号と分類を覚えておく時間。表が新しくなるのは月に 1 度ほど。 */
@@ -113,6 +115,7 @@ function itemsAsk(src: EstatSource, q: StatQuestion, look: string, why: string, 
     '',
     '選び方:',
     `- 知りたいものそのものの${src.word}があれば、それを選ぶ（fit は "same"）。`,
+    `- その名前の行が無くても、一覧でいくつかの種類に分かれていれば、その中から、わけと判断の問いに合う種類を選ぶ（fit は "same"）。種類を 1 つに決められないことは、選ばない理由にならない。`,
     `- そのものが無く、それを**含む**広いくくりがあれば、いちばん狭いくくりを選ぶ（fit は "wide"）。`,
     `- どちらも無ければ、items を空にする（fit は "none"）。似ているだけの、別の${src.word}で代えない。`,
     '- 知りたいものが 2 つ以上あるときは、それぞれについて選ぶ。関係の無いものを足さない。',
@@ -187,7 +190,7 @@ export class EstatReader {
    * @returns 選んだものと、一覧の統計では分からないもの。分類に合うものが無かった統計は、分からないものに入れる
    */
   async choose(llm: LlmProvider, q: StatQuestion): Promise<{ picks: StatPick[]; missing: string[] }> {
-    const o = await completeJson(llm, needsAsk(q)) as { needs?: unknown; missing?: unknown };
+    const o = await completeJson(llm, needsAsk(q), PICK_TIER) as { needs?: unknown; missing?: unknown };
     const missing = (Array.isArray(o.missing) ? o.missing : []).map((x) => s(x, 60)).filter(Boolean).slice(0, 2);
     const needs = new Map<string, { src: EstatSource; look: string; why: string; pref: string; city: string }>();
     for (const x of rows(o.needs)) {
@@ -200,7 +203,7 @@ export class EstatReader {
       const meta = await this.meta(src);
       const list = (meta.axes[src.axis] ?? []).filter((c) => !src.item || src.item(c));
       const ask = async (unknown: string[]) => {
-        const a = await completeJson(llm, itemsAsk(src, q, need.look, need.why, list, unknown)) as { items?: unknown; fit?: unknown };
+        const a = await completeJson(llm, itemsAsk(src, q, need.look, need.why, list, unknown), PICK_TIER) as { items?: unknown; fit?: unknown };
         return { ...itemsOf(list, a.items), fit: a.fit };
       };
       // 答えを読み取れないか、一覧に無い名前があれば、1 度だけ頼み直す
