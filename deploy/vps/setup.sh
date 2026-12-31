@@ -22,6 +22,7 @@ set -euo pipefail
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO_DIR=$(cd "$SCRIPT_DIR/../.." && pwd)
 RENDER="$SCRIPT_DIR/../onsite/render.mjs"
+KEEP_ENV="$SCRIPT_DIR/../onsite/keep-env.mjs"
 ETC_DIR=/etc/m2office
 CONF="$ETC_DIR/setup.conf"
 ENV_FILE="$ETC_DIR/m2office.env"
@@ -335,6 +336,12 @@ SIGNUP_PORT=$SIGNUP_PORT
 ANSWERS
 umask 022
 render_all "$answers" "$work/out" "$(command -v node)"
+# 手で足した行（尋ねない設定）を、前のファイルから写す。読めなければ、前のファイルを替えずに止まる
+if sudo test -f "$ENV_FILE"; then
+  sudo cat "$ENV_FILE" > "$work/env.before" || die "いまの設定（${ENV_FILE}）を読めません"
+  kept=$("$(command -v node)" "$KEEP_ENV" "$work/env.before" "$work/out/m2office.env") || die '手で足した設定の行を写せません'
+  [ -z "$kept" ] || info "手で足した行を残しました: ${kept}"
+fi
 sudo install -m 640 -o root -g "$SERVICE_USER" "$work/out/m2office.env" "$ENV_FILE"
 info "設定: $ENV_FILE"
 

@@ -9,8 +9,8 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -80,6 +80,55 @@ test('雛形がすべて埋まり、API は機械の中だけで待ち受ける�
     const api = readFileSync(join(out, 'systemd/m2office-api.service'), 'utf8');
     assert.match(api, /--max-old-space-size=768 \/opt\/m2office\/app\/dist-release\/server\/api\.js/);
     assert.match(api, /^ProtectSystem=strict$/m);
+  }
+});
+
+/**
+ * 手で足した行を写す（keep-env.mjs）。尋ねない設定が、走らせ直すたびに消えないため（前の鍵が消えると、預かった鍵を開けなくなる）。
+ */
+test('走らせ直し: 手で足した行だけを新しい設定に写し、ひな形にある名前・やめた名前・控えは写さない。名前だけを出す', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'm2o-keep-'));
+  const [before, after] = [join(dir, 'before'), join(dir, 'after')];
+  const keep = () => execFileSync(process.execPath, [join(root, 'deploy/onsite/keep-env.mjs'), before, after], { encoding: 'utf8' });
+  const fresh = readFileSync(join(render('no'), 'm2office.env'), 'utf8');
+  const added = ['M2O_COMMUNITY_CATALOG=https://example.com/a=b?c=1&d=$x', 'M2OFFICE_SECRET_KEY_OLD=old,older'];
+  writeFileSync(before, [
+    'BASE_DOMAIN=old.example', 'LOG_LEVEL=debug', '# GEOCODER_URL=http://127.0.0.1/none', 'M2O_COMMUNITY_CATALOG=https://example.com/first',
+    ...added, 'M2O_HEARTBEAT_TOKEN=x', 'DNS_TOKEN_SAVED=x',
+  ].join('\n'));
+  writeFileSync(after, fresh);
+  assert.equal(keep(), 'M2O_COMMUNITY_CATALOG・M2OFFICE_SECRET_KEY_OLD\n', '値は出さない');
+  const once = readFileSync(after, 'utf8');
+  assert.ok(once.startsWith(fresh), 'ひな形から作った行は変えない');
+  assert.deepEqual(once.slice(fresh.length).split('\n').filter((l) => l && !l.startsWith('#')), added);
+  // もう一度走らせても増えない
+  writeFileSync(before, once); writeFileSync(after, fresh); keep();
+  assert.equal(readFileSync(after, 'utf8'), once);
+  // 足した行が無ければ、何も足さない
+  writeFileSync(before, fresh); writeFileSync(after, fresh);
+  assert.equal(keep(), ''); assert.equal(readFileSync(after, 'utf8'), fresh);
+});
+
+test('走らせ直し: 2 つの形の setup.sh は、設定のファイルを替える前に手で足した行を写す。写せなければ替えずに止まる', () => {
+  for (const form of ['vps', 'onsite']) {
+    const body = readFileSync(join(root, `deploy/${form}/setup.sh`), 'utf8');
+    const from = body.indexOf('if sudo test -f "$ENV_FILE"; then'); const to = body.indexOf('sudo install -m 640 -o root', from);
+    assert.ok(from > 0 && to > from, form);
+    // その段だけを、sudo を素通しにして動かす
+    const dir = mkdtempSync(join(tmpdir(), 'm2o-keep-')); mkdirSync(join(dir, 'out'));
+    writeFileSync(join(dir, 'm2office.env'), 'A=1\nGEOCODER_URL=http://127.0.0.1:3110/geocode\n'); writeFileSync(join(dir, 'out/m2office.env'), 'A=2\n');
+    const run = (env: string) => spawnSync('/bin/bash', ['-c', `set -euo pipefail
+      sudo() { "$@"; }; info() { echo "$*"; }; die() { echo "$*" >&2; exit 1; }
+      work=$1; ENV_FILE=$2; NODE_BIN=$3; SCRIPT_DIR=$4; KEEP_ENV=$4/keep-env.mjs; PATH=$(dirname "$3"):$PATH
+      ${body.slice(from, to)}
+      echo 替える`, '_', dir, env, process.execPath, join(root, 'deploy/onsite')], { encoding: 'utf8', env: { ...process.env, LANG: 'ja_JP.UTF-8', LC_ALL: 'ja_JP.UTF-8' } });
+    const ok = run(join(dir, 'm2office.env'));
+    assert.equal(ok.stdout, '手で足した行を残しました: GEOCODER_URL\n替える\n', form + ok.stderr);
+    assert.match(readFileSync(join(dir, 'out/m2office.env'), 'utf8'), /^A=2\n[^]*\nGEOCODER_URL=http:\/\/127\.0\.0\.1:3110\/geocode\n$/);
+    assert.equal(run(join(dir, 'nai')).stdout, '替える\n', '初めてのとき');
+    rmSync(join(dir, 'out'), { recursive: true });
+    const ng = run(join(dir, 'm2office.env'));
+    assert.equal(ng.status, 1); assert.ok(!ng.stdout.includes('替える')); assert.match(ng.stderr, /手で足した設定の行を写せません/);
   }
 });
 

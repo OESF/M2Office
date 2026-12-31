@@ -9,6 +9,7 @@
 | `setup.sh` | 対話式のセットアップ。何度走らせてもよい |
 | `update.sh` | 更新（手でも、launchd の `--auto` でも）。署名を確かめ、失敗したら前の版に戻す |
 | `render.mjs` | 答えと雛形から、設定のファイルを作る |
+| `keep-env.mjs` | 設定のファイルに手で足した行を、作り直したファイルに写す（クラウドの形と共通） |
 | `machine-admin.mjs` | サーバーの管理者の合言葉と確認コードの種を作る（仕様書 第8.6.3節） |
 | `m2office.env.template`・`Caddyfile.template`・`launchd/` | 設定・入口・起動の雛形 |
 | `logrotate.sh` | サーバーのログのファイルを、週に 1 回入れ替える |

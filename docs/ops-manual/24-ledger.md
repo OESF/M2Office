@@ -63,7 +63,7 @@ sudo cat /etc/m2office/setup.conf
 | Google のログインのクライアントの ID | |
 | 同時に動かす数（`RUN_LANES` ／ `RUN_LANES_PER_TENANT`。変えたときだけ） | |
 
-**`setup.sh` を走らせ直すと、`m2office.env` は雛形から作り直されます。** 尋ねられる値と同時に動かす数は残りますが、手で足したほかの行（地図の位置を引く道具の `GEOCODER_URL`、前の鍵の `M2OFFICE_SECRET_KEY_OLD` など）は消えます。走らせ直す前に控え、終わったら足し直してください。
+**`setup.sh` を走らせ直すと、`m2office.env` はひな形から作り直されます。** 尋ねられる値・同時に動かす数・手で足した行（コミュニティの目録の `M2O_COMMUNITY_CATALOG`、地図の位置を引く道具の `GEOCODER_URL`、前の鍵の `M2OFFICE_SECRET_KEY_OLD` など）は残り、残した行の名前が画面に出ます。残らないのは、ひな形で決めている値を書き換えたもの（`LOG_LEVEL` など）です。
 
 ## 4. 入れ替え方
 
@@ -114,7 +114,7 @@ cd / && sudo -u m2office node --env-file=/etc/m2office/m2office.env /opt/m2offic
 cd / && sudo -u m2office node --env-file=/etc/m2office/m2office.env /opt/m2office/app/scripts/rotate-secrets.mjs
 ```
 
-前の鍵の行は 1 年残します。その間に `setup.sh` を走らせ直したら、この行を足し直します（3 の注意）。
+前の鍵の行は 1 年残します。`setup.sh` を走らせ直しても残ります。1 年たったら、行を消します。
 
 ### 4.3 Google のログインのシークレット
 

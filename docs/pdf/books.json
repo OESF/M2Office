@@ -1,12 +1,12 @@
 {
   "server-admin-manual.pdf": {
-    "source": "9ec97c31e06c0333e67434cceb8791f3f070622c953c9cfc7c31be026c0d64b0",
-    "sha256": "701864e59e5a28e6eebcd5a1f35c3d39936aeccea5a9d5969fdf9dd0f8b8b779",
+    "source": "edc3492d7d82b00414b640320c2d29098b1b91bda5aa07fa94d70ff69072b69b",
+    "sha256": "fcb7fa768136c5ad0f82aa763a0b28a0c34d64f6215a392cd4cc3f24f12434af",
     "builtOn": "2026-12-31"
   },
   "ops-manual.pdf": {
-    "source": "1450a585a652ced584a0d7454b1b9c1053a573887b63e9c76f1aa9b83f63b94a",
-    "sha256": "989d830b3c4ad3558332322fd83799dbee38358a893ced31bc2f1468e6823786",
+    "source": "ae15fee8fe6d60ad9e7b5906ad428f07d32c485937a2d717da7453802fa25dca",
+    "sha256": "d1cb8c9b0dc413cbd3c070ffb0e1e6508cd79b6116e7ae53ee51336598a307d6",
     "builtOn": "2026-12-31"
   },
   "hr-payroll-basis.pdf": {

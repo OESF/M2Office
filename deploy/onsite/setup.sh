@@ -340,6 +340,12 @@ render_all "$answers" "$work/out" "$NODE_BIN"
   printf 'DB_OWNER_PASSWORD_SAVED=%s\nDB_APP_PASSWORD_SAVED=%s\n' "$DB_OWNER_PASSWORD" "$DB_APP_PASSWORD"
   [ -n "$DNS_TOKEN" ] && printf 'DNS_TOKEN_SAVED=%s\n' "$DNS_TOKEN"
 } >> "$work/out/m2office.env"
+# 手で足した行（尋ねない設定）を、前のファイルから写す。読めなければ、前のファイルを替えずに止まる
+if sudo test -f "$ENV_FILE"; then
+  sudo cat "$ENV_FILE" > "$work/env.before" || die "いまの設定（${ENV_FILE}）を読めません"
+  kept=$("$NODE_BIN" "$SCRIPT_DIR/keep-env.mjs" "$work/env.before" "$work/out/m2office.env") || die '手で足した設定の行を写せません'
+  [ -z "$kept" ] || info "手で足した行を残しました: ${kept}"
+fi
 sudo install -m 640 -o root -g "$SERVICE_USER" "$work/out/m2office.env" "$ENV_FILE"
 # 答えの記録（秘密の値は入れない。update.sh も読む）
 conf="$work/setup.conf"
