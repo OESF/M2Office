@@ -61,7 +61,7 @@ export function applyPrior(cur: BkIncomeAnswers, prior: PriorReturn, x: PriorCon
   const more = (p.relatives ?? []).filter((r) => !works(r.name) && !cur.relatives.some((c) => person(c.name) === person(r.name)));
   const room = more.slice(0, Math.max(0, BK_INCOME_LIMITS.family - cur.relatives.length));
   if (room.length > 0) { set('relatives', [...cur.relatives, ...room]); family.push(...room.map((r) => `${r.name}さん`)); }
-  if (family.length > 0) { read.done.push(`家族 ${family.length} 人（${names(family)}）`); read.check.push(`家族の、${x.year} 年の収入と、いまも養っているかを確かめてください`); }
+  if (family.length > 0) { read.done.push(`家族 ${family.length} 人（${names(family)}）`); read.check.push(`家族の、${x.year} 年の収入と障害・同居、いまも養っているかを確かめてください`); }
 
   // ---- 保険料と、支払った相手 ----
   const paid: string[] = [];

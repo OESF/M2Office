@@ -89,8 +89,8 @@ const CASES = [
   { id: 'R-03', what: '青色申告決算書の 2〜4 ページ（償却の方法 2 つ・期首と期末）', pages: [MONTHS, ASSETS, BALANCE], read: [READ.months, READ.assets, READ.balance], want: { statement: { filing: 'blue', history: { sales, purchase: buys, misc: 20_000 }, assets: ASSET_WANT, balance: BALANCE_WANT } } },
   { id: 'R-04', what: '決算書だけを読むとき（申告書のページは捨てる）', only: true, pages: [SECOND, ASSETS], read: [READ.second, READ.assets], want: { ...NOTHING, statement: { assets: ASSET_WANT } } },
   { id: 'R-05', what: '第四表（前の年の赤字と、この年の赤字）', pages: [loss('△420,000', ['300,000', '0', '300,000'])], read: [doc('fourth', { losses: [{ year: '令和5年', amount: '300,000' }], ownLoss: '△420,000' })], want: { answers: { losses: [{ year: 2023, amount: 300_000 }, { year: 2025, amount: 420_000 }] } } },
-  { id: 'R-06', what: '1 年前の決算書（入れない）', pages: [[ASSETS[0].replace('令和7年分', '令和6年分'), ASSETS[1]]], read: [{ ...READ.assets, year: '令和6年分' }], want: NOTHING },
-  { id: 'R-07', what: '合計の合わない減価償却の表（入れない）', pages: [[ASSETS[0], ASSETS[1].map((r) => r.map((c) => (c === '2,393,000' ? '2,500,000' : c)))]], read: [{ ...READ.assets, leftTotal: '2,500,000' }], want: NOTHING },
+  { id: 'R-06', what: '1 年前の決算書（入れない）', says: ['2024 年分'], pages: [[ASSETS[0].replace('令和7年分', '令和6年分'), ASSETS[1]]], read: [{ ...READ.assets, year: '令和6年分' }], want: NOTHING },
+  { id: 'R-07', what: '合計の合わない減価償却の表（入れない）', says: ['合計'], pages: [[ASSETS[0], ASSETS[1].map((r) => r.map((c) => (c === '2,393,000' ? '2,500,000' : c)))]], read: [{ ...READ.assets, leftTotal: '2,500,000' }], want: NOTHING },
   { id: 'R-08', what: '収支内訳書（白色）', pages: [WHITE], read: [doc('assets', { form: '収支内訳書', assets: [{ name: '冷蔵ショーケース', acquired: '令和4年10月', cost: '480,000', method: '定額法', life: '6年', pct: '100%', left: '219,600', note: '' }], leftTotal: '219,600' })], want: { statement: { filing: 'white', assets: [{ name: '冷蔵ショーケース', acquired: '2022-10', cost: 480_000, life: 6, left: 219_600 }], balance: null } } },
   { id: 'R-09', what: '第四表（一部を引いた後の残り）', pages: [loss('', ['900,000', '650,000', '250,000'])], read: [doc('fourth', { losses: [{ year: '令和5年', amount: '250,000' }], ownLoss: 0 })], want: { answers: { losses: [{ year: 2023, amount: 250_000 }] } } },
 ].filter((c) => !arg('--only') || arg('--only').split(',').includes(c.id));
@@ -163,7 +163,7 @@ async function one(c, no) {
     if ('error' in docs) return { c, no, state: '読めない', why: docs.error };
     const r = scanPrior(docs, YEAR, !!c.only);
     const wrong = Object.entries(c.want).flatMap(([part, want]) => (Object.keys(want).length === 0 ? (same(r[part], want) ? [] : [[part, r[part]]]) : Object.entries(want).filter(([k, v]) => !same(r[part][k], v)).map(([k]) => [`${part}.${k}`, r[part][k]])));
-    const quiet = (c.says ?? []).filter((w) => !r.check.some((x) => x.includes(w)));
+    const quiet = (c.says ?? []).filter((w) => ![...r.check, ...r.skipped].some((x) => x.includes(w)));
     if (wrong.length === 0 && quiet.length === 0) return { c, no, state: '合格', why: [...r.skipped, ...r.check].join(' / ').slice(0, 200) };
     return { c, no, state: wrong.some(([, v]) => !empty(v)) ? '違う値' : '読めない', why: `${wrong.map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(' ')}${quiet.length > 0 ? ` 伝えていない: ${quiet.join('・')}` : ''} ${r.skipped.join(' / ')}\n    AI の答え: ${JSON.stringify(docs.docs)}` };
   } catch (err) { return { c, no, state: '読めない', why: err instanceof Error ? err.message : String(err) }; }

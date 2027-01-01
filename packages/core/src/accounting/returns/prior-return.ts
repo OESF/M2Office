@@ -75,12 +75,16 @@ export function boxesOf(out: PriorReturn, year: number, x: { taxable: number | n
   out.answers.prior = { year, boxes: { 31: x.taxable, 44: x.base, 50: x.due, 59: x.blue ?? 0 } };
 }
 
-const SMALL: [RegExp, BkIncomeSmallKind][] = [[/拠出年金|ideco|イデコ/i, 'ideco'], [/心身障害/, 'disabled'], [/小規模/, 'mutual']];
+const SMALL: [RegExp, BkIncomeSmallKind][] = [[/拠出年金|個人型年金|ideco|イデコ/i, 'ideco'], [/心身障害/, 'disabled'], [/小規模|中小企業基盤整備機構/, 'mutual']];
+/** 区分の見出し。掛金の区分には iDeCo も入るので、種類は決められない。 */
+const HEADING = /^(社会保険料|小規模企業共済等掛金)(等?控除|の計)?$/;
+const UNNAMED = '社会保険料と掛金: 名前を読めないものがありました。証明書を読み込むか、手で入れてください';
 /** 社会保険料と掛金の名前から、答えの行を作る。年末調整で済んだ分（源泉徴収票のとおり）は、証明書が要らないので入れない。 */
 export function paidNames(out: PriorReturn, names: readonly string[]): void {
   const social = (out.answers.social ??= []);
   const small = (out.answers.small ??= []);
   for (const label of names.map((n) => n.trim()).filter((n) => n && !/源泉徴収|次葉|合計/.test(n))) {
+    if (HEADING.test(label)) { if (!out.skipped.includes(UNNAMED)) out.skipped.push(UNNAMED); continue; }
     const kind = SMALL.find(([re]) => re.test(label))?.[1];
     if (kind) { if (!small.some((s) => s.kind === kind)) small.push({ kind, amount: null }); } else if (social.length < BK_INCOME_LIMITS.lines && !social.some((s) => s.label === label)) social.push({ label: label.slice(0, 20), amount: null });
   }

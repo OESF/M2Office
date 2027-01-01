@@ -23,9 +23,9 @@ const STATEMENT_PROMPT = [
 ];
 const RETURN_PROMPT = [
   '- "first"（申告書 第一表）: "name" 氏名、"kana" フリガナ、"postal" 郵便番号、"address" 納税地（住所）、"phone" 電話番号、"office" 税務署の名前、"birth" 生年月日、"job" 職業、"shop" 屋号、"incomes" は「収入金額等」の、額の書いてある行ごとの {"row" 行の名前、"amount" 額}、"taxable" 課税される所得金額、"base" 再差引所得税額（基準所得税額）、"surtax" 復興特別所得税額、"total" 所得税及び復興特別所得税の額、"due" 申告納税額、"blue" 青色申告特別控除額、"life" 生命保険料控除、"quake" 地震保険料控除、"medical" 医療費控除、"gift" 寄附金控除、"housing" 住宅借入金等特別控除（区分の番号は写さない）',
-  '- "second"（申告書 第二表）: "incomes" は「所得の内訳」の 1 行ごとの {"kind" 所得の種類、"name" 支払者の名称、"address" 支払者の所在地等}、"social" は「社会保険料控除」「小規模企業共済等掛金控除」の種類の名前の並び、"marks" は「本人に関する事項」で印の付いた言葉の並び（寡婦・死別・離婚・生死不明・未帰還・ひとり親・勤労学生・障害者・特別障害者）、"spouse" 配偶者の {"name"、"birth" 生年月日、"marks" 丸か印の付いた言葉の並び（障・特障・別居 など）}（無ければ null）、"relatives" 親族の 1 人ごとの {"name"、"relation" 続柄、"birth"、"marks"}、"aparts" は「別居の控除対象配偶者・控除対象扶養親族等の氏名・住所」の {"name"、"address"}、"workers" は「事業専従者に関する事項」の {"name"、"birth"}、"resident" 住民税の徴収方法で印の付いた方の言葉、"otherOffice" 「他都道府県の事務所等」に印があれば true、"giftTo" 寄附先の名称',
+  '- "second"（申告書 第二表）: "incomes" は「所得の内訳」の 1 行ごとの {"kind" 所得の種類、"name" 支払者の名称、"address" 支払者の所在地等}、"social" は「社会保険料控除」「小規模企業共済等掛金控除」に書いてある、払った保険や掛金の名前（「国民年金」など。欄の見出しは写さない）の並び、"marks" は「本人に関する事項」で印の付いた言葉の並び（寡婦・死別・離婚・生死不明・未帰還・ひとり親・勤労学生・障害者・特別障害者）、"spouse" 配偶者の {"name"、"birth" 生年月日、"marks" 丸か印の付いた言葉の並び（障・特障・別居 など。言い換えずに、書いてあるとおり）}（無ければ null）、"relatives" 親族の 1 人ごとの {"name"、"relation" 続柄、"birth"、"marks"}、"aparts" は「別居の控除対象配偶者・控除対象扶養親族等の氏名・住所」の {"name"、"address"}、"workers" は「事業専従者に関する事項」の {"name"、"birth"}、"resident" 住民税の徴収方法で印の付いた方の言葉、"otherOffice" 「他都道府県の事務所等」に印があれば true、"giftTo" 寄附先の名称',
   '- "fourth"（申告書 第四表（二））: "losses" は「繰越損失を差し引く計算」の、前の年ごとの {"year" 損失が生じた年（「令和6年」のように、書いてあるとおり）、"amount" 「翌年分以後に繰り越して差し引かれる損失額」の列の額（ほかの列の額は写さない）}、"ownLoss" 「翌年以後に繰り越す損失額」の、青色申告者の損失の金額',
-  '- "insurance"（社会保険料控除等の明細、保険料控除の明細）: "social" 社会保険の種類と、小規模企業共済等掛金の種類の名前の並び、"policies" は {"kind"、"company" 保険会社の名前}。kind は "newGeneral"（一般・新）・"oldGeneral"（一般・旧）・"newPension"（個人年金・新）・"oldPension"（個人年金・旧）・"care"（介護医療）・"quake"（地震）・"oldLong"（旧長期損害）',
+  '- "insurance"（社会保険料控除等の明細、保険料控除の明細）: "social" 払った社会保険と掛金の、1 行ごとの名前（「国民健康保険」「国民年金」「小規模企業共済」など）の並び。「社会保険料」「小規模企業共済等掛金」は区分の見出しなので写さない、"policies" は {"kind"、"company" 保険会社の名前}。kind は "newGeneral"（一般・新）・"oldGeneral"（一般・旧）・"newPension"（個人年金・新）・"oldPension"（個人年金・旧）・"care"（介護医療）・"quake"（地震）・"oldLong"（旧長期損害）',
   '- "gifts"（寄附金の明細、寄附金の特別控除額の計算明細書）: "names" 寄附先の名前の並び',
   HOUSING_PROMPT[0]!,
 ];
@@ -35,9 +35,9 @@ const promptOf = (statementOnly: boolean): string => [
   '書いてある文字と数字を、そのまま写してください。計算・推測・補いをしないでください。空欄の額は 0、字がかすれて読めない額は null にします。「△」や「-」の付いた額は、印も付けたまま写します。',
   '次の形の JSON だけを返してください: {"documents": [ページ, ...], "myNumber": 12 桁の個人番号（マイナンバー）が写っていれば true}。個人番号そのものは、どこにも書かないでください。',
   '',
-  'どのページにも入れる項目: "type"（種類）、"year"（何年分か。「令和7年分」のように、書いてあるとおりの文字。無ければ null）、"name"（氏名。無ければ null）、"form"（「青色申告決算書」か「収支内訳書」と書いてあれば、その言葉）',
+  'どのページにも入れる項目: "type"（種類。下の一覧の英語の記号を、そのまま 1 つ。ページの題名は書かない）、"year"（何年分か。「令和7年分」のように、書いてあるとおりの文字。無ければ null）、"name"（氏名。無ければ null）、"form"（「青色申告決算書」か「収支内訳書」と書いてあれば、その言葉）',
   '',
-  '種類ごとの項目（1 枚に 2 つの表があれば、2 件に分ける）:',
+  '種類ごとの項目（1 枚に 2 つの表があれば、2 件に分ける。どの項目も、ページの中にじかに並べ、記号の名前でまとめない。「並び」は配列にする）:',
   ...(statementOnly ? [] : RETURN_PROMPT), ...STATEMENT_PROMPT,
   '- "other"（上のどれでもないページ。決算書の 1 ページ目の損益計算書も、これにする）: "title" ページの名前',
   '',
@@ -67,6 +67,28 @@ function birthOf(v: unknown): string | null {
   const y = (/^[昭S]/i.test(m[1]!) ? 1925 : 1911) + (m[2] === '元' ? 1 : Number(m[2]));
   return `${y}-${m[3]!.padStart(2, '0')}-${m[4]!.padStart(2, '0')}`;
 }
+/** 印の付いた言葉。「特障 別居」のように 1 つの文字で返ることもあるので、区切りで分ける。 */
+const marksOf = (v: unknown): string[] => strings(typeof v === 'string' ? v.split(/[\s、・,，/／]/) : v, 12, 12).map((m) => m.replace(/\s/g, ''));
+
+const TYPES = new Set(['first', 'second', 'fourth', 'insurance', 'gifts', 'housing_detail', 'months', 'assets', 'balance', 'other']);
+/** ページの題名と種類。上から順に見る。 */
+const TITLES: [RegExp, string][] = [
+  [/第一表/, 'first'], [/第二表/, 'second'], [/第四表/, 'fourth'], [/月別売上/, 'months'], [/減価償却/, 'assets'], [/貸借対照/, 'balance'], [/損益計算/, 'other'],
+  [/住宅借入金|住宅ローン/, 'housing_detail'], [/寄附/, 'gifts'], [/保険料控除|等掛金/, 'insurance'],
+];
+/** その種類のページにしか無い項目。 */
+const FIELDS: [string, string][] = [['taxable', 'first'], ['relatives', 'second'], ['ownLoss', 'fourth'], ['policies', 'insurance'], ['leftTotal', 'assets'], ['debtTotal', 'balance'], ['salesTotal', 'months']];
+/**
+ * ページの種類と中身をそろえる。AI は、記号の代わりにページの題名を書いたり、項目を記号の名前でまとめたりすることがある。
+ *
+ * @returns 種類が分からなければ、`type` は空
+ */
+function pageOf(raw: Record<string, unknown>): { type: string; d: Record<string, unknown> } {
+  const said = String(raw['type'] ?? '').normalize('NFKC');
+  const inner = [...TYPES].map((t) => raw[t]).find((v) => v && typeof v === 'object' && !Array.isArray(v));
+  const d = inner ? { ...raw, ...obj(inner) } : raw;
+  return { type: TYPES.has(said) ? said : TITLES.find(([re]) => re.test(said))?.[1] ?? FIELDS.find(([k]) => k in d)?.[1] ?? '', d };
+}
 /** 事業・給与・公的年金の行か。ほかの収入があれば、本人に伝える。 */
 const USUAL = /営業|給与|公的年金/;
 
@@ -82,9 +104,8 @@ export function scanPrior(read: ProofDocs, year: number, statementOnly: boolean)
   const mixed = new Set<string>();
   const owned: { rows: PriorAsset[]; totals: (number | null)[] } = { rows: [], totals: [] };
   let [used, undated, quake, life, loan] = [0, false, false, false, false];
-  for (const d of read.docs) {
-    const type = String(d['type']);
-    if (type === 'other' || (statementOnly && !['months', 'assets', 'balance'].includes(type))) continue;
+  for (const { type, d } of read.docs.map(pageOf)) {
+    if (type === 'other' || (statementOnly && type && !['months', 'assets', 'balance'].includes(type))) continue;
     const y = proofYear(d['year']);
     if (typeof y === 'number' && y !== year) { mixed.add(`${y} 年分のページです。${year} 年分を入れてください`); continue; }
     used += 1;
@@ -102,15 +123,19 @@ export function scanPrior(read: ProofDocs, year: number, statementOnly: boolean)
       const has = (k: string) => (money(d[k]) ?? 0) > 0;
       seen.medical = has('medical'); life = has('life'); quake = has('quake'); loan = has('housing');
       if (has('gift')) seen.gifts.push('');
-      seen.incomes = list(d['incomes'], 20).filter((r) => (signed(r['amount']) ?? 0) !== 0).map((r) => words(r['row'], 20)).filter((r) => r && !USUAL.test(r)).map((r) => `${r}の収入`);
+      seen.incomes = list(d['incomes'], 20).filter((r) => (signed(r['amount']) ?? 0) !== 0).map((r) => words(r['row'], 20).replace(/\s[ア-ン]$/, '')).filter((r) => r && !USUAL.test(r)).map((r) => `${r}の収入`);
     } else if (type === 'second') second(out, d, seen);
     else if (type === 'fourth') {
       const losses = list(d['losses'], 3).map((l) => ({ year: proofYear(l['year']), amount: Math.abs(signed(l['amount']) ?? 0) }));
       const own = Math.abs(signed(d['ownLoss']) ?? 0);
       if (losses.some((l) => l.amount > 0 && typeof l.year !== 'number')) out.skipped.push('繰り越した赤字: いつの赤字かを読めませんでした。「繰り越した赤字」に手で入れてください');
-      else a.losses = [...losses.filter((l) => l.amount > 0 && (l.year as number) < year).map((l) => ({ year: l.year as number, amount: l.amount })), ...(own > 0 ? [{ year, amount: own }] : [])];
+      else {
+        // 第四表は 2 枚ある。もう 1 枚に額が無くても、読んだものを消さない
+        const rows = [...losses.filter((l) => l.amount > 0 && (l.year as number) < year).map((l) => ({ year: l.year as number, amount: l.amount })), ...(own > 0 ? [{ year, amount: own }] : [])];
+        a.losses = [...(a.losses ?? []), ...rows.filter((r) => !(a.losses ?? []).some((l) => l.year === r.year))];
+      }
     } else if (type === 'insurance') {
-      paidNames(out, strings(d['social'], 20, 20));
+      paidNames(out, strings(d['social'], 20, 100));
       policyNames(out, list(d['policies'], 40).map((p) => ({ kind: String(p['kind']), company: words(p['company'], 30) })).filter((p) => KINDS.has(p.kind)));
     } else if (type === 'gifts') seen.gifts.push(...strings(d['names'], 40, 40));
     else if (type === 'housing_detail') home(out, d);
@@ -146,29 +171,30 @@ export function scanPrior(read: ProofDocs, year: number, statementOnly: boolean)
 }
 
 const KINDS = new Set(['newGeneral', 'oldGeneral', 'newPension', 'oldPension', 'care', 'quake', 'oldLong']);
+/** 印の言葉から、障害の区分を決める。紙の「特障」を、AI が「特別障害者」と書くこともある。 */
+const disabilityOf = (marks: readonly string[]): BkIncomeRelative['disability'] => (marks.some((m) => /特障|特別障害/.test(m)) ? 'special' : marks.some((m) => m.includes('障')) ? 'general' : 'none');
 const WIDOW: [string, BkIncomeWidow][] = [['死別', 'death'], ['離婚', 'divorce'], ['生死不明', 'unknown'], ['未帰還', 'missing']];
 
 /** 第二表。付いている印から、家族と本人のことを決める。 */
 function second(out: PriorReturn, d: Record<string, unknown>, seen: { salaries: string[]; pensions: string[]; gifts: string[] }): void {
   const a = out.answers;
-  const marksOf = (v: unknown) => strings(v, 12, 12).map((m) => m.replace(/\s/g, ''));
   const mine = marksOf(d['marks']);
   const has = (word: string) => mine.some((m) => m.includes(word));
   // 2 枚目からの第二表には、本人と配偶者のことは書いていない
-  a.disability ??= has('特別障害') ? 'special' : has('障害') ? 'general' : 'none';
+  a.disability ??= disabilityOf(mine);
   a.widow ??= has('ひとり親') ? 'single-parent' : has('寡婦') ? 'widow' : 'none';
   a.widowBy ??= a.widow === 'widow' ? WIDOW.find(([w]) => has(w))?.[1] ?? null : null;
   const homes = list(d['aparts'], 10).map((x) => ({ name: words(x['name'], 30), address: words(x['address'], 60) }));
   const one = (r: Record<string, unknown>, relation: string): BkIncomeRelative => {
     const [name, marks] = [words(r['name'], 30), marksOf(r['marks'])];
     const apart = marks.some((m) => m.includes('別居'));
-    return { name, relation, birthDate: birthOf(r['birth']), pay: null, pension: 0, other: 0, disability: marks.some((m) => m.includes('特障')) ? 'special' : marks.some((m) => m.startsWith('障')) ? 'general' : 'none', cohabiting: !apart, address: apart ? homes.find((h) => h.name.replace(/\s/g, '') === name.replace(/\s/g, ''))?.address ?? '' : '' };
+    return { name, relation, birthDate: birthOf(r['birth']), pay: null, pension: 0, other: 0, disability: disabilityOf(marks), cohabiting: !apart, address: apart ? homes.find((h) => h.name.replace(/\s/g, '') === name.replace(/\s/g, ''))?.address ?? '' : '' };
   };
   const spouse = d['spouse'] ? one(obj(d['spouse']), '配偶者') : null;
   a.spouse ??= spouse?.name ? spouse : null;
   a.relatives = [...(a.relatives ?? []), ...list(d['relatives'], 10).map((r) => one(r, words(r['relation'], 10))).filter((r) => r.name)];
   a.workers = [...(a.workers ?? []), ...list(d['workers'], 10).map((w) => ({ name: words(w['name'], 40), birthDate: birthOf(w['birth']), months: 0, amount: null })).filter((w) => w.name)];
-  paidNames(out, strings(d['social'], 20, 20));
+  paidNames(out, strings(d['social'], 20, 100));
   const incomes = list(d['incomes'], 20).map((r) => ({ kind: words(r['kind'], 20), name: words(r['name'], 80), address: words(r['address'], 60) }));
   a.payers = [...(a.payers ?? []), ...incomes.filter((r) => /事業|営業/.test(r.kind) && r.name && r.address).map((r) => ({ party: r.name, address: r.address, withheld: null }))];
   seen.salaries.push(...incomes.filter((r) => r.kind.includes('給与')).map((r) => r.name));

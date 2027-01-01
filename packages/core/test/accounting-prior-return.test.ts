@@ -92,6 +92,24 @@ test('写真と PDF: 印から家族と本人のことを決め、合計を確�
   assert.deepEqual(r.skipped, []);
 });
 
+test('写真と PDF: 種類を題名で答えても、項目を記号の名前でまとめても、印を 1 つの文字で返しても、同じ答えになる', () => {
+  const title: Record<string, string> = { first: '所得税及び復興特別所得税の確定申告書 第一表', second: '確定申告書　第二表', insurance: '社会保険料控除等・生命保険料控除の明細', months: '青色申告決算書（一般用） 2ページ ○月別売上（収入）金額及び仕入金額', assets: '青色申告決算書（一般用） 3ページ ○減価償却費の計算', balance: '貸借対照表（資産負債調）' };
+  const join = (v: unknown) => (Array.isArray(v) ? v.join(' ') : v);
+  const loose = PAGES.map((p): Record<string, unknown> => { const q: Record<string, unknown> = { ...p }; return p.type === 'second' ? { ...q, marks: join(q['marks']), relatives: (q['relatives'] as Record<string, unknown>[]).map((r) => ({ ...r, marks: join(r['marks']) })) } : q; });
+  const want = scan(PAGES);
+  assert.deepEqual(scan(loose.map((p) => ({ ...p, type: title[String(p['type'])] }))), want);
+  assert.deepEqual(scan(loose.map((p) => { const { type, year, name, form, ...rest } = p; return { type: title[String(type)], year, name, form, [String(type)]: Array.isArray(rest[String(type)]) ? rest[String(type)] : rest, ...(Array.isArray(rest[String(type)]) ? rest : {}) }; })), want);
+  assert.deepEqual(scan(loose.map((p) => ({ ...p, type: '3ページ' })).slice(3)).statement, scan(PAGES.slice(3)).statement);
+  assert.deepEqual(scan(loose.map((p) => ({ ...p, type: title[String(p['type'])] })), true).answers, {}, '決算書だけのときは、題名で返っても申告書のページを捨てる');
+  const fourth = scan([page('第四表（二）', { losses: [{ year: '令和5年', amount: 300_000 }, { year: '令和6年', amount: 0 }], ownLoss: '△420,000' }), page('第四表（一）', { losses: [], ownLoss: 0 })]);
+  assert.deepEqual(fourth.answers.losses, [{ year: 2023, amount: 300_000 }, { year: 2025, amount: 420_000 }]);
+  for (const [mark, want] of [['特障', 'special'], ['特別障害者', 'special'], ['同居特別障害者', 'special'], ['障', 'general'], ['障害者', 'general'], ['別居', 'none']] as const) assert.equal(scan([page('second', { relatives: [{ name: '架空 次郎', relation: '子', marks: [mark] }] })]).answers.relatives![0]!.disability, want, mark);
+  const heading = scan([page('insurance', { social: ['社会保険料', '社会保険料', '小規模企業共済等掛金'], policies: [] })]);
+  assert.deepEqual([heading.answers.social, heading.answers.small, heading.skipped.length], [[], [], 1], '区分の見出しからは、種類を決めない');
+  const named = scan([page('insurance', { social: ['国民年金', '独立行政法人 中小企業基盤整備機構の共済契約の掛金（小規模企業共済）', '個人型年金加入者掛金'], policies: [] })]);
+  assert.deepEqual([named.answers.social!.map((x) => x.label), named.answers.small!.map((x) => x.kind)], [['国民年金'], ['mutual', 'ideco']]);
+});
+
 test('写真と PDF: 違う年のページ・合わない合計・読めない額は入れない。担当が渡した申告書のページは捨てる', () => {
   assert.match(scan([{ ...PAGES[4]!, year: '令和6年分' }]).skipped.join(), /2024 年分のページです/);
   const bad = scan([{ ...PAGES[0]!, surtax: '9,999' }, { ...PAGES[3]!, salesTotal: '9,000,000' }, { ...PAGES[4]!, leftTotal: '1' }, { ...PAGES[5]!, debtTotal: null }]);
