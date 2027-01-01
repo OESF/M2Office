@@ -5,11 +5,12 @@
  */
 
 import {
-  BK_INCOME_BILLS, BK_INCOME_EFFORTS, BK_INCOME_GIFTS, BK_INCOME_LIFE, BK_INCOME_QUAKE, BK_INCOME_SMALL, BK_INCOME_WIDOW, bkMedicalTotals, bkPolicyTotals,
-  type BkIncomeAnswers, type BkIncomeBooks, type BkFiler, type BkIncomeRelative, type BkReturnRow, type BkReturnSheet,
+  BK_HOUSING_DEALS, BK_HOUSING_SCOPES, BK_HOUSING_TYPES, BK_INCOME_BILLS, BK_INCOME_CREDITS, BK_INCOME_EFFORTS, BK_INCOME_GIFTS, BK_INCOME_LIFE, BK_INCOME_QUAKE, BK_INCOME_SMALL, BK_INCOME_WIDOW, bkMedicalTotals, bkPolicyTotals,
+  type BkIncomeAnswers, type BkIncomeBooks, type BkIncomeCredit, type BkFiler, type BkIncomeRelative, type BkReturnRow, type BkReturnSheet,
 } from '@m2office/shared';
 import { csvText } from '../../files/sheet.js';
 import { ageAtLeast } from '../../hr/personal-deductions.js';
+import { housingClause } from '../law/housing-loan.js';
 import type { IncomeBoxes, IncomeTaxResult } from './income-tax.js';
 
 /** 欄の番号を、様式と同じ書き方にする（50 までは丸囲み、51 からはかっこ、収入は丸囲みのカナ）。 */
@@ -31,11 +32,13 @@ const FIRST: { title: string; boxes: [string, string][] }[] = [
   },
   {
     title: '税金の計算', boxes: [
-      ['31', '課税される所得金額'], ['32', '㉛に対する税額'], ['42', '差引所得税額'], ['44', '再差引所得税額（基準所得税額）'], ['45', '復興特別所得税額'], ['46', '所得税及び復興特別所得税の額'], ['49', '源泉徴収税額'], ['50', '申告納税額'], ['51', '予定納税額'], ['52', '第 3 期分の税額（納める税金）'], ['53', '第 3 期分の税額（還付される税金）'],
+      ['31', '課税される所得金額'], ['32', '㉛に対する税額'], ['35', '（特定増改築等）住宅借入金等特別控除'], ['36', '政党等寄附金等特別控除'], ['42', '差引所得税額'], ['44', '再差引所得税額（基準所得税額）'], ['45', '復興特別所得税額'], ['46', '所得税及び復興特別所得税の額'], ['49', '源泉徴収税額'], ['50', '申告納税額'], ['51', '予定納税額'], ['52', '第 3 期分の税額（納める税金）'], ['53', '第 3 期分の税額（還付される税金）'],
     ],
   },
-  { title: 'その他', boxes: [['56', '公的年金等以外の合計所得金額'], ['57', '配偶者の合計所得金額'], ['58', '専従者給与（控除）額の合計額'], ['59', '青色申告特別控除額'], ['60', '雑所得・一時所得等の源泉徴収税額の合計額']] },
+  { title: 'その他', boxes: [['56', '公的年金等以外の合計所得金額'], ['57', '配偶者の合計所得金額'], ['58', '専従者給与（控除）額の合計額'], ['59', '青色申告特別控除額'], ['60', '雑所得・一時所得等の源泉徴収税額の合計額'], ['62', '本年分で差し引く繰越損失額']] },
 ];
+/** 第四表（赤字の年と、繰り越した赤字で所得が残らない年だけ）の欄の名前。 */
+const FOURTH: [string, string][] = [['67', '経常所得'], ['81', '損失額又は所得金額の合計額'], ['82', '青色申告者の損失の金額'], ['93', '医療費控除と寄附金控除の計算で使用する所得金額の合計額']];
 /** 0 でも出す欄。ほかは、額があるときだけ出す。 */
 const ALWAYS = new Set(['ア', '1', '12', '13', '25', '26', '30', '31', '32', '42', '44', '45', '46', '49', '50']);
 
@@ -61,6 +64,31 @@ export function firstSheet(r: IncomeTaxResult): BkReturnSheet[] {
     return rows.length > 0 ? [{ id: `1-${n}`, title: `第一表　${g.title}`, split: false, rows }] : [];
   });
 }
+
+/** 第四表と、繰り越した赤字の計算。 */
+export function lossSheets(r: IncomeTaxResult, year: number): BkReturnSheet[] {
+  const b = r.boxes;
+  const { sheet } = r.loss;
+  const at = (k: string) => [3, 2, 1, 0].map((ago) => b[`${k}${ago}`] ?? null);
+  const lines = ([['前年分までに引ききれなかった損失額', 'loss'], ['本年分で差し引く損失額', 'used'], ['翌年分以後に繰り越して差し引かれる損失額', 'next']] as [string, string][]).map(([label, k]) => row(label, at(k))).filter((x) => x.cells!.some((c) => c !== null));
+  const totals = FOURTH.filter(([no]) => b[no] !== undefined).map(([no, label]): BkReturnRow => ({ no: incomeBoxNo(no), label, a: null, b: null, c: b[no]!, how: r.how[no] ?? '' }));
+  return [
+    ...(sheet ? [{ id: '4-total', title: '第四表　損失額の計算', split: false, rows: totals }] : []),
+    ...table('4-years', sheet ? '第四表　繰越損失を差し引く計算' : '繰り越した赤字の計算', [3, 2, 1, 0].map((ago) => `${year - ago} 年の赤字`), lines),
+  ];
+}
+
+/** 第二表の「特例適用条文等」に書くこと。住宅ローン控除の住み始めた日と、税額から引く寄附の条文。 */
+export function clauseText(a: BkIncomeAnswers, r: IncomeTaxResult): string {
+  if (!r.boxes['35'] && !r.boxes['36']) return '';
+  const on = a.slips.filter((s) => s.housing > 0 && s.housingOn).map((s) => housingClause({ movedIn: s.housingOn! }));
+  const home = !r.boxes['35'] ? [] : r.housing && a.housing ? [housingClause(a.housing)] : on;
+  const laws: [BkIncomeCredit, string][] = [['party', '措法41の18'], ['npo', '措法41の18の2'], ['public', '措法41の18の3']];
+  return [...home, ...laws.filter(([k]) => r.credits[k] && r.credits[k].amount > 0).map(([, x]) => x)].join('、').slice(0, 100);
+}
+
+/** 第二表の「寄附金控除」に書く寄附（税額から引くものは、ここに書かない）。 */
+export const deductedList = (a: BkIncomeAnswers, r: IncomeTaxResult): BkIncomeAnswers['gifts'] => (r.loss.sheet ? [] : a.gifts.filter((g) => !g.credit || r.ways[g.credit] === 'deduct'));
 
 /** 源泉所得税を引いた相手の、額と所在地（支払調書の額があれば、それを使う）。 */
 export function payersOf(a: BkIncomeAnswers, books: BkIncomeBooks): { party: string; address: string; pay: number; tax: number }[] {
@@ -121,18 +149,53 @@ export function secondSheet(a: BkIncomeAnswers, books: BkIncomeBooks, r: IncomeT
     ...table('2-self', '第二表　本人に関する事項', ['当てはまるもの'], self.length > 0 ? [row('⑰から⑳まで', [self.join('・')])] : []),
     ...table('2-people', '第二表　配偶者や親族に関する事項', ['続柄', '生年月日', '当てはまるもの'], people),
     ...table('2-workers', '第二表　事業専従者に関する事項', ['続柄', '生年月日', '従事した月数', '給与（控除）額'], workersOf(a, books).map((w) => row(w.name, [w.relation, day(w.birthDate), w.months > 0 ? `${w.months} か月` : '', w.amount]))),
-    ...table('2-gifts', '第二表　㉙ 寄附金控除', ['寄附した日', '所在地', '寄附金'], a.gifts.map((g) => row(g.to, [day(g.on), g.address, g.amount]))),
+    ...table('2-gifts', '第二表　㉙ 寄附金控除', ['寄附した日', '所在地', '寄附金'], deductedList(a, r).map((g) => row(g.to, [day(g.on), g.address, g.amount]))),
+    ...table('2-clause', '第二表　特例適用条文等', ['書くこと'], clauseText(a, r) ? [row('特例適用条文等', [clauseText(a, r)])] : []),
     ...table('2-local', '第二表　住民税・事業税に関する事項', ['書くこと'], local),
   ];
 }
 
-/** 保険料の証明書と医療費の明細書に書くこと。e-Tax に読み込むデータの、明細書と同じ中身。 */
-export function detailSheets(a: BkIncomeAnswers): BkReturnSheet[] {
+/** 住宅借入金等特別控除額の計算明細書。 */
+function housingSheets(a: BkIncomeAnswers, r: IncomeTaxResult): BkReturnSheet[] {
+  const [h, x] = [a.housing, r.housing];
+  if (!h || !x) return [];
+  const share = (p: { share: [number, number] } | null) => (p ? (p.share[0] === p.share[1] ? '全部' : `${p.share[0]} / ${p.share[1]}`) : null);
+  const two = (label: string, home: string | number | null, land: string | number | null) => row(label, [home, land]);
+  return [
+    ...table('3-house', '住宅借入金等特別控除額の計算明細書　家と土地', ['家', '土地'], [
+      two('住み始めた日', day(h.movedIn), h.land ? day(h.movedIn) : null), two('種類と買い方', `${BK_HOUSING_TYPES[h.type!]}・${BK_HOUSING_DEALS[h.deal!]}`, null), ...(h.contractedOn ? [two('契約日', day(h.contractedOn), null)] : []),
+      two('補助金を引く前の代金', h.house.price, h.land?.price ?? null), two('補助金', h.house.subsidy, h.land?.subsidy ?? null), two('総面積（平方メートル）', String(h.house.area), h.land ? String(h.land.area) : null), two('居住用の面積（平方メートル）', String(h.house.living), h.land ? String(h.land.living) : null),
+      two('① 共有持分', share(h.house), share(h.land)), two('② 持分の代金', x.house.mine, x.land?.mine ?? null), two('③ 贈与の特例の額', x.house.gift, x.land?.gift ?? null), two('④ 持分に係る取得対価の額', x.house.own, x.land?.own ?? null),
+    ]),
+    ...table('3-loan', '住宅借入金等特別控除額の計算明細書　年末残高', ['⑤ 年末残高', '⑧ ④と⑦の少ない方', '⑨ 居住用割合', '⑩ 居住用の分'], [
+      ...(['house', 'land', 'both'] as const).flatMap((k) => { const c = x.columns[k]; return c ? [row(BK_HOUSING_SCOPES[k], [c.balance, c.lower, c.living === null ? '家と土地で別' : `${c.living.toFixed(1)}%`, c.amount])] : []; }),
+      row('⑪ 合計', [null, null, null, x.balance]), row(`⑫ 控除額（番号 ${x.row.no}。限度 ${x.row.limit.toLocaleString('ja-JP')} 円 × ${x.row.perMille / 10}%）`, [null, null, null, x.amount]),
+    ]),
+  ];
+}
+
+/** 税額から引く寄附の、計算明細書。 */
+function creditSheets(a: BkIncomeAnswers, r: IncomeTaxResult): BkReturnSheet[] {
+  const title: Record<BkIncomeCredit, string> = { party: '政党等寄附金特別控除額の計算明細書', npo: '認定NPO法人等寄附金特別控除額の計算明細書', public: '公益社団法人等寄附金特別控除額の計算明細書' };
+  return (Object.keys(BK_INCOME_CREDITS) as BkIncomeCredit[]).flatMap((k) => {
+    const c = r.credits[k];
+    if (!c) return [];
+    const steps: [string, number][] = [
+      ['① 寄附金の額', c.own], ['② ①のほかの寄附金の額', c.other], ['⑤ 所得金額の合計額 × 40%', c.limit], ['⑦ ①と、⑤−②の少ない方', c.usable], ['⑧ 2 千円 − ②', c.floor], ['⑨（⑦−⑧）× 率', c.before], ['⑪ 所得税の額 × 25%', c.quarter],
+      ...(k === 'npo' && c.rest !== c.quarter ? [['⑫ ⑪ − 公益社団法人等の控除額', c.rest] as [string, number]] : []), [k === 'npo' ? '⑬ 控除額' : '⑫ 控除額', c.amount],
+    ];
+    return table(`3-credit-${k}`, title[k], ['額'], [...a.gifts.filter((g) => g.credit === k).map((g) => row(`${g.to}（${day(g.on)}）`, [g.amount])), ...steps.map(([x, n]) => row(x, [n]))]);
+  });
+}
+
+/** 明細書に書くこと（第四表・住宅ローン・税額から引く寄附・保険料・医療費）。e-Tax に読み込むデータの、明細書と同じ中身。 */
+export function detailSheets(a: BkIncomeAnswers, r: IncomeTaxResult, year: number): BkReturnSheet[] {
   const m = a.medical;
   const sum = bkMedicalTotals(m);
   const total = row('合計', m.kind === 'self' ? ['', sum.paid, sum.covered] : ['', '', sum.paid, sum.covered]);
   const notice = m.notice.paid > 0 ? [row('医療費のお知らせ', ['', `書いてある額 ${m.notice.listed.toLocaleString('ja-JP')} 円`, m.notice.paid, m.notice.covered])] : [];
   return [
+    ...lossSheets(r, year), ...housingSheets(a, r), ...creditSheets(a, r),
     ...table('3-policies', '保険料の内訳', ['保険の種類', '払った額'], [...a.life.map((p) => row(p.company, [`生命保険　${BK_INCOME_LIFE[p.kind]}`, p.amount])), ...a.earthquake.map((p) => row(p.company, [BK_INCOME_QUAKE[p.kind], p.amount]))]),
     ...(m.kind === 'medical' && sum.paid > 0 ? table('3-medical', '医療費控除の明細書', ['病院・薬局など', '区分', '払った額', '戻った額'], [...notice, ...m.bills.map((b) => row(b.person, [b.payee, BK_INCOME_BILLS[b.kind], b.paid, b.covered])), total]) : []),
     ...(m.kind === 'self' && sum.paid > 0 ? [

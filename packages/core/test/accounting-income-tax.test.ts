@@ -14,9 +14,9 @@ import { calcIncomeTax, incomeTaxOf, pensionIncome, relativeIncome, type IncomeT
 
 const relative = (o: Partial<BkIncomeRelative>): BkIncomeRelative => ({ name: '架空 家族', relation: '子', birthDate: null, pay: 0, pension: 0, other: 0, disability: 'none', cohabiting: true, address: '', ...o });
 const answers = (o: Partial<BkIncomeAnswers> = {}): BkIncomeAnswers => ({ ...structuredClone(DEFAULT_INCOME_ANSWERS), birthDate: '1980-05-10', ...o });
-const slip = (o: Partial<BkIncomeAnswers['slips'][number]>): BkIncomeAnswers['slips'][number] => ({ kind: 'salary', payer: '架空商事', address: '', pay: 0, tax: 0, social: 0, life: 0, earthquake: 0, ...o });
+const slip = (o: Partial<BkIncomeAnswers['slips'][number]>): BkIncomeAnswers['slips'][number] => ({ kind: 'salary', payer: '架空商事', address: '', pay: 0, tax: 0, social: 0, life: 0, earthquake: 0, housing: 0, housingOn: null, ...o });
 const medical = (kind: BkIncomeAnswers['medical']['kind'], paid: number, covered = 0): BkIncomeAnswers['medical'] => ({ kind, notice: { listed: 0, paid: 0, covered: 0 }, bills: [{ person: '架空 太一', payee: '架空医院', kind: 'care', item: '', paid, covered }], effort: null, effortBy: '' });
-const gift = (kind: BkIncomeAnswers['gifts'][number]['kind'], amount: number): BkIncomeAnswers['gifts'][number] => ({ to: '架空市', kind, amount, on: '2026-05-01', address: '架空県架空市 1' });
+const gift = (kind: BkIncomeAnswers['gifts'][number]['kind'], amount: number): BkIncomeAnswers['gifts'][number] => ({ to: '架空市', kind, amount, on: '2026-05-01', address: '架空県架空市 1', credit: null });
 const calc = (o: Partial<BkIncomeAnswers> = {}, income = 4_000_000, more: Partial<IncomeTaxInput> = {}) => calcIncomeTax({ law: R8, answers: answers(o), business: { sales: 9_000_000, income, family: 0, blueDeduction: 650_000 }, withheld: 0, ...more });
 
 // 記入例は次男の年収を書いていない。第二表の「特親」が 6（万円）なので、合計所得が 115 万円を超え 120 万円以下になる年収を入れる

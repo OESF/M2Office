@@ -7,8 +7,8 @@
  */
 
 import {
-  BK_INCOME_GIFTS, BK_INCOME_LIFE, BK_INCOME_LIMITS, BK_INCOME_QUAKE, BK_INCOME_SMALL, BK_LIMITS,
-  type BkIncomeAnswers, type BkIncomeBooks, type BkIncomeGiftKind, type BkIncomeLifeKind, type BkIncomePolicy, type BkIncomeQuakeKind, type BkIncomeRead, type BkIncomeSmallKind,
+  BK_INCOME_CREDITS, BK_INCOME_GIFTS, BK_INCOME_LIFE, BK_INCOME_LIMITS, BK_INCOME_QUAKE, BK_INCOME_SMALL, BK_LIMITS,
+  type BkIncomeAnswers, type BkIncomeBooks, type BkIncomeCredit, type BkIncomeGiftKind, type BkIncomeLifeKind, type BkIncomePolicy, type BkIncomeQuakeKind, type BkIncomeRead, type BkIncomeSmallKind,
 } from '@m2office/shared';
 import { employmentIncome, stepFormula } from '../../hr/personal-deductions.js';
 import { jsonPart } from '../../llm/json.js';
@@ -17,6 +17,7 @@ import { aiAvailable } from '../../llm/unconfigured.js';
 import type { IncomeTaxRules } from '../law/income-tax-2026.js';
 import { parseAmount, parseDate, sameParty } from '../statement.js';
 import { obj, str } from './common.js';
+import { housingDay, HOUSING_PROMPT, readHousingBalance, readHousingDetail, type HousingRead } from './income-housing-proof.js';
 
 /** 1 つのファイルから受け取る書類の数。 */
 const MAX_DOCS = 40;
@@ -29,14 +30,15 @@ const PROMPT = [
   'どの書類にも入れる項目: "type"（種類）、"year"（何年分の書類か。「令和8年分」「令和8年度」のように、書いてあるとおりの文字。無ければ null）',
   '',
   '種類ごとの項目:',
-  '- "salary"（給与所得の源泉徴収票）: "name" 支払を受ける者の氏名、"payer" 支払者の氏名か名称、"address" 支払者の住所か所在地、"pay" 支払金額、"afterDeduction" 給与所得控除後の金額、"tax" 源泉徴収税額、"social" 社会保険料等の金額（下の段の額）、"socialInner" 社会保険料等の金額の上の段の内書き、"life" 生命保険料の控除額、"earthquake" 地震保険料の控除額、"housing" 住宅借入金等特別控除の額、"nationalPension" 国民年金保険料等の金額',
+  '- "salary"（給与所得の源泉徴収票）: "name" 支払を受ける者の氏名、"payer" 支払者の氏名か名称、"address" 支払者の住所か所在地、"pay" 支払金額、"afterDeduction" 給与所得控除後の金額、"tax" 源泉徴収税額、"social" 社会保険料等の金額（下の段の額）、"socialInner" 社会保険料等の金額の上の段の内書き、"life" 生命保険料の控除額、"earthquake" 地震保険料の控除額、"housing" 住宅借入金等特別控除の額、"housingFull" 摘要などに書いてある「住宅借入金等特別控除可能額」、"housingOn" 居住開始年月日、"housingKinds" 住宅借入金等特別控除区分の 1 回目と 2 回目の欄に書いてある文字の一覧（["住(特)"] の形。空の欄は入れない）、"nationalPension" 国民年金保険料等の金額',
   '- "pension"（公的年金等の源泉徴収票）: "name"、"payer"、"address"、"pay" 支払金額の合計、"tax" 源泉徴収税額の合計、"social" 社会保険料の額の合計',
   '- "fee"（報酬、料金、契約金及び賞金の支払調書）: "name" 支払を受ける者の氏名か名称、"payer" 支払者、"address" 支払者の住所か所在地、"pay" 支払金額の合計、"tax" 源泉徴収税額の合計',
   '- "social"（社会保険料の証明書や納付の確認書）: "label" は次のどれか: 国民年金・国民年金基金・国民健康保険・後期高齢者医療保険・介護保険・健康保険（任意継続）・そのほか書いてある名前。額は下の「額の項目」',
   '- "small"（小規模企業共済等掛金払込証明書）: "kind" は "mutual"（小規模企業共済）・"ideco"（個人型確定拠出年金 iDeCo。国民年金基金連合会が出す）・"disabled"（心身障害者扶養共済）。額は「額の項目」',
   '- "life"（生命保険料控除証明書）: "company" 保険会社の名前、"items" に区分ごとの {"kind", 額の項目}。kind は "newGeneral"（一般・新制度）・"care"（介護医療）・"newPension"（個人年金・新制度）・"oldGeneral"（一般・旧制度）・"oldPension"（個人年金・旧制度）',
   '- "earthquake"（地震保険料控除証明書）: "company"、"items" に区分ごとの {"kind", 額の項目}。kind は "quake"（地震保険料）・"oldLong"（旧長期損害保険料）',
-  '- "gift"（寄附金の受領証明書・寄附金控除に関する証明書）: "items" に 1 件ごとの {"to" 寄附先の名前、"address" 寄附先の所在地、"on" 寄附した日（書いてあるとおり）、"amount" 額、"kind"}、"total" 書いてある合計の額（無ければ null）。kind は "furusato"（都道府県か市区町村へのふるさと納税）・"relief"（共同募金会・日本赤十字社の支部）・"credit"（政党・政治資金団体・認定 NPO 法人・公益社団法人・公益財団法人など）・"other"（そのほか）',
+  '- "gift"（寄附金の受領証明書・寄附金控除に関する証明書）: "items" に 1 件ごとの {"to" 寄附先の名前（ふるさと納税なら自治体の名前。都道府県から書いてあれば、分けずに「架空県見本町」の形で写す）、"address" 寄附先の所在地（名前と別に書いてあるときだけ。名前の一部を移さない。無ければ null）、"on" 寄附した日（書いてあるとおり）、"amount" 額、"kind"、"credit"}、"total" 書いてある合計の額（無ければ null）。kind は "furusato"（都道府県か市区町村へのふるさと納税）・"relief"（共同募金会・日本赤十字社の支部）・"other"（そのほか）。credit は "party"（政党か政治資金団体。「寄附金（税額）控除のための書類」）・"npo"（認定 NPO 法人・特例認定 NPO 法人）・"public"（公益社団法人・公益財団法人・学校法人・社会福祉法人などで、税額控除の対象になると書いてある）のどれか。どれでもなければ null',
+  ...HOUSING_PROMPT,
   '- "other"（上のどれでもない書類）: "title" 書類の名前',
   '',
   '額の項目: "certified" 証明された額（証明の日までに払った額）、"rest" 証明の日の後、12 月までに払う見込みの額（国民年金の「見込額」など、残りの分だけが書いてあるとき）、"yearly" 12 月末までの 1 年の合計の額（「申告額」「合計額」「年間の見込みの額」）。書いてない項目は null',
@@ -67,6 +69,21 @@ export async function readProofs(llm: LlmProvider, bytes: Uint8Array, mimeType: 
 
 const yen = (n: number) => `${n.toLocaleString('ja-JP')} 円`;
 /** 額。空欄は 0、読めなければ（マイナスも） `null`。 */
+/** 都道府県から書いてあるか。 */
+const PREFECTURE = /^(北海道|東京都|京都府|大阪府|.{2,3}県)/;
+
+/**
+ * ふるさと納税の寄附先をそろえる。証明書には「架空県架空市」とだけ書いてあることが多く、AI は全部を所在地に写したり、都道府県だけを所在地に分けたりする。
+ * 番地の無い自治体の名前だけを寄附先にし、番地まであるものからは推測しない。
+ */
+function townOf(to: string, address: string): { to: string; address: string } {
+  if (!to) return /^[^\d０-９]{2,30}[都道府県市区町村]$/.test(address) ? { to: address, address } : { to, address };
+  // 所在地が都道府県だけなら、名前とつなぐ。都道府県への寄附（名前も同じ）はそのまま
+  if (address.replace(PREFECTURE, '') !== '' || !address) return { to, address };
+  const whole = to.startsWith(address) ? to : `${address}${to}`;
+  return { to: whole, address: whole };
+}
+
 const money = (v: unknown): number | null => { const n = v === null || v === undefined ? null : parseAmount(v) ?? null; return n !== null && n >= 0 && n <= BK_LIMITS.amountMax ? n : null; };
 /** 書かれた言葉。個人番号と同じ 12 桁の数字は、答えに入れない（法人番号は 13 桁）。「株式会社」の「株」を、形の似た字に写した間違いは直す。 */
 const words = (v: unknown, max: number): string => str(typeof v === 'string' ? v.replace(/(?<!\d)\d{4}[- ]?\d{4}[- ]?\d{4}(?!\d)/g, '').replace(/[梪枺柣栱洙抹珠殊袾]式会社/g, '株式会社') : '', max);
@@ -143,6 +160,29 @@ export function applyProofs(cur: BkIncomeAnswers, read: ProofDocs, x: ProofConte
   };
   const UNREAD = '額を読めませんでした。撮り直すか、手で入れてください';
 
+  /** まだ作れない住宅ローン控除。「当てはまるもの」に入れて、止める。 */
+  const hard = (what: string, why: string): void => {
+    if (!a.specials.includes('housing')) a.specials.push('housing');
+    a.checked = false;
+    out.check.push(`${what}に、${why}があります。この住宅ローン控除のある申告書は、まだ作れません`);
+  };
+  /** 本人の書類か。ほかの人の名前なら、わけを残して `false`。 */
+  const mine = (d: Record<string, unknown>, what: string): boolean => {
+    const name = words(d['name'], 40);
+    if (name && x.owner && person(name) !== person(x.owner)) { skip(what, `${name}さんのものです。あなたの名前の書類を入れてください`); return false; }
+    return true;
+  };
+  const housing = (d: Record<string, unknown>, what: string, read: typeof readHousingDetail): void => {
+    if (!mine(d, what)) return;
+    if (d['joint'] === true) return hard(what, '連帯債務');
+    if ((money(d['extensionCost']) ?? 0) > 0) return hard(what, '増改築');
+    const r: HousingRead = read(a.housing, d, { money, words });
+    if ('skip' in r) return skip(what, r.skip);
+    a.housing = r.housing;
+    out.done.push(`${what} ${r.done}`);
+    out.check.push(...r.check);
+  };
+
   const slip = (d: Record<string, unknown>, kind: 'salary' | 'pension'): void => {
     const [name, payer] = [words(d['name'], 40), words(d['payer'], 30)];
     const what = `${kind === 'salary' ? '給与' : '年金'}の源泉徴収票${payer ? `（${payer}）` : ''}`;
@@ -168,8 +208,10 @@ export function applyProofs(cur: BkIncomeAnswers, read: ProofDocs, x: ProofConte
     if (a.slips.some((s) => s.kind === kind && s.pay === pay && s.tax === tax)) return skip(what, '同じものが、もう入っています');
     if (full(what, a.slips, L.slips)) return;
 
+    // 引ききれなかった分があれば、引ける額の全部（控除可能額）を使う
+    const home = kind === 'salary' ? Math.max(money(d['housing']) ?? 0, money(d['housingFull']) ?? 0) : 0;
     const inner = kind === 'salary' ? Math.min(money(d['socialInner']) ?? 0, social) : 0;
-    a.slips.push({ kind, payer, address: words(d['address'], 60), pay, tax, social: social - inner, life: kind === 'salary' ? money(d['life']) ?? 0 : 0, earthquake: kind === 'salary' ? money(d['earthquake']) ?? 0 : 0 });
+    a.slips.push({ kind, payer, address: words(d['address'], 60), pay, tax, social: social - inner, life: kind === 'salary' ? money(d['life']) ?? 0 : 0, earthquake: kind === 'salary' ? money(d['earthquake']) ?? 0 : 0, housing: home, housingOn: home > 0 ? housingDay(d['housingOn']) : null });
     out.done.push(`${what} 支払金額 ${yen(pay)}・源泉徴収税額 ${yen(tax)}・社会保険料 ${yen(social - inner)}`);
     if (kind === 'pension') return;
     if (inner > 0) put(a.small, (r) => r.kind === 'ideco', { kind: 'ideco', amount: inner }, '給与から引かれた掛金（iDeCo など）', L.lines, '同じ掛金なら、1 つを消してください');
@@ -177,7 +219,9 @@ export function applyProofs(cur: BkIncomeAnswers, read: ProofDocs, x: ProofConte
     // 850 万円を超えると、所得金額調整控除を引いた額が書かれることがあるので比べない
     if (after > 0 && pay <= 8_500_000 && employmentIncome(x.law.personal, pay) !== after) out.check.push(`${what}の支払金額と給与所得控除後の金額が、計算と合いません。支払金額が ${yen(pay)}かを確かめてください`);
     if ((money(d['nationalPension']) ?? 0) > 0 && a.social.some((r) => r.label.includes('国民年金'))) out.check.push(`${what}の社会保険料には、国民年金が含まれています。「国民年金」の行が同じものなら、消してください`);
-    if ((money(d['housing']) ?? 0) > 0 && !a.specials.includes('housing')) { a.specials.push('housing'); a.checked = false; out.check.push(`${what}に、住宅ローン控除の額があります。この控除のある申告書は、まだ作れません`); }
+    const kinds = (Array.isArray(d['housingKinds']) ? d['housingKinds'] : []).map((k) => words(k, 20)).filter((k) => /[住認増震]/.test(k));
+    if (home > 0 && (kinds.length > 1 || kinds.some((k) => /[増震]/.test(k)))) hard(what, '増改築か災害の特例、または 2 つの住宅ローン控除の重なり');
+    else if (home > 0) out.done.push(`${what}の住宅ローン控除 ${yen(home)}`);
   };
 
   const fee = (d: Record<string, unknown>): void => {
@@ -217,7 +261,8 @@ export function applyProofs(cur: BkIncomeAnswers, read: ProofDocs, x: ProofConte
   const gift = (d: Record<string, unknown>): void => {
     const total = money(d['total']);
     // 合計の行を 1 件として写したものは除く（日も寄附先も無いか「合計」で、額が合計と同じ）
-    const items = (Array.isArray(d['items']) ? d['items'].map(obj) : []).map((i) => ({ to: words(i['to'], 40), address: words(i['address'], 60), on: parseDate(i['on']), amount: money(i['amount']), kind: String(i['kind']) }))
+    const items = (Array.isArray(d['items']) ? d['items'].map(obj) : []).map((i) => ({ to: words(i['to'], 40), address: words(i['address'], 60), on: parseDate(i['on']), amount: money(i['amount']), kind: String(i['kind']), credit: i['credit'] }))
+      .map((i) => (i.kind === 'furusato' ? { ...i, ...townOf(i.to, i.address) } : i))
       .filter((i, _n, all) => !(all.length > 1 && !i.on && total && i.amount === total && /^$|合計/.test(i.to)));
     const what = items.length === 1 && items[0]!.to ? `寄附（${items[0]!.to}）` : '寄附金の証明書';
     // 寄附は 1 件ごとの日で年を確かめる。日が読めないときだけ、書類の年分を見る
@@ -225,20 +270,19 @@ export function applyProofs(cur: BkIncomeAnswers, read: ProofDocs, x: ProofConte
     if (items.length === 0 || items.some((i) => !i.to || !i.amount)) return skip(what, '寄附先か額を読めませんでした。撮り直すか、手で入れてください');
     const sum = items.reduce((n, i) => n + i.amount!, 0);
     if (total && total !== sum) return skip(what, `1 件ずつの額の合計 ${yen(sum)}が、書いてある合計 ${yen(total)}と合いません。撮り直してください`);
-    let [count, added, credit] = [0, 0, false];
+    let [count, added] = [0, 0];
     for (const i of items) {
       const one = `寄附（${i.to}）`;
       if (i.on && !i.on.startsWith(`${x.year}-`)) { skip(one, `${i.on.slice(0, 4)} 年の寄附です`); continue; }
       if (a.gifts.some((g) => g.amount === i.amount && g.on === i.on && sameParty(g.to, i.to))) { skip(one, `${yen(i.amount!)}は、もう入っています`); continue; }
       if (full(one, a.gifts, L.gifts)) break;
       const kind: BkIncomeGiftKind = Object.hasOwn(BK_INCOME_GIFTS, i.kind) ? i.kind as BkIncomeGiftKind : 'other';
-      if (i.kind === 'credit') credit = true;
+      const credit = typeof i.credit === 'string' && Object.hasOwn(BK_INCOME_CREDITS, i.credit) ? i.credit as BkIncomeCredit : null;
       // 都道府県から書いてある自治体の名前は、そのまま所在地になる
-      a.gifts.push({ to: i.to, kind, amount: i.amount!, on: i.on, address: i.address || (kind === 'furusato' && /^(北海道|東京都|京都府|大阪府|.{2,3}県)/.test(i.to) ? i.to : '') });
+      a.gifts.push({ to: i.to, kind, amount: i.amount!, on: i.on, credit, address: i.address || (kind === 'furusato' && PREFECTURE.test(i.to) ? i.to : '') });
       count += 1; added += i.amount!;
     }
     if (count > 0) out.done.push(count === 1 && items.length === 1 ? `${what} ${yen(added)}` : `寄附 ${count} 件 ${yen(added)}`);
-    if (credit) out.check.push('政党や認定 NPO 法人などへの寄附は、所得から引く方で入れました。税額から引く方を選ぶなら、「当てはまるもの」で選んでください');
   };
 
   for (const d of read.docs) {
@@ -248,6 +292,8 @@ export function applyProofs(cur: BkIncomeAnswers, read: ProofDocs, x: ProofConte
     else if (type === 'life') policies<BkIncomeLifeKind>(d, BK_INCOME_LIFE, a.life, '生命保険');
     else if (type === 'earthquake') policies<BkIncomeQuakeKind>(d, BK_INCOME_QUAKE, a.earthquake, '地震保険');
     else if (type === 'gift') gift(d);
+    else if (type === 'housing_detail') housing(d, '住宅ローン控除の証明書', readHousingDetail);
+    else if (type === 'housing_balance') { if (inYear(d, '住宅ローンの残高の証明書')) housing(d, '住宅ローンの残高の証明書', readHousingBalance); }
     else if (type === 'social' || type === 'small') {
       const kind = String(d['kind']);
       const label = type === 'social' ? words(d['label'], 20) : Object.hasOwn(BK_INCOME_SMALL, kind) ? BK_INCOME_SMALL[kind as BkIncomeSmallKind] : '';

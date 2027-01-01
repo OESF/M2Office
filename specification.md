@@ -1,6 +1,6 @@
 ---
 title: M2Office 仕様書
-version: 0.883.0
+version: 0.884.0
 status: draft
 created: 2026-09-20
 updated: 2027-01-01

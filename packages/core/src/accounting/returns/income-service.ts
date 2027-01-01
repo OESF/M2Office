@@ -9,8 +9,8 @@
  */
 
 import {
-  BK_INCOME_BILLS, BK_INCOME_DISABILITY, BK_INCOME_EFFORTS, BK_INCOME_GIFTS, BK_INCOME_LIFE, BK_INCOME_LIMITS, BK_INCOME_QUAKE, BK_INCOME_SMALL, BK_INCOME_SPECIALS, BK_INCOME_WIDOW, BK_LIMITS, DEFAULT_INCOME_ANSWERS, bkSoleOf,
-  type BkFiler, type BkIncomeAnswers, type BkIncomeBooks, type BkIncomeClosed, type BkIncomeFiled, type BkIncomeLine, type BkIncomePolicy, type BkIncomeRead, type BkIncomeRelative, type BkIncomeSpecial, type BkIncomeView, type BkSoleStatementView,
+  BK_HOUSING_DEALS, BK_HOUSING_SCOPES, BK_HOUSING_TAXES, BK_HOUSING_TYPES, BK_INCOME_BILLS, BK_INCOME_CREDITS, BK_INCOME_DISABILITY, BK_INCOME_EFFORTS, BK_INCOME_GIFTS, BK_INCOME_GIFT_WAYS, BK_INCOME_LIFE, BK_INCOME_LIMITS, BK_INCOME_QUAKE, BK_INCOME_SMALL, BK_INCOME_SPECIALS, BK_INCOME_WIDOW, BK_LIMITS, DEFAULT_INCOME_ANSWERS, bkSoleOf,
+  type BkFiler, type BkHousingPart, type BkIncomeAnswers, type BkIncomeBooks, type BkIncomeClosed, type BkIncomeCredit, type BkIncomeFiled, type BkIncomeHousing, type BkIncomeLine, type BkIncomeLoss, type BkIncomePolicy, type BkIncomeRead, type BkIncomeRelative, type BkIncomeSpecial, type BkIncomeView, type BkSoleStatementView,
 } from '@m2office/shared';
 import type { LlmProvider } from '../../llm/provider.js';
 import type { ClosingBooks } from '../closing-service.js';
@@ -22,6 +22,8 @@ import { badLetters } from './etax.js';
 import { isDay, mergeFiler, obj, returnToday, savedFiler, soleFilerGaps, str, type Fail, type ReturnDeps, type Who } from './common.js';
 import { detailSheets, incomeCsv, firstSheet, headSheet, payersOf, secondSheet, workersOf } from './income-sheets.js';
 import { applyProofs, readProofs } from './income-proofs.js';
+import { housingTodo, livingPercent } from './income-housing.js';
+import { LOSS_YEARS, backText, carryBack, lossesAfter } from './income-loss.js';
 import { calcIncomeTax, type IncomeTaxResult } from './income-tax.js';
 import { buildIncomeXtx } from './income-xtx.js';
 import { changeIncome } from './income-talk.js';
@@ -62,6 +64,30 @@ function relativeOf(r: Record<string, unknown>, spouse: boolean): BkIncomeRelati
   };
 }
 
+/** 広さ。小数第 2 位まで。 */
+const areaOf = (v: unknown): number => { const n = Number(typeof v === 'string' ? v.normalize('NFKC').replace(/[,㎡\s]/g, '') : v ?? 0); return Number.isFinite(n) && n > 0 && n < 1_000_000 ? Math.round(n * 100) / 100 : 0; };
+const monthOf = (v: unknown): string => (typeof v === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(v) ? v : '');
+
+function partOf(v: unknown): BkHousingPart {
+  const p = obj(v);
+  const [n, d] = (Array.isArray(p['share']) ? p['share'] : []).map(yenOf) as [number?, number?];
+  return { price: yenOf(p['price']), subsidy: yenOf(p['subsidy']), gift: yenOf(p['gift']), area: areaOf(p['area']), living: areaOf(p['living']), share: n && d && n <= d && d <= 99_999_999 ? [n, d] : [1, 1] };
+}
+
+/** 住宅ローン控除の答え。 */
+function housingOf(v: unknown): BkIncomeHousing {
+  const h = obj(v);
+  const L = BK_INCOME_LIMITS;
+  return {
+    movedIn: dayOf(h['movedIn']), type: oneOf(BK_HOUSING_TYPES, h['type'], null), deal: oneOf(BK_HOUSING_DEALS, h['deal'], null), tax: oneOf(BK_HOUSING_TAXES, h['tax'], null), contractedOn: dayOf(h['contractedOn']), young: h['young'] === true, delayed: h['delayed'] === true,
+    house: partOf(h['house']), land: h['land'] ? partOf(h['land']) : null, owners: list(h['owners'], L.owners).map((o) => ({ name: str(o['name'], 30), kana: str(o['kana'], 30) })),
+    loans: list(h['loans'], L.loans).map((l) => ({
+      scope: oneOf(BK_HOUSING_SCOPES, l['scope'], 'both' as const), lender: str(l['lender'], 30), address: str(l['address'], 60), original: yenOf(l['original']), borrowedOn: dayOf(l['borrowedOn']), from: monthOf(l['from']), to: monthOf(l['to']),
+      balance: orNull(l['balance']), certifiedOn: dayOf(l['certifiedOn']), refinanced: orNull(l['refinanced']), direct: l['direct'] === true,
+    })),
+  };
+}
+
 /** 答えを、読める形だけ受け取って重ねる。渡さなかった項目は変えない。 */
 export function mergeIncome(cur: BkIncomeAnswers, p: Record<string, unknown>): BkIncomeAnswers {
   const next = structuredClone(cur);
@@ -76,7 +102,7 @@ export function mergeIncome(cur: BkIncomeAnswers, p: Record<string, unknown>): B
   if (has('resident')) next.resident = p['resident'] === 'salary' ? 'salary' : 'self';
   if (has('spouse')) next.spouse = p['spouse'] === null ? null : relativeOf(obj(p['spouse']), true);
   if (has('relatives')) next.relatives = list(p['relatives'], L.family).map((r) => relativeOf(r, false));
-  if (has('slips')) next.slips = list(p['slips'], L.slips).map((s) => ({ kind: s['kind'] === 'pension' ? 'pension' : 'salary', payer: str(s['payer'], 30), address: str(s['address'], 60), pay: yenOf(s['pay']), tax: yenOf(s['tax']), social: yenOf(s['social']), life: yenOf(s['life']), earthquake: yenOf(s['earthquake']) }));
+  if (has('slips')) next.slips = list(p['slips'], L.slips).map((s) => ({ kind: s['kind'] === 'pension' ? 'pension' : 'salary', payer: str(s['payer'], 30), address: str(s['address'], 60), pay: yenOf(s['pay']), tax: yenOf(s['tax']), social: yenOf(s['social']), life: yenOf(s['life']), earthquake: yenOf(s['earthquake']), housing: s['kind'] === 'pension' ? 0 : yenOf(s['housing']), housingOn: dayOf(s['housingOn']) }));
   if (has('payers')) next.payers = list(p['payers'], 200).map((s) => ({ party: str(s['party'], 80), address: str(s['address'], 60), withheld: orNull(s['withheld']) }));
   if (has('workers')) next.workers = list(p['workers'], L.workers).map((s) => ({ name: str(s['name'], 40), birthDate: dayOf(s['birthDate']), months: Math.min(12, yenOf(s['months'])), amount: orNull(s['amount']) }));
   const lines = (v: unknown): BkIncomeLine[] => list(v, L.lines).map((s) => ({ label: str(s['label'], 20), amount: orNull(s['amount']) }));
@@ -95,7 +121,10 @@ export function mergeIncome(cur: BkIncomeAnswers, p: Record<string, unknown>): B
       effort: kind === 'self' ? oneOf(BK_INCOME_EFFORTS, v['effort'], null) : null, effortBy: kind === 'self' ? str(v['effortBy'], 30) : '',
     };
   }
-  if (has('gifts')) next.gifts = list(p['gifts'], L.gifts).map((s) => ({ to: str(s['to'], 40), kind: oneOf(BK_INCOME_GIFTS, s['kind'], 'other' as const), amount: yenOf(s['amount']), on: dayOf(s['on']), address: str(s['address'], 60) }));
+  if (has('gifts')) next.gifts = list(p['gifts'], L.gifts).map((s) => ({ to: str(s['to'], 40), kind: oneOf(BK_INCOME_GIFTS, s['kind'], 'other' as const), amount: yenOf(s['amount']), on: dayOf(s['on']), address: str(s['address'], 60), credit: s['kind'] === 'furusato' ? null : oneOf(BK_INCOME_CREDITS, s['credit'], null) }));
+  if (has('giftWays')) { const w = obj(p['giftWays']); next.giftWays = Object.fromEntries((Object.keys(BK_INCOME_CREDITS) as BkIncomeCredit[]).map((k) => [k, oneOf(BK_INCOME_GIFT_WAYS, w[k], 'auto' as const)])) as BkIncomeAnswers['giftWays']; }
+  if (has('housing')) next.housing = p['housing'] ? housingOf(p['housing']) : null;
+  if (has('losses')) next.losses = list(p['losses'], L.losses).map((l) => ({ year: yenOf(l['year']), amount: yenOf(l['amount']) })).filter((l) => l.year > 2000);
   if (has('prepaid')) next.prepaid = yenOf(p['prepaid']);
   if (has('specials')) next.specials = (Array.isArray(p['specials']) ? p['specials'] : []).filter((x): x is BkIncomeSpecial => Object.hasOwn(BK_INCOME_SPECIALS, String(x)));
   if (next.specials.length > 0) next.checked = false;
@@ -108,7 +137,8 @@ export function carryIncome(p: BkIncomeAnswers): BkIncomeAnswers {
   const lines = <T extends BkIncomeLine | BkIncomeAnswers['small'][number] | BkIncomeAnswers['life'][number] | BkIncomeAnswers['earthquake'][number]>(l: T[]): T[] => l.map((x) => ({ ...x, amount: null }));
   return {
     ...structuredClone(DEFAULT_INCOME_ANSWERS), birthDate: p.birthDate, job: p.job, shop: p.shop, disability: p.disability, widow: p.widow, widowBy: p.widowBy, spouse: p.spouse ? again(p.spouse) : null, relatives: p.relatives.map(again),
-    payers: p.payers.map((x) => ({ ...x, withheld: null })), workers: p.workers.map((x) => ({ ...x, amount: null })), social: lines(p.social), small: lines(p.small), life: lines(p.life), earthquake: lines(p.earthquake), resident: p.resident, otherOffice: p.otherOffice,
+    payers: p.payers.map((x) => ({ ...x, withheld: null })), workers: p.workers.map((x) => ({ ...x, amount: null })), social: lines(p.social), small: lines(p.small), life: lines(p.life), earthquake: lines(p.earthquake), resident: p.resident, otherOffice: p.otherOffice, giftWays: p.giftWays,
+    housing: p.housing ? { ...p.housing, loans: p.housing.loans.map((l) => ({ ...l, balance: null, certifiedOn: null })) } : null,
   };
 }
 
@@ -139,10 +169,51 @@ export function incomeTodo(a: BkIncomeAnswers, b: BkIncomeBooks, year: number): 
   for (const w of workers) if (!w.birthDate || w.months === 0 || w.amount === null) out.push(`家族の従業員の${w.name}さんの、生年月日・働いた月数${w.amount === null ? '・給与の額' : ''}を入れてください`);
   if (workers.length > 1 && workers.every((w) => w.amount !== null) && workers.reduce((n, w) => n + w.amount!, 0) !== b.family) out.push(`家族の従業員の給与の合計が、決算書の額（${b.family.toLocaleString('ja-JP')} 円）と合いません`);
   if (b.family > 0 && b.workers.length === 0) out.push('会計の「設定」で、届け出た家族の従業員の名前を入れてください');
-  const odd = badLetters([a.job, a.shop, m.effortBy, ...family.flatMap((p) => [p.name, p.relation, p.address]), ...a.slips.flatMap((s) => [s.payer, s.address]), ...paid.map((l) => l.name), ...a.gifts.flatMap((g) => [g.to, g.address]), ...m.bills.flatMap((x) => [x.person, x.payee, x.item])].join(''));
+  if (a.housing) out.push(...housingTodo(a.housing, year));
+  if (a.housing && a.slips.some((s) => s.housing > 0)) out.push('住宅ローン控除は、年末調整で引かれています。「住宅ローン」の答えを外してください');
+  for (const s of a.slips) if (s.housing > 0 && !s.housingOn) out.push('源泉徴収票の住宅ローン控除の、住み始めた日を入れてください');
+  for (const l of a.losses) if (l.year >= year || l.year < year - LOSS_YEARS || l.amount === 0) out.push(`繰り越した赤字の年と額を確かめてください。引けるのは、前の ${LOSS_YEARS} 年の赤字だけです`);
+  if (new Set(a.losses.map((l) => l.year)).size < a.losses.length) out.push('繰り越した赤字に、同じ年が 2 つあります。1 つにまとめてください');
+  const home = a.housing ? [...a.housing.owners.flatMap((o) => [o.name, o.kana]), ...a.housing.loans.flatMap((l) => [l.lender, l.address])] : [];
+  const odd = badLetters([a.job, a.shop, m.effortBy, ...family.flatMap((p) => [p.name, p.relation, p.address]), ...a.slips.flatMap((s) => [s.payer, s.address]), ...paid.map((l) => l.name), ...a.gifts.flatMap((g) => [g.to, g.address]), ...m.bills.flatMap((x) => [x.person, x.payee, x.item]), ...home].join(''));
   if (odd.length > 0) out.push(`申告のデータに書けない字（${odd.join('')}）を、ほかの字に置き換えてください`);
   if (!a.checked) out.push('「当てはまるもの」が無いかを確かめてください');
   return [...new Set(out)];
+}
+
+const yenText = (n: number) => `${n.toLocaleString('ja-JP')} 円`;
+
+/** 申告書に添えて伝えること: 赤字・寄附の引き方・住宅ローン控除と家事按分の食い違い。 */
+function notesOf(x: { year: number; due: string; answers: BkIncomeAnswers; result: IncomeTaxResult; last: BkIncomeFiled | null; homeUse: { label: string; pct: number }[] }): string[] {
+  const { result: r, answers: a, year } = x;
+  const day = `${Number(x.due.slice(5, 7))} 月 ${Number(x.due.slice(8))} 日`;
+  const out: string[] = [];
+  const now = r.boxes['next0'] ?? 0;
+  if (now > 0) {
+    out.push(`今年の赤字 ${yenText(now)}は、${day}までに申告すれば、次の ${LOSS_YEARS} 年の所得から引けます。納める税金が無くても、必ず出してください`);
+    const back = x.last && incomeTaxRules(year - 1) ? carryBack(incomeTaxRules(year - 1)!, x.last.boxes, now) : 0;
+    if (back > 0) out.push(backText(back, day));
+  }
+  const rest = r.loss.next.filter((l) => l.year < year);
+  if (r.loss.used > 0) out.push(`前の年までの赤字から ${yenText(r.loss.used)}を、今年の所得から引きました${rest.length > 0 ? `。残りの ${yenText(rest.reduce((n, l) => n + l.amount, 0))}は、次の年に繰り越します` : ''}`);
+  const lost = (r.boxes['loss3'] ?? 0) - (r.boxes['used3'] ?? 0);
+  if (lost > 0) out.push(`${year - 3} 年の赤字の残り ${yenText(lost)}は、繰り越せる年数が終わります`);
+  if (r.loss.next.length > 0) out.push('赤字を引き継ぐには、所得の少ない年も、続けて申告してください');
+  for (const [k, n] of Object.entries(r.better) as [BkIncomeCredit, number][]) {
+    if (a.giftWays[k] === 'auto' && n > 0) out.push(`${BK_INCOME_CREDITS[k].replace(/（.*）/, '')}への寄附は、${r.ways[k] === 'credit' ? '税額' : '所得'}から引く方が、税金が ${yenText(n)}少ないので、そうしました`);
+    if (a.giftWays[k] !== 'auto' && n < 0) out.push(`${BK_INCOME_CREDITS[k].replace(/（.*）/, '')}への寄附は、${r.ways[k] === 'credit' ? '所得' : '税額'}から引く方が、税金が ${yenText(-n)}少なくなります`);
+  }
+  const loan = r.boxes['35'] ?? 0;
+  if (loan > 0) {
+    const used = Math.min(loan, Math.max(0, (r.boxes['32'] ?? 0) - (r.boxes['33'] ?? 0) - (r.boxes['34'] ?? 0)));
+    out.push(`住宅ローン控除 ${yenText(loan)}${used < loan ? `のうち、所得税から引けたのは ${yenText(used)}です。引ききれない分は、次の年の住民税から引かれることがあります（市区町村が計算します）` : 'を、所得税から引きました'}`);
+  }
+  if (a.housing && a.housing.house.area > 0) {
+    const work = Math.round(100 - (a.housing.house.living * 100) / a.housing.house.area);
+    for (const u of x.homeUse) if (Math.abs(u.pct - work) > 10) out.push(`帳簿では「${u.label}」の ${u.pct}% を仕事の分にしていますが、住宅ローン控除の答えでは、家の ${work}% が仕事の分です。どちらが正しいかを確かめてください`);
+    if (livingPercent(a.housing.house) < 100) out.push(`住まいに使う割合が ${livingPercent(a.housing.house)}% なので、ローンの残高のその分だけを控除の対象にしました`);
+  }
+  return out;
 }
 
 /** 区画を開いた結果。 */
@@ -193,13 +264,13 @@ export class IncomeReturns {
     return years.includes(y) ? { year: y, years } : null;
   }
 
-  private async answers(who: Who, owner: string, year: number): Promise<{ answers: BkIncomeAnswers; filed: BkIncomeFiled | null }> {
+  private async answers(who: Who, owner: string, year: number): Promise<{ answers: BkIncomeAnswers; filed: BkIncomeFiled | null; /** 前の年に出した申告書の、欄の値 */ last: BkIncomeFiled | null }> {
     const { store } = this.deps;
-    const cur = await store.getIncome(who.tenantId, who.userId, owner, year);
+    const [cur, prev] = await Promise.all([year, year - 1].map((y) => store.getIncome(who.tenantId, who.userId, owner, y)));
+    const last = prev?.filed ?? null;
     // 残してある答えも、いまの形で読み直す（前の版の形のまま計算に渡さない）
-    if (cur) return { answers: mergeIncome(DEFAULT_INCOME_ANSWERS, obj(cur.answers)), filed: cur.filed };
-    const prev = await store.getIncome(who.tenantId, who.userId, owner, year - 1);
-    return { answers: prev ? carryIncome(mergeIncome(DEFAULT_INCOME_ANSWERS, obj(prev.answers))) : { ...structuredClone(DEFAULT_INCOME_ANSWERS), shop: (await this.deps.shop(who.tenantId)).slice(0, 30) }, filed: null };
+    if (cur) return { answers: mergeIncome(DEFAULT_INCOME_ANSWERS, obj(cur.answers)), filed: cur.filed, last };
+    return { answers: prev ? carryIncome(mergeIncome(DEFAULT_INCOME_ANSWERS, obj(prev.answers))) : { ...structuredClone(DEFAULT_INCOME_ANSWERS), shop: (await this.deps.shop(who.tenantId)).slice(0, 30) }, filed: null, last };
   }
 
   private async make(who: Who, g: Gate, year: number, years: number[]): Promise<Made> {
@@ -215,25 +286,28 @@ export class IncomeReturns {
     // 相手の所在地は、請求書の宛先と受け取った書類から分かっていれば聞かない
     const answers: BkIncomeAnswers = { ...saved.answers, payers: books.withheld.map((w) => { const p = saved.answers.payers.find((x) => x.party === w.party); const known = parties.get(w.party); return { party: w.party, address: p?.address || known?.number?.replace(/^T/, '') || known?.address || '', withheld: p?.withheld ?? null }; }) };
     const law = incomeTaxRules(year);
-    const result = calcIncomeTax({ law: law ?? incomeTaxRules(2026)!, answers, business: books, withheld: payersOf(answers, books).reduce((n, p) => n + p.tax, 0) });
+    // 前の年の申告を残していれば、その控えの残りを引き継ぐ（手で入れた額と食い違わせない）
+    const losses = saved.last ? lossesAfter(saved.last, year - 1) : saved.answers.losses;
+    const result = calcIncomeTax({ law: law ?? incomeTaxRules(2026)!, answers, business: books, withheld: payersOf(answers, books).reduce((n, p) => n + p.tax, 0), losses, blue });
     const b = result.boxes;
     const stop = !law ? `${era(year)}の申告書の決まりは、まだ入っていません。国税庁の手引きが出てから作れるようにします`
       : answers.specials.length > 0 ? `「${BK_INCOME_SPECIALS[answers.specials[0]!]}」ときの申告書は、まだ作れません。${CORNER}`
         : book.partial && !book.founded ? `${c.start.slice(0, 4)} 年 ${Number(c.start.slice(5))} 月から付け始めたため、1 月からの数字がそろっていません。前の帳簿と合わせて、国税庁の確定申告書等作成コーナーで作ってください`
-          : b['12']! < 0 ? `所得の合計が赤字（${Math.abs(b['12']!).toLocaleString('ja-JP')} 円）です。赤字の申告書（第四表）は、まだ作れません。青色申告なら、赤字は申告すれば次の 3 年に繰り越せます。${CORNER}`
-            : b['12']! > law.incomeLimit ? `所得が大きいときの別の計算に、まだ対応していません。${CORNER}` : '';
+          : result.total < 0 && !blue ? `所得の合計が赤字（${(-result.total).toLocaleString('ja-JP')} 円）です。白色申告では、赤字を次の年に繰り越せません。申告が要るか（税金を引かれていれば戻ります）を確かめて、${CORNER}`
+            : result.total > law.incomeLimit ? `所得が大きいときの別の計算に、まだ対応していません。${CORNER}` : '';
     const sum = b['52'] ?? -(b['53'] ?? 0);
     const gaps = soleFilerGaps(filer, sum < 0);
     const todo = stop ? [] : [
-      ...(statement.left.length > 0 ? [`決算書が、まだ下書きです（残り ${statement.left.length} つ）`] : []), ...incomeTodo(answers, books, year),
+      ...(statement.left.length > 0 ? [`決算書が、まだ下書きです（残り ${statement.left.length} つ）`] : []), ...incomeTodo({ ...answers, losses }, books, year),
       ...(book.founded && !answers.openedOn ? ['事業を始めた日を入れてください'] : []), ...(gaps.length > 0 ? [`申告書に書く情報に足りないところがあります（${gaps.join('、')}）`] : []),
     ];
-    const notes = stop ? [] : result.warnings;
+    const due = law?.dueOn ?? `${year + 1}-03-15`;
+    const notes = stop ? [] : [...result.warnings, ...notesOf({ year, due, answers, result, last: saved.last, homeUse: book.homeUse })];
     const { filed } = saved;
     const mine = owner.userId === who.userId;
     const view: BkIncomeView = {
-      year, to: `${year}-12`, years: years.map((y) => `${y}-12`), due: law?.dueOn ?? `${year + 1}-03-15`, transferOn: law?.transferOn ?? '', answers: { ...answers, filed: filed ? { on: filed.on } : null }, books, stop, todo, notes,
-      total: stop ? null : { tax: b['46']!, withheld: b['49']!, prepaid: answers.prepaid, sum }, sheets: stop ? [] : [headSheet(answers, filer, sum < 0), ...firstSheet(result), ...secondSheet(answers, books, result, year), ...detailSheets(answers)],
+      year, to: `${year}-12`, years: years.map((y) => `${y}-12`), due, transferOn: law?.transferOn ?? '', losses: { list: losses, filed: !!saved.last }, answers: { ...answers, filed: filed ? { on: filed.on } : null }, books, stop, todo, notes,
+      total: stop ? null : { tax: b['46']!, withheld: b['49']!, prepaid: answers.prepaid, sum }, sheets: stop ? [] : [headSheet(answers, filer, sum < 0), ...firstSheet(result), ...secondSheet(answers, books, result, year), ...detailSheets(answers, result, year)],
       changed: !!filed && !stop && [...new Set([...Object.keys(filed.boxes), ...Object.keys(b)])].some((k) => (filed.boxes[k] ?? 0) !== (b[k] ?? 0)),
       filer, filerGaps: gaps, offices: TAX_OFFICES, owner: { id: owner.userId, name: people.find((p) => p.id === owner.userId)?.name ?? '', mine }, allowed: mine ? owner.allowed : [], users: mine ? people.filter((p) => p.id !== owner.userId) : [],
     };
@@ -245,7 +319,7 @@ export class IncomeReturns {
    *
    * @returns 見られない人には `null`。事業主がまだ決まっていなければ、決められる人（会社の管理者）にだけ、`owner` を `null` にして返す
    */
-  async forDeadlines(who: Who): Promise<{ c: ClosingBooks; owner: BkOwner | null; returns: { year: number; due: string; transferOn: string; filed: string | null }[]; priorTax: number | null; openedOn: string | null } | null> {
+  async forDeadlines(who: Who): Promise<{ c: ClosingBooks; owner: BkOwner | null; returns: { year: number; due: string; transferOn: string; filed: string | null; loss: boolean }[]; priorTax: number | null; openedOn: string | null } | null> {
     const g = await this.gate(who);
     if ('error' in g || ('closed' in g && (g.closed.state !== 'unset' || !g.closed.canSet))) return null;
     const c = 'closed' in g ? await this.deps.books(who.tenantId) : g.c;
@@ -254,9 +328,12 @@ export class IncomeReturns {
     const now = Number(returnToday(this.deps).slice(0, 4));
     const saved = await Promise.all([now - 1, now].map(async (year) => ({ year, row: owner ? await this.deps.store.getIncome(who.tenantId, who.userId, owner.userId, year) : null })));
     const [last, current] = saved.map((s) => s.row);
+    // 申告の時期だけ、前の年が赤字か、引き継ぐ赤字があるかを見る。期限に遅れると、赤字が消えることがあるため
+    const season = !('closed' in g) && !last?.filed && returnToday(this.deps).slice(5) <= '03-31' && !!incomeTaxRules(now - 1) && now - 1 >= Number(c.start.slice(0, 4));
+    const loss = season && bkSoleOf(c.settings).filing === 'blue' && (await this.make(who, g, now - 1, [now - 1])).result.loss.next.length > 0;
     return {
       c, owner, priorTax: last?.filed?.boxes['50'] ?? null, openedOn: dayOf(current?.answers.openedOn) ?? dayOf(last?.answers.openedOn),
-      returns: saved.filter((s) => s.year >= Number(c.start.slice(0, 4))).map((s) => { const law = incomeTaxRules(s.year); return { year: s.year, due: law?.dueOn ?? `${s.year + 1}-03-15`, transferOn: law?.transferOn ?? '', filed: s.row?.filed?.on ?? null }; }),
+      returns: saved.filter((s) => s.year >= Number(c.start.slice(0, 4))).map((s) => { const law = incomeTaxRules(s.year); return { year: s.year, due: law?.dueOn ?? `${s.year + 1}-03-15`, transferOn: law?.transferOn ?? '', filed: s.row?.filed?.on ?? null, loss: s.year === now - 1 && loss }; }),
     };
   }
 
@@ -354,7 +431,7 @@ export class IncomeReturns {
     const { filed, ...cur } = now.return.answers;
     const y = now.return.year;
     if (filed) return { error: `${era(y)}は、${filed.on} に出したことになっています。直すなら、画面の「確定申告」で出した日を取り消してください` };
-    const r = changeIncome(cur, args, { year: y, books: now.return.books });
+    const r = changeIncome(cur, args, { year: y, books: now.return.books, lossFiled: now.return.losses.filed });
     if (!('answers' in r)) return r;
     const saved = await this.answer(who, y, r.answers);
     return 'error' in saved ? saved : { ...saved, done: r.done, before: r.before, assumed: r.assumed };
@@ -368,7 +445,7 @@ export class IncomeReturns {
     if (on !== null && (!isDay(on) || on > returnToday(this.deps) || on <= `${view.year}-12-31`)) return { error: '出した日を、正しく入れてください' };
     if (on !== null && (view.stop || view.todo.length > 0)) return { error: view.stop || view.todo.join('。') };
     const cur = await this.answers(who, m.owner.userId, view.year);
-    await this.deps.store.saveIncome(who.tenantId, who.userId, m.owner.userId, view.year, { ...cur, filed: on === null ? null : { on: String(on), boxes: m.result.boxes } });
+    await this.deps.store.saveIncome(who.tenantId, who.userId, m.owner.userId, view.year, { answers: cur.answers, filed: on === null ? null : { on: String(on), boxes: m.result.boxes } });
     await this.deps.record(who, 'income', { year: view.year });
     return this.answeredView(who, view.year);
   }
@@ -401,6 +478,8 @@ export class IncomeReturns {
       const proofs = a.social.length + a.small.length + a.life.length + a.earthquake.length + a.gifts.length + a.medical.bills.length > 0 || a.medical.notice.paid > 0;
       return {
         name: `${base}.xtx`, mime: 'application/xml', bytes: new TextEncoder().encode(xtx), notes: [
+          ...(a.gifts.some((g) => g.credit && m.result.ways[g.credit] === 'credit' && m.result.credits[g.credit]) ? ['税額から引く寄附の証明書（政党は「寄附金（税額）控除のための書類」）は、税務署に送るか、e-Tax に画像を付けて出してください'] : []),
+          ...(m.result.housing ? ['住宅ローンの残高の証明書は、中身をデータに入れたので、送らずに 5 年間しまっておいてください'] : []),
           ...(proofs ? ['保険料と寄附金の証明書・医療費の領収書は、送らずに 5 年間しまっておいてください'] : []),
           ...(m.statement.pages.some((p) => p.tables.some((t) => t.id === 'wages' && t.rows.length > 0)) ? ['決算書の「給料賃金の内訳」は、従業員の名前を入れず、合計だけを書いています'] : []),
         ],

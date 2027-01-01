@@ -23,10 +23,8 @@ export const BK_INCOME_SPECIALS = {
   side: '事業・給与・年金のほかに、副業や個人年金などの収入がある',
   farm: '農業の収入がある',
   second: '帳簿を付けていない、別の事業がある',
-  housing: '住宅ローン控除か、住宅の改修の控除を受ける',
-  loss: '前の年までの赤字を、今年の所得から引く',
-  damage: '災害・盗難で、家や家財に損害があった',
-  party: '政党や認定 NPO 法人などへの寄附で、税額から引く方を選ぶ',
+  housing: '住宅ローン控除が今年で 1 年目か、連帯債務・増改築・家の改修・2 つの控除の重なりがある',
+  damage: '災害・盗難で、家や家財に損害があった（前の年から繰り越した分も）',
   abroad: '海外に住む家族を扶養しているか、外国に納めた税金がある',
 } as const;
 /** まだ計算できないことの名前。 */
@@ -43,6 +41,32 @@ export const BK_INCOME_GIFTS = {
 } as const;
 /** 寄附先の種類の名前。 */
 export type BkIncomeGiftKind = keyof typeof BK_INCOME_GIFTS;
+
+/** 税額から引く方も選べる寄附先。どちらが得かは計算で決める（第61.22.2節）。 */
+export const BK_INCOME_CREDITS = { party: '政党・政治資金団体', npo: '認定 NPO 法人', public: '公益社団法人・公益財団法人・学校法人・社会福祉法人など（税額控除の証明がある）' } as const;
+/** 税額から引く方も選べる寄附先の名前。 */
+export type BkIncomeCredit = keyof typeof BK_INCOME_CREDITS;
+/** 寄附の引き方。`auto` は、税金が少なくなる方を計算で選ぶ。 */
+export const BK_INCOME_GIFT_WAYS = { auto: '得な方に任せる', deduct: '所得から引く', credit: '税額から引く' } as const;
+/** 寄附の引き方の名前。 */
+export type BkIncomeGiftWay = keyof typeof BK_INCOME_GIFT_WAYS;
+
+/** 住宅ローン控除の、家の種類。 */
+export const BK_HOUSING_TYPES = { certified: '認定住宅（長期優良・低炭素）', zeh: 'ZEH 水準省エネ住宅', energy: '省エネ基準適合住宅', other: 'そのほかの住宅' } as const;
+/** 家の種類の名前。 */
+export type BkHousingType = keyof typeof BK_HOUSING_TYPES;
+/** 家の手に入れ方。 */
+export const BK_HOUSING_DEALS = { build: '建てた（注文住宅）', new: '新築を買った', resale: '業者が直した中古を買った（買取再販）', used: '中古を買った' } as const;
+/** 家の手に入れ方の名前。 */
+export type BkHousingDeal = keyof typeof BK_HOUSING_DEALS;
+/** 家の代金にかかった消費税。 */
+export const BK_HOUSING_TAXES = { ten: '10%', eight: '8%', none: '無い・5%' } as const;
+/** 家の代金にかかった消費税の名前。 */
+export type BkHousingTax = keyof typeof BK_HOUSING_TAXES;
+/** ローンで買ったもの。 */
+export const BK_HOUSING_SCOPES = { both: '家と土地', house: '家だけ', land: '土地だけ' } as const;
+/** ローンで買ったものの名前。 */
+export type BkHousingScope = keyof typeof BK_HOUSING_SCOPES;
 
 /** 障害者の区分。同居しているかは家族の欄から決める。 */
 export const BK_INCOME_DISABILITY = { none: 'なし', general: '障害者', special: '特別障害者' } as const;
@@ -80,7 +104,7 @@ export const BK_INCOME_WIDOW = { death: '死別', divorce: '離婚', unknown: '�
 export type BkIncomeWidow = keyof typeof BK_INCOME_WIDOW;
 
 /** 確定申告の答えの決まり。 */
-export const BK_INCOME_LIMITS = { slips: 10, family: 10, lines: 10, policies: 40, bills: 300, gifts: 50, workers: 10, allowed: 20 } as const;
+export const BK_INCOME_LIMITS = { slips: 10, family: 10, lines: 10, policies: 40, bills: 300, gifts: 50, workers: 10, allowed: 20, loans: 5, owners: 2, losses: 3 } as const;
 
 /** 源泉徴収票 1 枚（給与か公的年金）。 */
 export interface BkIncomeSlip {
@@ -98,6 +122,9 @@ export interface BkIncomeSlip {
   /** 生命保険料の控除額・地震保険料の控除額（年末調整で引かれた額） */
   life: number;
   earthquake: number;
+  /** 年末調整で引かれた住宅ローン控除の額（引ききれない額が書いてあれば、「控除可能額」）と、住み始めた日 */
+  housing: number;
+  housingOn: string | null;
 }
 
 /** 配偶者か、扶養している家族。 */
@@ -127,7 +154,75 @@ export interface BkIncomeSmall { kind: BkIncomeSmallKind; amount: number | null 
 export interface BkIncomePolicy<K extends string> { kind: K; company: string; amount: number | null }
 
 /** 寄附 1 つ。 */
-export interface BkIncomeGift { to: string; kind: BkIncomeGiftKind; amount: number; on: string | null; /** 寄附先の所在地 */ address: string }
+export interface BkIncomeGift {
+  to: string;
+  kind: BkIncomeGiftKind;
+  amount: number;
+  on: string | null;
+  /** 寄附先の所在地 */
+  address: string;
+  /** 税額から引く方も選べる寄附先か。認定 NPO 法人が条例の指定も受けていることがあるので、`kind` と分けて持つ */
+  credit: BkIncomeCredit | null;
+}
+
+/** 家か土地の、買った額と広さ。共有なら、額は家全体の額で持つ。 */
+export interface BkHousingPart {
+  /** 代金（消費税込み。補助金を引く前） */
+  price: number;
+  /** 国や市区町村から受けた補助金 */
+  subsidy: number;
+  /** 親などから贈られ、贈与税の特例を受けた住宅資金（本人の分） */
+  gift: number;
+  /** 広さと、そのうち住まいに使う広さ（平方メートル） */
+  area: number;
+  living: number;
+  /** 本人の持分（共有でなければ 1/1） */
+  share: [number, number];
+}
+
+/** 住宅ローン 1 つ。年末の残高だけは、毎年聞く。 */
+export interface BkHousingLoan {
+  scope: BkHousingScope;
+  lender: string;
+  address: string;
+  /** はじめに借りた額と日 */
+  original: number;
+  borrowedOn: string | null;
+  /** 返す期間（YYYY-MM） */
+  from: string;
+  to: string;
+  /** この年の年末の残高。まだ聞いていなければ `null` */
+  balance: number | null;
+  /** 残高の証明書の日付 */
+  certifiedOn: string | null;
+  /** 借り換えたときの、前のローンの最後の残高。借り換えていなければ `null` */
+  refinanced: number | null;
+  /** 銀行が残高を税務署に直接知らせる形（調書方式）か。証明書は要らない */
+  direct: boolean;
+}
+
+/** 住宅ローン控除の答え（2 年目から）。残高のほかは、1 度だけ聞いて次の年に引き継ぐ。 */
+export interface BkIncomeHousing {
+  movedIn: string | null;
+  type: BkHousingType | null;
+  deal: BkHousingDeal | null;
+  tax: BkHousingTax | null;
+  /** 契約の日（2021・2022 年に住み始めたときだけ要る） */
+  contractedOn: string | null;
+  /** 住み始めた年に、夫婦のどちらかが 40 歳未満か、19 歳未満の子がいた（2024 年から） */
+  young: boolean;
+  /** 感染症の影響で、2021 年に住み始めるのが遅れた特例を受けている */
+  delayed: boolean;
+  house: BkHousingPart;
+  /** 土地も一緒に買ったとき */
+  land: BkHousingPart | null;
+  /** 一緒に持っている人 */
+  owners: { name: string; kana: string }[];
+  loans: BkHousingLoan[];
+}
+
+/** 前の年から繰り越した赤字。 */
+export interface BkIncomeLoss { year: number; amount: number }
 
 /** 医療費の明細の 1 行。同じ人と支払先は、1 行にまとめてよい。 */
 export interface BkIncomeBill {
@@ -184,6 +279,12 @@ export interface BkIncomeAnswers {
   /** 医療費控除か、セルフメディケーション税制のどちらか */
   medical: BkIncomeMedical;
   gifts: BkIncomeGift[];
+  /** 寄附の引き方。言われなければ、税金が少なくなる方 */
+  giftWays: Record<BkIncomeCredit, BkIncomeGiftWay>;
+  /** 住宅ローン控除（2 年目から）。受けていないか、年末調整で済んでいれば `null` */
+  housing: BkIncomeHousing | null;
+  /** 前の 3 年から繰り越した、青色申告の赤字。前の年の申告を M2Office に残していれば、それが優先する */
+  losses: BkIncomeLoss[];
   /** 予定納税の額（第 1 期と第 2 期の合計） */
   prepaid: number;
   /** 給与から引く分を除いた住民税の納め方 */
@@ -201,7 +302,7 @@ export interface BkIncomeAnswers {
 /** 確定申告への答えの既定。 */
 export const DEFAULT_INCOME_ANSWERS: BkIncomeAnswers = {
   birthDate: null, job: '', shop: '', disability: 'none', widow: 'none', widowBy: null, student: false, spouse: null, relatives: [], slips: [], payers: [], workers: [], social: [], small: [],
-  life: [], earthquake: [], medical: { kind: 'none', notice: { listed: 0, paid: 0, covered: 0 }, bills: [], effort: null, effortBy: '' }, gifts: [], prepaid: 0, resident: 'self',
+  life: [], earthquake: [], medical: { kind: 'none', notice: { listed: 0, paid: 0, covered: 0 }, bills: [], effort: null, effortBy: '' }, gifts: [], giftWays: { party: 'auto', npo: 'auto', public: 'auto' }, housing: null, losses: [], prepaid: 0, resident: 'self',
   openedOn: null, closedOn: null, otherOffice: false, specials: [], checked: false,
 };
 
@@ -243,6 +344,8 @@ export interface BkIncomeView {
   notes: string[];
   /** 納める額（マイナスは戻る額）と、そのもと */
   total: { tax: number; withheld: number; prepaid: number; sum: number } | null;
+  /** 前の年から繰り越した赤字。`filed` は、前の年に M2Office で作った申告から引き継いだもので、画面では直せない */
+  losses: { list: BkIncomeLoss[]; filed: boolean };
   sheets: BkReturnSheet[];
   changed: boolean;
   filer: BkFiler;
@@ -264,6 +367,20 @@ export interface BkIncomeClosed {
   me: string;
   users: { id: string; name: string }[];
 }
+
+/** 共有でない 1 つの家か土地の、まだ何も入れていない形。 */
+export const BK_HOUSING_PART: BkHousingPart = { price: 0, subsidy: 0, gift: 0, area: 0, living: 0, share: [1, 1] };
+/** まだ何も入れていないローン。 */
+export const BK_HOUSING_LOAN: BkHousingLoan = { scope: 'both', lender: '', address: '', original: 0, borrowedOn: null, from: '', to: '', balance: null, certifiedOn: null, refinanced: null, direct: false };
+/** まだ何も入れていない住宅ローン控除の答え。 */
+export const BK_HOUSING_BLANK: BkIncomeHousing = { movedIn: null, type: null, deal: null, tax: null, contractedOn: null, young: false, delayed: false, house: BK_HOUSING_PART, land: null, owners: [], loans: [BK_HOUSING_LOAN] };
+
+/** 契約の日を聞くか（2021・2022 年に住み始めた家は、契約の日で控除の大きさが変わる）。 */
+export const bkHousingAsksContract = (h: Pick<BkIncomeHousing, 'movedIn'>): boolean => /^202[12]-/.test(h.movedIn ?? '');
+/** 代金の消費税を聞くか（2023 年からは、消費税で変わらない）。 */
+export const bkHousingAsksTax = (h: Pick<BkIncomeHousing, 'movedIn'>): boolean => !!h.movedIn && h.movedIn < '2023-01-01';
+/** 若い夫婦か子育ての世帯かを聞くか（2024・2025 年に、新築か買取再販の、省エネ基準より上の家に住み始めたとき）。 */
+export const bkHousingAsksYoung = (h: Pick<BkIncomeHousing, 'movedIn' | 'deal' | 'type'>): boolean => /^202[45]-/.test(h.movedIn ?? '') && h.deal !== 'used' && h.type !== 'other';
 
 /** 種類ごとの、払った額の合計。 */
 export function bkPolicyTotals<K extends string>(kinds: Record<K, string>, list: readonly { kind: K; amount: number | null }[]): Record<K, number> {

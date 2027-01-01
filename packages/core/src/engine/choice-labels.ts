@@ -58,9 +58,11 @@ const LABELS: Record<string, Record<string, string>> = {
   'accounting.income_answer.item': {
     social: '社会保険料', small: '小規模企業共済・iDeCo などの掛金', life: '生命保険料', earthquake: '地震保険料', gift: '寄附（ふるさと納税を含む）',
     medical_notice: '「医療費のお知らせ」の合計', medical_bill: '医療費の領収書', slip: '源泉徴収票', spouse: '配偶者', relative: '扶養している家族', worker: '家族の従業員',
-    payer: '報酬の支払者', prepaid: '予定納税で納めた額', me: '本人のこと', special: '当てはまるもの', checked: '当てはまるものは無いと確かめた',
+    payer: '報酬の支払者', prepaid: '予定納税で納めた額', me: '本人のこと', housing_balance: '住宅ローンの年末の残高', loss: '前の年から繰り越した赤字', gift_way: '寄附の引き方', special: '当てはまるもの', checked: '当てはまるものは無いと確かめた',
   },
   'accounting.income_answer.action': { add: '別のものとして足す', replace: '直す', remove: '外す' },
+  'accounting.income_answer.credit': { party: '政党・政治資金団体', npo: '認定 NPO 法人', public: '公益法人など（税額控除の証明がある）' },
+  'accounting.income_answer.way': { auto: '得な方に任せる', deduct: '所得から引く', credit: '税額から引く' },
   'accounting.income_answer.disability': { none: '障害なし', general: '障害者', special: '特別障害者' },
   'accounting.income_answer.widow': { none: '寡婦・ひとり親ではない', widow: '寡婦', 'single-parent': 'ひとり親' },
   'accounting.income_answer.widow_by': { death: '死別', divorce: '離婚', unknown: '生死不明', missing: '未帰還' },

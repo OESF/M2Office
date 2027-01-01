@@ -17,8 +17,15 @@ const who = { tenantId: T, userId: ME.id };
 export const NOW_FILING = '2027-02-17T01:00:00Z';
 const ok = (r) => { if (r && typeof r === 'object' && 'error' in r) throw new Error(`見本の店を作れません: ${r.error}`); return r; };
 
-/** 見本の店を作り、画面からの要求に答える関数を返す。 */
-export async function soleShop() {
+/** 2 年目からの住宅ローンの答え（架空の家）。 */
+export const MIHON_HOME = {
+  movedIn: '2024-05-20', type: 'energy', deal: 'new', tax: null, contractedOn: null, young: true, delayed: false, owners: [],
+  house: { price: 21_000_000, subsidy: 0, gift: 0, area: 92.5, living: 92.5, share: [1, 1] }, land: { price: 11_000_000, subsidy: 0, gift: 0, area: 110, living: 110, share: [1, 1] },
+  loans: [{ scope: 'both', lender: '見本銀行 本店', address: '見本県見本市本町 2-1', original: 30_000_000, borrowedOn: '2024-05-15', from: '2024-06', to: '2059-05', balance: 28_060_000, certifiedOn: '2026-10-20', refinanced: null, direct: false }],
+};
+
+/** 見本の店を作り、画面からの要求に答える関数を返す。`answers` は、確定申告の答えに足すもの。 */
+export async function soleShop(answers = {}) {
   const settings = {
     ...DEFAULT_TENANT_SETTINGS, company: { ...DEFAULT_TENANT_SETTINGS.company, businessForm: 'sole', legalName: '見本文具店' },
     accounting: { ...DEFAULT_TENANT_SETTINGS.accounting, enabled: true, officerUserIds: [ME.id], startMonth: '2026-01', taxpayer: 'exempt', taxRule: null, taxMethod: 'included', sole: { ...DEFAULT_TENANT_SETTINGS.accounting.sole, filing: 'blue' } },
@@ -52,7 +59,7 @@ export async function soleShop() {
     spouse: { name: '田中 恵子', relation: '妻', birthDate: '1983-09-02', pay: 960_000, pension: 0, other: 0, disability: 'none', cohabiting: true, address: '' },
     relatives: [{ name: '田中 陸', relation: '子', birthDate: '2009-04-21', pay: 0, pension: 0, other: 0, disability: 'none', cohabiting: true, address: '' }],
     social: [{ label: '国民健康保険', amount: 412_000 }, { label: '国民年金', amount: 214_000 }], small: [{ kind: 'mutual', amount: 240_000 }],
-    life: [{ kind: 'newGeneral', company: '見本生命', amount: 84_000 }], gifts: [{ to: '見本県見本市', kind: 'furusato', amount: 30_000, on: '2026-11-08', address: '見本県見本市' }],
+    life: [{ kind: 'newGeneral', company: '見本生命', amount: 84_000 }], gifts: [{ to: '見本県見本市', kind: 'furusato', amount: 30_000, on: '2026-11-08', address: '見本県見本市' }], ...answers,
   }));
   // 次の年の 1 月。按分をまだ決めていない支払いが 2 つある
   await add('2027-01-26', '見本電力', 'utilities', 'cash', 13_500);

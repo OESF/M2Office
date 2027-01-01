@@ -6,12 +6,13 @@
 
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import {
-  BK_INCOME_BILLS, BK_INCOME_DISABILITY, BK_INCOME_EFFORTS, BK_INCOME_FORMATS, BK_INCOME_GIFTS, BK_INCOME_LIFE, BK_INCOME_LIMITS, BK_INCOME_QUAKE, BK_INCOME_SMALL, BK_INCOME_SPECIALS, BK_INCOME_WIDOW, bkMedicalTotals,
-  type BkIncomeAnswers, type BkIncomeBill, type BkIncomeBillKind, type BkIncomeClosed, type BkIncomeDisability, type BkIncomeFormat, type BkIncomeGiftKind, type BkIncomeGift, type BkIncomeLine, type BkIncomePolicy, type BkIncomeRead, type BkIncomeRelative, type BkIncomeSmall, type BkIncomeSmallKind, type BkIncomeSlip, type BkIncomeSpecial, type BkIncomeView,
+  BK_INCOME_BILLS, BK_INCOME_CREDITS, BK_INCOME_DISABILITY, BK_INCOME_EFFORTS, BK_INCOME_FORMATS, BK_INCOME_GIFTS, BK_INCOME_GIFT_WAYS, BK_INCOME_LIFE, BK_INCOME_LIMITS, BK_INCOME_QUAKE, BK_INCOME_SMALL, BK_INCOME_SPECIALS, BK_INCOME_WIDOW, bkMedicalTotals,
+  type BkIncomeAnswers, type BkIncomeBill, type BkIncomeBillKind, type BkIncomeClosed, type BkIncomeCredit, type BkIncomeDisability, type BkIncomeFormat, type BkIncomeGiftKind, type BkIncomeGift, type BkIncomeGiftWay, type BkIncomeLine, type BkIncomeLoss, type BkIncomePolicy, type BkIncomeRead, type BkIncomeRelative, type BkIncomeSmall, type BkIncomeSmallKind, type BkIncomeSlip, type BkIncomeSpecial, type BkIncomeView,
 } from '@m2office/shared';
 import type { AccountingTab } from './Accounting.js';
 import { toYen } from './AccountingClosing.js';
 import { AccountingDeadlines } from './AccountingDeadlines.js';
+import { Housing } from './AccountingHousing.js';
 import { Check, Day, FileCard, FilePick, FilerSection, MyNumberSave, Pick, Rows, SheetList, Text, Yen, dayText, readReturn, useReturn, type UnsavedReturn } from './AccountingReturnParts.js';
 import { api, describeError } from './api.js';
 import { ExpenseNoteText, today, yen } from './ExpenseForm.js';
@@ -96,7 +97,7 @@ function Allowed({ v, busy, onSave, onOwner }: { v: BkIncomeView; busy: boolean;
   );
 }
 
-interface Group { id: string; title: string; state: string; keys: (keyof Draft)[]; body: (d: Draft, put: Put) => ReactNode; start?: Partial<Draft> }
+interface Group { id: string; title: string; state: string; keys: (keyof Draft)[]; body: (d: Draft, put: Put) => ReactNode; start?: Partial<Draft>; /** 見るだけで、ここでは変えられない */ fixed?: boolean }
 
 /** 帳簿だけでは分からないことの答え。まとまりごとに開いて保存する。 */
 function Answers({ v, busy, save, read }: { v: BkIncomeView; busy: boolean; save: (p: Partial<Draft>) => Promise<boolean>; read: (fn: () => Promise<{ return: BkIncomeView } | void>) => Promise<boolean> }) {
@@ -141,7 +142,7 @@ function Answers({ v, busy, save, read }: { v: BkIncomeView; busy: boolean; save
 }
 
 /** 読み取りで変わる答え。元に戻すときに使う。 */
-const READ_KEYS = ['slips', 'payers', 'social', 'small', 'life', 'earthquake', 'gifts', 'spouse', 'relatives', 'specials', 'checked'] as const satisfies readonly (keyof Draft)[];
+const READ_KEYS = ['slips', 'payers', 'social', 'small', 'life', 'earthquake', 'gifts', 'spouse', 'relatives', 'housing', 'specials', 'checked'] as const satisfies readonly (keyof Draft)[];
 
 /** 書類を読み取った結果。入れた後に答えを直したら、元に戻すボタンは出さない（直した分まで消えるため）。 */
 function ReadResult({ got, busy, onUndo, onClose }: { got: BkIncomeRead & { before: Partial<Draft> }; busy: boolean; onUndo: () => void; onClose: () => void }) {
@@ -162,7 +163,7 @@ function GroupForm({ g, answers, busy, onSave }: { g: Group; answers: Draft; bus
   return (
     <form className="bk-detail exp-outside" onSubmit={(e) => { e.preventDefault(); void onSave(Object.fromEntries(g.keys.map((k) => [k, d[k]]))); }}>
       {g.body(d, (p) => setD((cur) => ({ ...cur, ...p })))}
-      <div className="row"><button className="btn small" disabled={busy}>保存</button></div>
+      {!g.fixed && <div className="row"><button className="btn small" disabled={busy}>保存</button></div>}
     </form>
   );
 }
@@ -287,9 +288,9 @@ function groupsOf(v: BkIncomeView): Group[] {
       ),
     },
     {
-      id: 'slips', title: '給与・年金の源泉徴収票', state: asks('源泉徴収票の支払者') ? 'まだ' : a.slips.length > 0 ? `${a.slips.length} 枚` : '無い', keys: ['slips'],
+      id: 'slips', title: '給与・年金の源泉徴収票', state: asks('源泉徴収票の') ? 'まだ' : a.slips.length > 0 ? `${a.slips.length} 枚` : '無い', keys: ['slips'],
       body: (d, put) => (
-        <Rows name="源泉徴収票" rows={d.slips} max={BK_INCOME_LIMITS.slips} blank={(): BkIncomeSlip => ({ kind: 'salary', payer: '', address: '', pay: 0, tax: 0, social: 0, life: 0, earthquake: 0 })} onChange={(slips) => put({ slips })}>
+        <Rows name="源泉徴収票" rows={d.slips} max={BK_INCOME_LIMITS.slips} blank={(): BkIncomeSlip => ({ kind: 'salary', payer: '', address: '', pay: 0, tax: 0, social: 0, life: 0, earthquake: 0, housing: 0, housingOn: null })} onChange={(slips) => put({ slips })}>
           {(r, set) => (
             <>
               <Pick label="種類" value={r.kind} options={{ salary: '給与', pension: '公的年金' }} asIs onChange={(s) => set({ kind: s === 'pension' ? 'pension' : 'salary' })} />
@@ -300,6 +301,8 @@ function groupsOf(v: BkIncomeView): Group[] {
               <Yen label="社会保険料等の金額（円）" value={r.social} onChange={(social) => set({ social })} />
               {r.kind === 'salary' && <Yen label="生命保険料の控除額（円）" value={r.life} onChange={(life) => set({ life })} />}
               {r.kind === 'salary' && <Yen label="地震保険料の控除額（円）" value={r.earthquake} onChange={(earthquake) => set({ earthquake })} />}
+              {r.kind === 'salary' && <Yen label="住宅ローン控除の額（円。「控除可能額」があればその額）" value={r.housing} onChange={(housing) => set({ housing })} />}
+              {r.kind === 'salary' && r.housing > 0 && <Day label="その家に住み始めた日" value={r.housingOn} onChange={(s) => set({ housingOn: s || null })} />}
             </>
           )}
         </Rows>
@@ -323,10 +326,25 @@ function groupsOf(v: BkIncomeView): Group[] {
       body: (d, put) => <Medical m={d.medical} set={(p) => put({ medical: { ...d.medical, ...p } })} />,
     },
     {
-      id: 'gifts', title: 'ふるさと納税などの寄附', state: asks('寄附した日') ? 'まだ' : a.gifts.length > 0 ? yen(total(a.gifts.map((g) => g.amount))) : '無い', keys: ['gifts'],
+      id: 'gifts', title: 'ふるさと納税などの寄附', state: asks('寄附した日') ? 'まだ' : a.gifts.length > 0 ? yen(total(a.gifts.map((g) => g.amount))) : '無い', keys: ['gifts', 'giftWays'],
       body: (d, put) => (
-        <Rows name="寄附" rows={d.gifts} max={BK_INCOME_LIMITS.gifts} blank={(): BkIncomeGift => ({ to: '', kind: 'furusato', amount: 0, on: null, address: '' })} onChange={(gifts) => put({ gifts })}>
-          {(r, set) => <><Text label="寄附した先" value={r.to} max={40} onChange={(to) => set({ to })} /><Text label="その所在地" value={r.address} max={60} onChange={(address) => set({ address })} /><Day label="寄附した日" value={r.on} onChange={(s) => set({ on: s || null })} /><Yen label="額（円）" value={r.amount} onChange={(amount) => set({ amount })} /><Pick label="種類" value={r.kind} options={BK_INCOME_GIFTS} asIs onChange={(s) => set({ kind: s as BkIncomeGiftKind })} /></>}
+        <>
+          <Rows name="寄附" rows={d.gifts} max={BK_INCOME_LIMITS.gifts} blank={(): BkIncomeGift => ({ to: '', kind: 'furusato', amount: 0, on: null, address: '', credit: null })} onChange={(gifts) => put({ gifts })}>
+            {(r, set) => <><Text label="寄附した先" value={r.to} max={40} onChange={(to) => set({ to })} /><Text label="その所在地" value={r.address} max={60} onChange={(address) => set({ address })} /><Day label="寄附した日" value={r.on} onChange={(s) => set({ on: s || null })} /><Yen label="額（円）" value={r.amount} onChange={(amount) => set({ amount })} /><Pick label="種類" value={r.kind} options={BK_INCOME_GIFTS} asIs onChange={(s) => set({ kind: s as BkIncomeGiftKind, ...(s === 'furusato' ? { credit: null } : {}) })} />{r.kind !== 'furusato' && <Pick label="税額からも引ける寄附先" value={r.credit ?? ''} options={BK_INCOME_CREDITS} blank="当てはまらない" asIs onChange={(s) => set({ credit: (s || null) as BkIncomeCredit | null })} />}</>}
+          </Rows>
+          {d.gifts.some((g) => g.credit) && <div className="exp-grid">{(Object.keys(BK_INCOME_CREDITS) as BkIncomeCredit[]).filter((k) => d.gifts.some((g) => g.credit === k)).map((k) => <Pick key={k} label={`${BK_INCOME_CREDITS[k].replace(/（.*）/, '')}への寄附の引き方`} value={d.giftWays[k]} options={BK_INCOME_GIFT_WAYS} asIs onChange={(s) => put({ giftWays: { ...d.giftWays, [k]: s as BkIncomeGiftWay } })} />)}</div>}
+        </>
+      ),
+    },
+    {
+      id: 'housing', title: '住宅ローン', state: !a.housing ? '使わない' : asks('住宅ローン') || asks('家の広さ') || asks('住まいに使う広さ') ? 'まだ' : yen(total(a.housing.loans.map((l) => l.balance))), keys: ['housing'],
+      body: (d, put) => <Housing h={d.housing} year={v.year} set={(housing) => put({ housing })} />,
+    },
+    (v.losses.list.length > 0 || (books.filing === 'blue' && !v.losses.filed)) && {
+      id: 'losses', title: '前の年からの赤字', state: asks('繰り越した赤字') ? 'まだ' : v.losses.list.length > 0 ? yen(total(v.losses.list.map((l) => l.amount))) : '無い', keys: ['losses'], fixed: v.losses.filed,
+      body: (d, put) => v.losses.filed ? <ul className="bk-checks">{v.losses.list.map((l) => <li key={l.year}>{l.year} 年の赤字の残り {yen(l.amount)}（前の年の申告から）</li>)}</ul> : (
+        <Rows name="繰り越した赤字" rows={d.losses} max={BK_INCOME_LIMITS.losses} blank={(): BkIncomeLoss => ({ year: v.year - 1 - d.losses.length, amount: 0 })} onChange={(losses) => put({ losses })}>
+          {(r, set) => <><Pick label="赤字の年" value={String(r.year)} options={Object.fromEntries([1, 2, 3].map((n) => [String(v.year - n), `${v.year - n} 年`]))} onChange={(y) => set({ year: Number(y) })} /><Yen label="まだ引いていない額（円）" value={r.amount} onChange={(amount) => set({ amount })} /></>}
         </Rows>
       ),
     },

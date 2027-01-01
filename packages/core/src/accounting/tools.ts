@@ -15,7 +15,7 @@
  * 明細と書類の言葉は社外の人の言葉なので、結果に `untrusted` を付ける（不変則 I-6）。
  */
 
-import { BK_BUDGET_LINES, BK_COMMON_NAME, BK_INCOME_BILLS, BK_INCOME_DISABILITY, BK_INCOME_GIFTS, BK_INCOME_LIFE, BK_INCOME_QUAKE, BK_INCOME_SMALL, BK_INCOME_SPECIALS, BK_INCOME_WIDOW, BK_DEADLINE_KINDS, BK_OWNER_DEADLINES, BK_CASH_SURE, BK_DECIDED_LABELS, BK_MEASURES, BK_MEASURE_KINDS, BK_PLAN_KINDS, BK_SECTION_LABELS, bkEntryNumber, type BkBudgetSums, type BkBudgetView, type BkEntry, type BkPlan, type BkIncomeView, type BkMeasureId, type BkRange, type BkVoucher, type BkAccount, type BkRepeatView, type BkMoveView } from '@m2office/shared';
+import { BK_BUDGET_LINES, BK_COMMON_NAME, BK_INCOME_BILLS, BK_INCOME_CREDITS, BK_INCOME_DISABILITY, BK_INCOME_GIFTS, BK_INCOME_GIFT_WAYS, BK_INCOME_LIFE, BK_INCOME_QUAKE, BK_INCOME_SMALL, BK_INCOME_SPECIALS, BK_INCOME_WIDOW, BK_DEADLINE_KINDS, BK_OWNER_DEADLINES, BK_CASH_SURE, BK_DECIDED_LABELS, BK_MEASURES, BK_MEASURE_KINDS, BK_PLAN_KINDS, BK_SECTION_LABELS, bkEntryNumber, type BkBudgetSums, type BkBudgetView, type BkEntry, type BkPlan, type BkIncomeView, type BkMeasureId, type BkRange, type BkVoucher, type BkAccount, type BkRepeatView, type BkMoveView } from '@m2office/shared';
 import { loadFile } from '../files/service.js';
 import type { Tool, ToolContext } from '../tools/registry.js';
 import { common, opt, rArr, rNum, rObj, rStr } from '../tools/returns.js';
@@ -683,19 +683,20 @@ export const accountingIncomeAnswer: Tool = {
   helpText: '国民年金・医療費・ふるさと納税・家族などの答えを、確定申告に 1 つずつ入れます（個人事業主と、許した人だけ。申告書は出しません）',
   description: '確定申告の答えを 1 つだけ入れる・直す・外す。言われたことだけを渡し、**言われていない額・日・種類は推測せず、渡さない**（足りなければ、何も入れずに ask で聞くことが返る。そのまま聞く）。'
     + `item は種類（${keys(INCOME_TALK_ITEMS)}）。action は、もう入っているものを直すなら replace、外すなら remove、同じ名前のものを別のものとして足すなら add。はじめて入れるときは渡さない。`
-    + 'name は、保険料の名前・保険会社・寄附先・治療を受けた人・家族・支払者のどれか。同じ名前のものが 2 つあるときは、now_amount にいま入っている額を渡して 1 つに決める。'
+    + 'name は、保険料の名前・保険会社・寄附先・治療を受けた人・家族・支払者・ローンの銀行のどれか。同じ名前のものが 2 つあるときは、now_amount にいま入っている額を渡して 1 つに決める。'
     + 'before は直す前の中身で、assumed は言われていないので決まった値で入れたこと。どちらも必ず伝える',
   args: { properties: {
     item: { type: 'string', enum: Object.keys(INCOME_TALK_ITEMS), description: '答えの種類' }, action: { type: 'string', enum: ['add', 'replace', 'remove'], description: 'もう入っているものに対してすること。はじめて入れるときは渡さない' },
     year: { type: 'number', description: '何年の分か（西暦）。言われていなければ渡さない' }, name: { type: 'string', description: '名前（国民年金・架空生命・架空市・架空 花子 など）' },
     kind: { type: 'string', description: `種類。small は ${keys(BK_INCOME_SMALL)}。life は ${keys(BK_INCOME_LIFE)}。earthquake は ${keys(BK_INCOME_QUAKE)}。gift は ${keys(BK_INCOME_GIFTS)}。medical_bill は ${keys(BK_INCOME_BILLS)}。slip は salary: 給与、pension: 公的年金。special は ${keys(BK_INCOME_SPECIALS)}` },
-    amount: { type: 'number', description: '額（円）。social・small・life・earthquake・gift・prepaid・worker' }, now_amount: { type: 'number', description: '直すか外すものの、いま入っている額（円）' },
+    amount: { type: 'number', description: '額（円）。social・small・life・earthquake・gift・prepaid・worker・housing_balance・loss' }, now_amount: { type: 'number', description: '直すか外すものの、いま入っている額（円）' },
     listed: { type: 'number', description: 'medical_notice: お知らせに書いてある医療費の合計（円）' }, paid: { type: 'number', description: 'medical_notice・medical_bill: 実際に払った額（円）' }, covered: { type: 'number', description: 'medical_notice・medical_bill: 保険金や高額療養費で戻った額（円）。無いと言われたら 0' },
-    payee: { type: 'string', description: 'medical_bill: 病院や薬局の名前' }, on: { type: 'string', description: 'gift: 寄附した日（YYYY-MM-DD）' }, address: { type: 'string', description: 'gift・payer・slip・別に住む家族の住所か所在地' },
+    payee: { type: 'string', description: 'medical_bill: 病院や薬局の名前' }, on: { type: 'string', description: 'gift: 寄附した日。housing_balance: 残高の証明書の日付（YYYY-MM-DD）' }, address: { type: 'string', description: 'gift・payer・slip・別に住む家族の住所か所在地' },
     relation: { type: 'string', description: 'relative: 続柄（子・父・母など）' }, birth_date: { type: 'string', description: 'spouse・relative・worker・me: 生年月日（YYYY-MM-DD）' },
     pay: { type: 'number', description: 'spouse・relative: 給与の年収（円。無いと言われたら 0）。slip: 支払金額' }, pension: { type: 'number', description: 'spouse・relative: 公的年金の年額（円）' }, other: { type: 'number', description: 'spouse・relative: 給与と年金のほかのもうけ（円）' },
     disability: { type: 'string', enum: Object.keys(BK_INCOME_DISABILITY), description: `spouse・relative・me: ${keys(BK_INCOME_DISABILITY)}` }, cohabiting: { type: 'boolean', description: 'spouse・relative: 一緒に住んでいるか' },
-    tax: { type: 'number', description: 'slip: 源泉徴収税額（円）' }, social: { type: 'number', description: 'slip: 社会保険料等の金額（円）' }, life: { type: 'number', description: 'slip: 生命保険料の控除額（円）' }, earthquake: { type: 'number', description: 'slip: 地震保険料の控除額（円）' },
+    tax: { type: 'number', description: 'slip: 源泉徴収税額（円）' }, social: { type: 'number', description: 'slip: 社会保険料等の金額（円）' }, housing: { type: 'number', description: 'slip: 年末調整で引かれた住宅ローン控除の額（円。「控除可能額」があればその額）' }, housing_on: { type: 'string', description: 'slip: 住宅ローン控除の、住み始めた日（YYYY-MM-DD）' }, life: { type: 'number', description: 'slip: 生命保険料の控除額（円）' }, earthquake: { type: 'number', description: 'slip: 地震保険料の控除額（円）' },
+    loss_year: { type: 'number', description: 'loss: 赤字が出た年（西暦）' }, credit: { type: 'string', enum: Object.keys(BK_INCOME_CREDITS), description: `gift・gift_way: 税額から引く方も選べる寄附先のとき（${keys(BK_INCOME_CREDITS)}）。ふるさと納税や日本赤十字社では渡さない` }, way: { type: 'string', enum: Object.keys(BK_INCOME_GIFT_WAYS), description: `gift_way: ${keys(BK_INCOME_GIFT_WAYS)}` },
     months: { type: 'number', description: 'worker: この年に働いた月数' }, withheld: { type: 'number', description: 'payer: 支払調書の源泉徴収税額（円）' },
     job: { type: 'string', description: 'me: 職業' }, shop: { type: 'string', description: 'me: 屋号' }, student: { type: 'boolean', description: 'me: 勤労学生か' },
     widow: { type: 'string', enum: ['none', 'widow', 'single-parent'], description: 'me: widow は寡婦、single-parent はひとり親' }, widow_by: { type: 'string', enum: Object.keys(BK_INCOME_WIDOW), description: `me: 寡婦になったわけ（${keys(BK_INCOME_WIDOW)}）` },
@@ -726,7 +727,7 @@ export const accountingIncomeProof: Tool = {
   risk: 'write-internal',
   activityLabel: '証明書を読み取っています',
   helpText: '源泉徴収票や控除証明書の写真か PDF を読み取り、確定申告に入れます。読み取った書類は残しません（個人事業主と、許した人だけ）',
-  description: '源泉徴収票・支払調書・国民年金や生命保険や地震保険の控除証明書・寄附金の受領証明書の、写真か PDF（fileId）を読み取り、確定申告に入れる。1 つのファイルごとに 1 回呼ぶ。done（入れたもの）・check（確かめてほしいこと）・skipped（入れなかったものとわけ）を、どれも省かずに伝える。医療費の領収書は読めない',
+  description: '源泉徴収票・支払調書・国民年金や生命保険や地震保険の控除証明書・寄附金の受領証明書・住宅ローン控除の証明書と前の年の計算明細書・住宅ローンの年末残高の証明書の、写真か PDF（fileId）を読み取り、確定申告に入れる。1 つのファイルごとに 1 回呼ぶ。done（入れたもの）・check（確かめてほしいこと）・skipped（入れなかったものとわけ）を、どれも省かずに伝える。医療費の領収書は読めない',
   args: { properties: { fileId: { type: 'string', description: '書類のファイル ID' }, year: { type: 'number', description: '何年の分か（西暦）。言われていなければ渡さない' } }, required: ['fileId'] },
   returns: { properties: {
     ...common('available', 'reason', 'untrusted'), done: opt(rArr(rStr('中身', { external: true }), '入れたもの')), check: opt(rArr(rStr('中身', { external: true }), '確かめてほしいこと')), skipped: opt(rArr(rStr('中身', { external: true }), '入れなかったものと、わけ')), ...INCOME_STATE_OUT,

@@ -167,9 +167,11 @@ export class AccountingSole {
    *
    * @remarks 権限を確かめない。呼ぶ側（確定申告の処理）が、事業主か許された人かを先に確かめる
    */
-  async forIncome(c: ClosingBooks, year: number): Promise<{ statement: BkSoleStatementView; withheld: BkSoleChecks['withholding']; partial: boolean; founded: boolean }> {
-    const [made, checks] = await Promise.all([this.build(c, year), this.check(c, year)]);
-    return { ...made, withheld: checks.withholding };
+  async forIncome(c: ClosingBooks, year: number): Promise<{ statement: BkSoleStatementView; withheld: BkSoleChecks['withholding']; partial: boolean; founded: boolean; /** 家のうち仕事に使う割合（建物の資産と、ローンの利子の按分）。住宅ローン控除の答えと見比べる */ homeUse: { label: string; pct: number }[] }> {
+    const [made, checks, shares, assets] = await Promise.all([this.build(c, year), this.check(c, year), this.deps.store.listShares(c.tenantId), this.deps.store.listAssets(c.tenantId)]);
+    const interest = shareFor(shares, 'interest-expense', '', year);
+    const homeUse = [...assets.filter((a) => a.kind === 'building' && a.businessPct !== null && a.businessPct < 100).map((a) => ({ label: a.name, pct: a.businessPct! })), ...(interest ? [{ label: interest.label, pct: interest.businessPct }] : [])];
+    return { ...made, withheld: checks.withholding, homeUse };
   }
 
   /**

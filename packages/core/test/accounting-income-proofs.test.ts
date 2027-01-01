@@ -37,7 +37,7 @@ test('給与の源泉徴収票: 本人のものは入れ、内書きを分ける
   const cur = structuredClone(DEFAULT_INCOME_ANSWERS);
   const r = applyProofs(cur, { docs: [{ ...salary, year: '令和8年分', socialInner: 60_000 }], myNumber: false }, x);
   assert.deepEqual(cur, DEFAULT_INCOME_ANSWERS);
-  assert.deepEqual(r.answers.slips, [{ kind: 'salary', payer: '架空商事株式会社', address: '架空県架空市1-1', pay: 3_000_000, tax: 60_000, social: 370_000, life: 40_000, earthquake: 0 }]);
+  assert.deepEqual(r.answers.slips, [{ kind: 'salary', payer: '架空商事株式会社', address: '架空県架空市1-1', pay: 3_000_000, tax: 60_000, social: 370_000, life: 40_000, earthquake: 0, housing: 0, housingOn: null }]);
   assert.deepEqual(r.answers.small, [{ kind: 'ideco', amount: 60_000 }]);
   assert.match(r.read.done[0]!, /給与の源泉徴収票（架空商事株式会社） 支払金額 3,000,000 円・源泉徴収税額 60,000 円/);
   assert.deepEqual([r.read.check, r.read.skipped], [[], []]);
@@ -58,7 +58,7 @@ test('源泉徴収票の持ち主: 家族なら年収へ、家族の従業員な
   assert.equal(read([{ ...salary, name: null }]).answers.slips.length, 1);
 });
 
-test('源泉徴収票の確かめ: 給与所得控除後の金額と比べ、読めない額は入れない。住宅ローン控除は「当てはまるもの」にする', () => {
+test('源泉徴収票の確かめ: 給与所得控除後の金額と比べ、読めない額は入れない。住宅ローン控除は、額と住み始めた日を入れる', () => {
   const after = employmentIncome(incomeTaxRules(2026)!.personal, 3_000_000);
   assert.deepEqual([read([{ ...salary, afterDeduction: after }]).read.check.length, read([{ ...salary, afterDeduction: after - 1 }]).read.check.length], [0, 1]);
   assert.match(read([{ ...salary, pay: 8_000_000, afterDeduction: 2_020_000 }]).read.check[0]!, /計算と合いません.*8,000,000 円/);
@@ -66,8 +66,8 @@ test('源泉徴収票の確かめ: 給与所得控除後の金額と比べ、読
     const r = read([{ ...salary, ...bad }]);
     assert.deepEqual([r.answers.slips.length, r.read.done.length, r.read.skipped.length], [0, 0, 1], JSON.stringify(bad));
   }
-  const h = read([{ ...salary, housing: 120_000 }], { checked: true });
-  assert.deepEqual([h.answers.specials, h.answers.checked], [['housing'], false]);
+  const h = read([{ ...salary, housing: 120_000, housingOn: '令和5年4月10日' }], { checked: true });
+  assert.deepEqual([h.answers.specials, h.answers.checked, h.answers.slips[0]!.housing, h.answers.slips[0]!.housingOn], [[], true, 120_000, '2023-04-10']);
 });
 
 test('年が違う書類と、年度の額は入れない。年が読めなければ、入れて確かめてもらう', () => {
@@ -100,14 +100,20 @@ test('地震保険: 両方あれば、控除の大きいほうだけを入れる
 });
 
 test('寄附金: 1 件ずつ入れ、合計が合わなければ入れない。日が違う年のもの・もう入っているものは足さない', () => {
-  const g = (to: string, amount: number, on: string, kind = 'furusato') => ({ to, address: null, on, amount, kind });
-  const r = read([{ type: 'gift', year: null, total: 50_000, items: [g('北海道架空町', 20_000, '令和8年5月1日'), g('架空市', 20_000, '2026/6/1'), g('認定NPO法人架空', 10_000, '2026年7月1日', 'credit')] }]);
+  const g = (to: string, amount: number, on: string, kind = 'furusato', credit: string | null = null) => ({ to, address: null, on, amount, kind, credit });
+  const r = read([{ type: 'gift', year: null, total: 50_000, items: [g('北海道架空町', 20_000, '令和8年5月1日'), g('架空市', 20_000, '2026/6/1'), g('認定NPO法人架空', 10_000, '2026年7月1日', 'other', 'npo')] }]);
   assert.deepEqual(r.answers.gifts, [
-    { to: '北海道架空町', kind: 'furusato', amount: 20_000, on: '2026-05-01', address: '北海道架空町' }, { to: '架空市', kind: 'furusato', amount: 20_000, on: '2026-06-01', address: '' },
-    { to: '認定NPO法人架空', kind: 'other', amount: 10_000, on: '2026-07-01', address: '' },
+    { to: '北海道架空町', kind: 'furusato', amount: 20_000, on: '2026-05-01', credit: null, address: '北海道架空町' }, { to: '架空市', kind: 'furusato', amount: 20_000, on: '2026-06-01', credit: null, address: '' },
+    { to: '認定NPO法人架空', kind: 'other', amount: 10_000, on: '2026-07-01', credit: 'npo', address: '' },
   ]);
-  assert.deepEqual([r.read.done, r.read.check.length], [['寄附 3 件 50,000 円'], 1]);
+  assert.deepEqual([r.read.done, r.read.check.length], [['寄附 3 件 50,000 円'], 0]);
   assert.match(read([{ type: 'gift', total: 60_000, items: [g('架空市', 20_000, '2026/6/1')] }]).read.skipped[0]!, /合計 20,000 円.*60,000 円/);
+  // AI が自治体の名前をどう分けて写しても、同じ寄附先にする。番地まであるもの・ふるさと納税でないものは、推測しない
+  const town = (to: string | null, address: string | null, kind = 'furusato') => read([{ type: 'gift', total: null, items: [{ ...g('', 20_000, '2026/6/1', kind), to, address }] }]).answers.gifts.map((x) => [x.to, x.address])[0] ?? null;
+  const whole = ['架空県架空市', '架空県架空市'];
+  assert.deepEqual([town('架空県架空市', null), town(null, '架空県架空市'), town('架空市', '架空県'), town('架空県架空市', '架空県')], [whole, whole, whole, whole]);
+  assert.deepEqual([town('架空市', '架空県架空市中央 1-2'), town('架空市', null), town('架空県', '架空県'), town('北海道', null)], [['架空市', '架空県架空市中央 1-2'], ['架空市', ''], ['架空県', '架空県'], ['北海道', '北海道']]);
+  assert.deepEqual([town(null, '架空県架空市中央 1-2'), town(null, '架空県架空市', 'other'), town('見本の会', '架空県', 'other')], [null, null, ['見本の会', '架空県']]);
   const twice = read([{ type: 'gift', total: null, items: [g('架空市', 20_000, '2026/6/1'), g('架空市', 10_000, '2025/12/31')] }], { gifts: r.answers.gifts });
   assert.deepEqual([twice.answers.gifts.length, twice.read.skipped.length], [3, 2]);
 });

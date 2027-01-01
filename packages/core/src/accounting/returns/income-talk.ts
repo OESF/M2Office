@@ -9,7 +9,7 @@
  */
 
 import {
-  BK_INCOME_BILLS, BK_INCOME_DISABILITY, BK_INCOME_GIFTS, BK_INCOME_LIFE, BK_INCOME_LIMITS, BK_INCOME_QUAKE, BK_INCOME_SMALL, BK_INCOME_SPECIALS, BK_INCOME_WIDOW, BK_LIMITS,
+  BK_INCOME_BILLS, BK_INCOME_CREDITS, BK_INCOME_DISABILITY, BK_INCOME_GIFTS, BK_INCOME_GIFT_WAYS, BK_INCOME_LIFE, BK_INCOME_LIMITS, BK_INCOME_QUAKE, BK_INCOME_SMALL, BK_INCOME_SPECIALS, BK_INCOME_WIDOW, BK_LIMITS,
   type BkIncomeAnswers, type BkIncomeBooks, type BkIncomeRelative,
 } from '@m2office/shared';
 import { isDay, str } from './common.js';
@@ -20,6 +20,7 @@ export const INCOME_TALK_ITEMS = {
   social: '社会保険料（国民年金・国民健康保険など）', small: '小規模企業共済・iDeCo などの掛金', life: '生命保険料', earthquake: '地震保険料', gift: '寄附（ふるさと納税を含む）',
   medical_notice: '「医療費のお知らせ」の合計', medical_bill: '医療費の領収書の分（人と支払先ごと）', slip: '給与か公的年金の源泉徴収票', spouse: '配偶者', relative: '扶養している家族',
   worker: '家族の従業員（専従者）の生年月日・働いた月数・額', payer: '報酬から税金を引いた相手の所在地と、支払調書の額', prepaid: '予定納税で納めた額', me: '本人のこと（生年月日・職業・屋号・障害・寡婦とひとり親・開業した日など）',
+  housing_balance: '住宅ローンの年末の残高（控除が 2 年目から）', loss: '前の年から繰り越した、青色申告の赤字', gift_way: '政党・認定 NPO 法人・公益法人などへの寄附の引き方（所得からか、税額からか）',
   special: '当てはまるもの（不動産・株・売却など）', checked: '当てはまるものは無いと確かめた',
 } as const;
 /** 秘書が扱える答えの種類の名前。 */
@@ -104,14 +105,14 @@ const hasMyNumber = (args: Args): boolean => Object.values(args).some((v) => (ty
  * @param args 秘書の道具の引数（`accounting.income_answer`）
  * @returns 新しい答えと、したこと。要るものが欠けていれば、聞くこと（何も変えない）
  */
-export function changeIncome(cur: BkIncomeAnswers, args: Args, x: { year: number; books: BkIncomeBooks }): IncomeTalk {
+export function changeIncome(cur: BkIncomeAnswers, args: Args, x: { year: number; books: BkIncomeBooks; /** 前の年に出した申告から引き継いだ赤字があるか（手では直せない） */ lossFiled?: boolean }): IncomeTalk {
   if (hasMyNumber(args)) return { ask: 'マイナンバーは、秘書では受け取りません。e-Tax に読み込むファイルを作るときに、画面で打ってください（どこにも送らず、残しません）' };
   const item = labelOf(INCOME_TALK_ITEMS, args['item']);
   if (!item) return { ask: '何のことか（国民年金・医療費・ふるさと納税・家族など）を教えてください' };
-  const money = Object.fromEntries((['amount', 'now_amount', 'listed', 'paid', 'covered', 'pay', 'pension', 'other', 'tax', 'social', 'life', 'earthquake', 'withheld'] as const).map((k) => [k, yenOf(args[k])]));
+  const money = Object.fromEntries((['amount', 'now_amount', 'listed', 'paid', 'covered', 'pay', 'pension', 'other', 'tax', 'social', 'life', 'earthquake', 'withheld', 'housing'] as const).map((k) => [k, yenOf(args[k])]));
   if (Object.values(money).includes(null)) return { ask: '額を、円の数字で教えてください' };
   const num = (k: keyof typeof money): number | undefined => money[k] ?? undefined;
-  for (const [k, word] of [['on', '寄附した日'], ['birth_date', '生年月日'], ['opened_on', '事業を始めた日'], ['closed_on', '事業をやめた日']] as const) if (given(args[k]) && !isDay(args[k])) return { ask: `${word}を、年月日で教えてください` };
+  for (const [k, word] of [['on', item === 'housing_balance' ? '証明書の日付' : '寄附した日'], ['housing_on', '住み始めた日'], ['birth_date', '生年月日'], ['opened_on', '事業を始めた日'], ['closed_on', '事業をやめた日']] as const) if (given(args[k]) && !isDay(args[k])) return { ask: `${word}を、年月日で教えてください` };
 
   const { action } = args;
   const removing = action === 'remove';
@@ -150,6 +151,7 @@ export function changeIncome(cur: BkIncomeAnswers, args: Args, x: { year: number
     case 'gift': {
       const kind = labelOf(BK_INCOME_GIFTS, args['kind']);
       const { on } = args;
+      const credit = labelOf(BK_INCOME_CREDITS, args['credit']);
       const fresh = !removing && action !== 'replace';
       const need = lack('寄附', [[!!name, '寄附した先'], [!fresh || !!kind, '寄附先の種類（ふるさと納税・日本赤十字社など）'], [!fresh || amount !== undefined, '額'], [!fresh || given(on), '寄附した日']]);
       if (need) return need;
@@ -157,7 +159,7 @@ export function changeIncome(cur: BkIncomeAnswers, args: Args, x: { year: number
       return save('gifts', {
         // 同じ寄附先に、日を変えて何度も寄附することがある
         name: `${name}への寄附`, same: (r) => flat(r.to) === flat(name) && (!fresh || r.on === on), amount: (r) => r.amount, say: (r) => `${r.to}への寄附 ${yen(r.amount)}${r.on ? `（${r.on}）` : ''}`,
-        put: (r) => ({ to: r?.to ?? name, kind: kind ?? r?.kind ?? 'other', amount: amount ?? r?.amount ?? 0, on: given(on) ? String(on) : r?.on ?? null, address: str(args['address'], 60) || r?.address || '' }), max: BK_INCOME_LIMITS.gifts,
+        put: (r) => ({ to: r?.to ?? name, kind: kind ?? r?.kind ?? 'other', amount: amount ?? r?.amount ?? 0, on: given(on) ? String(on) : r?.on ?? null, address: str(args['address'], 60) || r?.address || '', credit: credit ?? r?.credit ?? null }), max: BK_INCOME_LIMITS.gifts,
       });
     }
     case 'medical_notice': case 'medical_bill': {
@@ -199,10 +201,10 @@ export function changeIncome(cur: BkIncomeAnswers, args: Args, x: { year: number
       const need = lack('源泉徴収票', [[!!kind, '種類（給与か公的年金）'], [!!name, '支払者の名前'], [!fresh || !!pay, '支払金額'], [!fresh || tax !== undefined, '源泉徴収税額'], [!fresh || social !== undefined, '社会保険料等の金額（無ければ 0）']]);
       if (need) return need;
       return save('slips', {
-        name: `${name}の${word[kind!]}`, same: (s) => s.kind === kind && flat(s.payer) === flat(name), amount: (s) => s.pay, say: (s) => `${s.payer}の${word[s.kind]} ${yen(s.pay)}（源泉徴収税額 ${yen(s.tax)}・社会保険料 ${yen(s.social)}）`,
+        name: `${name}の${word[kind!]}`, same: (s) => s.kind === kind && flat(s.payer) === flat(name), amount: (s) => s.pay, say: (s) => `${s.payer}の${word[s.kind]} ${yen(s.pay)}（源泉徴収税額 ${yen(s.tax)}・社会保険料 ${yen(s.social)}${s.housing > 0 ? `・住宅ローン控除 ${yen(s.housing)}` : ''}）`,
         put: (s) => ({
           kind: kind!, payer: s?.payer ?? name.slice(0, 30), address: str(args['address'], 60) || s?.address || '', pay: pay ?? s?.pay ?? 0, tax: tax ?? s?.tax ?? 0, social: social ?? s?.social ?? 0,
-          life: num('life') ?? s?.life ?? 0, earthquake: num('earthquake') ?? s?.earthquake ?? 0,
+          life: num('life') ?? s?.life ?? 0, earthquake: num('earthquake') ?? s?.earthquake ?? 0, housing: kind === 'salary' ? num('housing') ?? s?.housing ?? 0 : 0, housingOn: given(args['housing_on']) ? String(args['housing_on']) : s?.housingOn ?? null,
         }), max: BK_INCOME_LIMITS.slips,
       }, () => (kind === 'salary' && num('life') === undefined && num('earthquake') === undefined ? ['源泉徴収票に、生命保険料と地震保険料の控除額は無い'] : []));
     }
@@ -257,6 +259,37 @@ export function changeIncome(cur: BkIncomeAnswers, args: Args, x: { year: number
       const next = removing ? 0 : amount!;
       if (next === cur.prepaid) return { same: `予定納税は、もう ${yen(next)}です` };
       return { answers: { ...cur, prepaid: next }, done: `予定納税を ${yen(next)}にしました`, before: `予定納税 ${yen(cur.prepaid)}`, assumed };
+    }
+    case 'housing_balance': {
+      const h = cur.housing;
+      if (!h || h.loans.length === 0) return { ask: '住宅ローン控除の家とローンのことが、まだ入っていません。税務署から届いた控除証明書か、前の年の計算明細書の控えと、銀行の残高の証明書を、写真か PDF で渡してください。画面の「確定申告」の「住宅ローン」で入れることもできます' };
+      const hits = name ? h.loans.filter((l) => flat(l.lender) === flat(name) || (flat(name).length >= 2 && flat(l.lender).startsWith(flat(name)))) : h.loans;
+      if (hits.length !== 1) return { ask: `どのローンのことですか（${h.loans.map((l) => l.lender || '銀行の名前はまだ').join('・')}）` };
+      const loan = hits[0]!;
+      if (!removing && amount === undefined) return { ask: `${loan.lender || '住宅ローン'}の、${x.year} 年 12 月 31 日の残高を教えてください` };
+      const next = { ...loan, balance: removing ? null : amount!, certifiedOn: removing ? null : given(args['on']) ? String(args['on']) : loan.certifiedOn };
+      const say = (l: typeof loan) => `${l.lender || '住宅ローン'}の年末の残高 ${yen(l.balance)}`;
+      if (JSON.stringify(next) === JSON.stringify(loan)) return { same: `${say(loan)}は、もう入っています` };
+      return { answers: { ...cur, housing: { ...h, loans: h.loans.map((l) => (l === loan ? next : l)) } }, done: removing ? `${say(loan)}を外しました` : `${say(next)}にしました`, before: loan.balance === null ? '' : say(loan), assumed };
+    }
+    case 'loss': {
+      if (x.lossFiled) return { ask: '前の年の赤字は、M2Office で出した前の年の申告から引き継いでいるので、変えられません。違うときは、前の年の申告を確かめてください' };
+      const from = Number(args['loss_year']);
+      if (!(from >= x.year - 3 && from < x.year)) return { ask: `何年の赤字ですか。引けるのは、${x.year - 3} 年から ${x.year - 1} 年までの赤字です` };
+      if (!removing && !amount) return { ask: `${from} 年の赤字のうち、まだ引いていない額を教えてください（前の年の申告書の第四表の「翌年以後に繰り越す」額）` };
+      const old = cur.losses.find((l) => l.year === from) ?? null;
+      const say = (n: number) => `${from} 年から繰り越した赤字 ${yen(n)}`;
+      if (removing) return old ? { answers: { ...cur, losses: cur.losses.filter((l) => l !== old) }, done: `${say(old.amount)}を外しました`, before: say(old.amount), assumed } : { ask: `${from} 年の赤字は、まだ入っていません` };
+      if (old?.amount === amount) return { same: `${say(amount!)}は、もう入っています` };
+      return { answers: { ...cur, losses: [...cur.losses.filter((l) => l !== old), { year: from, amount: amount! }].sort((a, b) => a.year - b.year) }, done: `${say(amount!)}を入れました`, before: old ? say(old.amount) : '', assumed };
+    }
+    case 'gift_way': {
+      const [credit, way] = [labelOf(BK_INCOME_CREDITS, args['credit']), labelOf(BK_INCOME_GIFT_WAYS, args['way'])];
+      if (!credit) return { ask: `どこへの寄附のことですか（${choices(BK_INCOME_CREDITS)}）` };
+      if (!way) return { ask: `引き方を、次から教えてください: ${choices(BK_INCOME_GIFT_WAYS)}` };
+      const say = (w: typeof way) => `${BK_INCOME_CREDITS[credit]}への寄附の引き方「${BK_INCOME_GIFT_WAYS[w]}」`;
+      if (cur.giftWays[credit] === way) return { same: `${say(way)}は、もう入っています` };
+      return { answers: { ...cur, giftWays: { ...cur.giftWays, [credit]: way } }, done: `${say(way)}にしました`, before: say(cur.giftWays[credit]), assumed };
     }
     case 'me': return changeMe(cur, args);
     case 'special': {
@@ -322,6 +355,8 @@ export function incomeEntries(a: BkIncomeAnswers): { item: IncomeTalkItem; what:
   if (a.medical.kind === 'medical' && a.medical.notice.paid > 0) add('medical_notice', `医療費のお知らせで、実際に払った額${a.medical.notice.covered > 0 ? `（ほかに、戻った額 ${yen(a.medical.notice.covered)}）` : ''}`, a.medical.notice.paid);
   for (const b of a.medical.bills) add('medical_bill', [b.person, b.payee, b.item].filter(Boolean).join(' '), b.paid);
   for (const g of a.gifts) add('gift', `${g.to}${g.on ? `（${g.on}）` : ''}`, g.amount);
+  for (const l of a.housing?.loans ?? []) add('housing_balance', `${l.lender || '住宅ローン'}の年末の残高`, l.balance);
+  for (const l of a.losses) add('loss', `${l.year} 年から繰り越した赤字`, l.amount);
   if (a.prepaid > 0) add('prepaid', '予定納税', a.prepaid);
   for (const s of a.specials) add('special', BK_INCOME_SPECIALS[s], null);
   return out;

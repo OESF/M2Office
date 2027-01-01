@@ -83,7 +83,7 @@ test('寄附・源泉徴収票・支払調書・予定納税・本人のこと: 
   assert.match(asked(start(), { ...gift, on: '2025-12-30' }), /2026 年の 1 月から 12 月/);
   const g = done(start(), { ...gift, on: '2026-06-10' }).answers;
   assert.equal(done(g, { ...gift, on: '2026-09-01' }).answers.gifts.length, 2);
-  assert.deepEqual(done(g, { item: 'gift', name: '架空市', action: 'replace', address: '東京都架空区 1-1' }).answers.gifts, [{ to: '架空市', kind: 'furusato', amount: 30_000, on: '2026-06-10', address: '東京都架空区 1-1' }]);
+  assert.deepEqual(done(g, { item: 'gift', name: '架空市', action: 'replace', address: '東京都架空区 1-1' }).answers.gifts, [{ to: '架空市', kind: 'furusato', amount: 30_000, on: '2026-06-10', address: '東京都架空区 1-1', credit: null }]);
 
   assert.match(asked(start(), { item: 'slip', kind: 'salary', name: '架空商事', pay: 1_000_000 }), /源泉徴収税額・社会保険料/);
   const s = done(start(), { item: 'slip', kind: 'salary', name: '架空商事', pay: 1_000_000, tax: 10_000, social: 0 });

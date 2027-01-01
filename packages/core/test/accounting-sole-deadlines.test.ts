@@ -21,6 +21,10 @@ test('確定申告: 休みの日なら次の平日。青色なら控除が減る
   assert.match(i!.miss, /10 万円に減ります/);
   assert.match(i!.notes.join(), /4 月 23 日/);
   assert.doesNotMatch(find(facts({ filing: 'white' }), 'income-return')[0]!.miss, /特別控除/);
+  // 引き継ぐ赤字があれば、そのことを先に伝える
+  const [loss] = find(facts({ returns: [{ year: 2026, due: '2027-03-15', transferOn: '', filed: null, loss: true }] }), 'income-return');
+  assert.match(loss!.miss, /繰り越せるはずの赤字/);
+  assert.match(loss!.notes[0]!, /納める税金が無くても、期限までに必ず/);
   // 2026 年 3 月 15 日は日曜
   assert.equal(find(facts({ today: '2026-02-01', returns: [{ year: 2025, due: '2026-03-15', transferOn: '', filed: null }] }), 'income-return')[0]!.date, '2026-03-16');
   const [done] = find(facts({ returns: [{ year: 2026, due: '2027-03-15', transferOn: '', filed: '2027-02-20' }] }), 'income-return');

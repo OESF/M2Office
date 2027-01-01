@@ -6,11 +6,12 @@
  * - **マイナンバーは受け取らない。** 書く場所だけを空で用意し、画面がブラウザーの中で埋める（ADR-0204）
  */
 
-import { MY_NUMBER_SLOT, BK_INCOME_LIFE, BK_INCOME_QUAKE, BK_INCOME_SMALL, BK_INCOME_WIDOW, bkMedicalTotals, bkPolicyTotals, type BkFiler, type BkIncomeAnswers, type BkIncomeBill, type BkIncomeBooks, type BkIncomePolicy, type BkIncomeRelative, type BkSoleStatementView } from '@m2office/shared';
+import { MY_NUMBER_SLOT, BK_HOUSING_DEALS, BK_INCOME_LIFE, BK_INCOME_QUAKE, BK_INCOME_SMALL, BK_INCOME_WIDOW, bkHousingAsksContract, bkHousingAsksTax, bkMedicalTotals, bkPolicyTotals, type BkFiler, type BkIncomeAnswers, type BkIncomeBill, type BkIncomeBooks, type BkIncomeCredit, type BkIncomePolicy, type BkIncomeRelative, type BkSoleStatementView } from '@m2office/shared';
 import { ageAtLeast } from '../../hr/personal-deductions.js';
-import { aboutFiler, cut, day, gen, monthDay, own, soleFiler, wrapReturn, writeForms, type FormItem } from './etax.js';
+import { aboutFiler, cut, day, gen, monthDay, own, soleFiler, wrapReturn, writeForms, yearMonth, type FormItem } from './etax.js';
 import { INCOME_PROCEDURE, incomeForms } from './income-forms.js';
-import { payersOf, workersOf } from './income-sheets.js';
+import { housingBalance } from './income-housing.js';
+import { clauseText, deductedList, payersOf, workersOf } from './income-sheets.js';
 import type { IncomeTaxResult } from './income-tax.js';
 import { money, pages, statementValues, sumOf } from './statement-xtx.js';
 
@@ -81,9 +82,67 @@ function insuranceForms(a: BkIncomeAnswers): FormItem[] {
   return pages({ ...first, mutual: money(small.mutual), ideco: money(small.ideco), disabled: money(small.disabled), smallSum: money(add(a.small)) }, lists);
 }
 
+/** 住宅借入金等特別控除額の計算明細書。 */
+function housingForm(a: BkIncomeAnswers, r: IncomeTaxResult): FormItem[] {
+  const [h, x] = [a.housing, r.housing];
+  if (!h || !x) return [];
+  const area = (n: number | undefined) => (n ? n.toFixed(2).replace(/\.?0+$/, '') : undefined);
+  // 2022 年までは「新築住宅の購入」を建てた家と分けて書く。2023 年からは、どちらも 1
+  const [before, old] = [h.movedIn! < '2023-01-01', h.movedIn! < '2022-01-01'];
+  const deal = { build: 1, new: before ? 2 : 1, resale: old ? 2 : 3, used: old ? 2 : 4 } satisfies Record<keyof typeof BK_HOUSING_DEALS, number>;
+  const shared = (p: { share: [number, number] } | null): [string?, string?] => (p && p.share[0] !== p.share[1] ? [String(p.share[0]), String(p.share[1])] : []);
+  const [[top, bottom], [landTop, landBottom]] = [shared(h.house), shared(h.land)];
+  const direct = h.loans.filter((l) => l.direct).length;
+  const columns = Object.fromEntries((['house', 'land', 'both'] as const).flatMap((k) => {
+    const c = x.columns[k];
+    return c ? [[`${k}Balance`, sumOf(c.balance)], [`${k}Duty`, '100.00'], [`${k}Mine`, sumOf(c.balance)], [`${k}Lower`, sumOf(c.lower)], [`${k}Living`, c.living === null ? undefined : c.living.toFixed(1)], [`${k}Amount`, sumOf(c.amount)]] : [];
+  }));
+  const tax = bkHousingAsksTax(h) ? h.tax : null;
+  return [{
+    kana1: cut(h.owners[0]?.kana ?? '', 30), owner1: cut(h.owners[0]?.name ?? '', 30), kana2: cut(h.owners[1]?.kana ?? '', 30), owner2: cut(h.owners[1]?.name ?? '', 30),
+    movedIn: day(h.movedIn!), deal: mark(true, deal[h.deal!]), contractedOn: h.contractedOn && bkHousingAsksContract(h) ? day(h.contractedOn) : undefined, price: money(h.house.price), subsidy: money(h.house.subsidy), net: sumOf(x.house.net), area: area(h.house.area), living: area(h.house.living),
+    ...(h.land && x.land ? { landMovedIn: day(h.movedIn!), landPrice: money(h.land.price), landSubsidy: money(h.land.subsidy), landNet: sumOf(x.land.net), landArea: area(h.land.area), landLiving: area(h.land.living), landTop, landBottom, landMine: sumOf(x.land.mine), landGift: money(x.land.gift), landOwn: sumOf(x.land.own) } : {}),
+    taxNone: mark(tax === 'none'), taxEight: mark(tax === 'eight'), taxTen: mark(tax === 'ten'), top, bottom, mine: sumOf(x.house.mine), gift: money(x.house.gift), own: sumOf(x.house.own),
+    allMine: sumOf(x.house.mine + (x.land?.mine ?? 0)), allGift: money(x.house.gift + (x.land?.gift ?? 0)), allOwn: sumOf(x.own),
+    direct: direct > 0 ? mark(true, direct === h.loans.length ? 1 : 2) : undefined, ...columns, balance: sumOf(x.balance), no: String(x.row.no), amount: sumOf(x.amount), [x.row.box]: sumOf(x.amount),
+  }];
+}
+
+/** 住宅ローンの年末の残高の証明書に書いてあること。銀行が税務署に直接知らせるローンは要らない。 */
+function loanForms(a: BkIncomeAnswers, r: IncomeTaxResult): FormItem[] {
+  if (!a.housing || !r.housing) return [];
+  return a.housing.loans.filter((l) => !l.direct && housingBalance(l) > 0).map((l): FormItem => {
+    const at = (m: string) => Number(m.slice(0, 4)) * 12 + Number(m.slice(5, 7));
+    const span = Math.max(0, at(l.to) - at(l.from) + 1);
+    return {
+      [l.scope]: mark(true), balance: money(l.balance), borrowedOn: l.borrowedOn ? day(l.borrowedOn) : undefined, original: money(l.original), from: yearMonth(`${l.from}-01`), to: yearMonth(`${l.to}-01`), years: String(Math.floor(span / 12)), months: String(span % 12),
+      certifiedOn: l.certifiedOn ? day(l.certifiedOn) : undefined, address: cut(l.address, 60), lender: cut(l.lender, 30),
+    };
+  });
+}
+
+/** 税額から引く寄附の計算明細書。寄附が 3 件より多ければ、次のページに続ける。 */
+function creditForms(a: BkIncomeAnswers, r: IncomeTaxResult): Partial<Record<BkIncomeCredit, FormItem[]>> {
+  return Object.fromEntries((Object.entries(r.credits)).map(([k, c]) => [k, pages({
+    own: sumOf(c.own), other: sumOf(c.other), both: sumOf(c.own + c.other), income: sumOf(r.after), limit: sumOf(c.limit), room: sumOf(c.room), usable: sumOf(c.usable), floor: sumOf(c.floor), before: sumOf(c.before), tax: sumOf(c.tax), quarter: sumOf(c.quarter),
+    rest: k === 'npo' ? sumOf(c.rest) : undefined, credit: sumOf(c.amount),
+  }, { gifts: [a.gifts.filter((g) => g.credit === k).map((g): FormItem => ({ name: cut(g.to, 30), on: g.on ? day(g.on) : undefined, amount: money(g.amount) })), 3] })]));
+}
+
+/** 第四表に書くこと。 */
+function fourthPage(r: IncomeTaxResult, year: number): FormItem[] {
+  if (!r.loss.sheet) return [];
+  const b = r.boxes;
+  const yy = (ago: number) => gen('era', 5) + gen('yy', year - ago - 2018);
+  const columns = [3, 2, 1].flatMap((ago) => [[`year${ago}`, yy(ago)], [`blue${ago}`, b[`loss${ago}`] === undefined ? undefined : yy(ago)], ...['loss', 'used', 'next'].map((k) => [`${k}${ago}`, money(b[`${k}${ago}`])])]);
+  return [{ ordinary: sumOf(b['67'] ?? 0), total: sumOf(b['81'] ?? 0), blueLoss: b['82'] === undefined ? undefined : sumOf(b['82']), after: b['93'] === undefined ? undefined : sumOf(b['93']), ...Object.fromEntries(columns) }];
+}
+
 /** 第二表のページ。 */
 function secondPages(i: IncomeXtxInput): FormItem[] {
-  const { answers: a, result: r, books, year } = i;
+  const { result: r, books, year } = i;
+  // 所得が残らない年は、保険料と寄附の控除を第一表に書かないので、第二表の内訳も書かない
+  const a: BkIncomeAnswers = r.loss.sheet ? { ...i.answers, social: [], small: [], life: [], earthquake: [], gifts: [], slips: i.answers.slips.map((s) => ({ ...s, social: 0, life: 0, earthquake: 0 })) } : i.answers;
   const b = r.boxes;
   const incomes = [
     ...payersOf(a, books).map((p) => ({ kind: '事業(営業等)', item: '', ...p, name: p.party })),
@@ -101,7 +160,6 @@ function secondPages(i: IncomeXtxInput): FormItem[] {
     if (keys.length === 0) return slipped > 0 ? { [lead]: '源泉徴収分のみ' } : {};
     return Object.fromEntries(keys.flatMap((k) => [[k, t[k].toLocaleString('ja-JP')], ...(slipped > 0 ? [] : [[`${k}Own`, t[k].toLocaleString('ja-JP')]])]));
   };
-  const total = b['12'] ?? 0;
   const spouse = a.spouse && (r.spouseSame || (b['21'] ?? 0) > 0) ? a.spouse : null;
   const disabled = (p: BkIncomeRelative) => ({ general: mark(p.disability === 'general'), special: mark(p.disability === 'special') });
   const relatives = a.relatives.flatMap((p, n): FormItem[] => {
@@ -114,6 +172,7 @@ function secondPages(i: IncomeXtxInput): FormItem[] {
   const moves = ([[a.openedOn, 1], [a.closedOn, 2]] as [string | null, number][]).filter(([on]) => on?.startsWith(String(year))).map(([on, code]): FormItem => ({ kind: mark(true, code), on: monthDay(on!) }));
   if (a.otherOffice) { if (moves[0]) moves[0]['office'] = mark(true); else moves.push({ office: mark(true) }); }
   const gift = (...k: string[]) => money(a.gifts.filter((g) => k.includes(g.kind)).reduce((n, g) => n + g.amount, 0));
+  const deducted = deductedList(a, r);
   const late = incomes.slice(4);
   const spouseMarks = spouse ? disabled(spouse) : null;
   const widow = (b['17'] ?? 0) > 0;
@@ -121,10 +180,10 @@ function secondPages(i: IncomeXtxInput): FormItem[] {
   return pages({
     withheld: sumOf(b['49'] ?? 0), ...(late.length > 0 ? { restName: REST, restTax: sumOf(late.reduce((n, x) => n + x.tax, 0)) } : {}),
     ...paid(BK_INCOME_LIFE, a.life, slip('life'), 'newGeneral'), ...paid(BK_INCOME_QUAKE, a.earthquake, slip('earthquake'), 'quake'),
-    ...(a.gifts.length > 0 ? { giftAddress: cut(a.gifts[0]!.address, 60), giftName: cut(`${a.gifts[0]!.to}${a.gifts.length > 1 ? 'ほか' : ''}`, 40), gifts: gift('furusato', 'relief', 'prefecture', 'city', 'both', 'other') } : {}),
+    clause: cut(clauseText(a, r), 100), ...(deducted.length > 0 ? { giftAddress: cut(deducted[0]!.address, 60), giftName: cut(`${deducted[0]!.to}${deducted.length > 1 ? 'ほか' : ''}`, 40), gifts: money(add(deducted)) } : {}),
     widow: mark(widow && a.widow === 'widow'), widowBy: widow && a.widow === 'widow' && a.widowBy ? own('kubun_CD', Object.keys(BK_INCOME_WIDOW).indexOf(a.widowBy) + 1) : undefined, singleParent: mark(widow && a.widow === 'single-parent'),
     student: mark(r.student), disabled: mark(a.disability === 'general'), special: mark(a.disability === 'special'),
-    ...(spouse ? { spouse: cut(spouse.name, 30), spouseNumber: MY_NUMBER_SLOT, spouseBirth: spouse.birthDate ? day(spouse.birthDate) : undefined, spouseDisabled: r.spouseSame ? spouseMarks!.general : undefined, spouseSpecial: r.spouseSame ? spouseMarks!.special : undefined, spouseSame: mark(r.spouseSame && total > 10_000_000), spouseApart: mark(!spouse.cohabiting) } : {}),
+    ...(spouse ? { spouse: cut(spouse.name, 30), spouseNumber: MY_NUMBER_SLOT, spouseBirth: spouse.birthDate ? day(spouse.birthDate) : undefined, spouseDisabled: r.spouseSame ? spouseMarks!.general : undefined, spouseSpecial: r.spouseSame ? spouseMarks!.special : undefined, spouseSame: mark(r.spouseSame && r.total > 10_000_000), spouseApart: mark(!spouse.cohabiting) } : {}),
     resident: other ? own('kubun_CD', a.resident === 'salary' ? 1 : 2) : undefined, furusato: gift('furusato'), relief: gift('relief'), prefecture: gift('prefecture', 'both'), city: gift('city', 'both'),
   }, {
     incomes: [incomes.map((x): FormItem => ({ kind: x.kind, item: cut(x.item, 10), address: cut(x.address, 100), name: cut(x.name, 40), pay: money(x.pay), tax: sumOf(x.tax) })), 4],
@@ -142,10 +201,11 @@ export function buildIncomeXtx(i: IncomeXtxInput): string {
   const others: Record<string, string | undefined> = {
     nextYear: gen('era', 5) + gen('yy', year + 1 - 2018), blue: mark(blue), books: statement.answers.goodBooks ? '1' : '2', adjusted: r.adjusted > 0 ? String(r.adjusted) : undefined, self: a.medical.kind === 'self' && (b['28'] ?? 0) > 0 ? '1' : undefined,
     single: a.widow === 'single-parent' && (b['17'] ?? 0) > 0 ? '1' : undefined, spouseSpecial: r.counts.spouse === 'special' ? '1' : undefined, specificCount: money(r.counts.specificRelative),
+    loss: mark(r.loss.sheet), yearEnd: (b['35'] ?? 0) > 0 && !r.housing ? '1' : undefined,
   };
-  const gifts = (b['29'] ?? 0) > 0 ? a.gifts : [];
+  const gifts = (b['29'] ?? 0) > 0 ? deductedList(a, r) : [];
   const lists: Record<string, FormItem[]> = {
-    ...sheet.lists, ...medicalForms(a, b), second: secondPages(i), insurance: insuranceForms(a),
+    ...sheet.lists, ...medicalForms(a, b), second: secondPages(i), fourth: fourthPage(r, year), housing: housingForm(a, r), loans: loanForms(a, r), ...creditForms(a, r), insurance: r.loss.sheet ? [] : insuranceForms(a),
     gifts: gifts.length === 0 ? [] : pages({ sum: sumOf(add(gifts)), ...(gifts.length > 3 ? { rest: REST, restSum: sumOf(add(gifts.slice(3))) } : {}) },
       { gifts: [gifts.map((g): FormItem => ({ on: g.on ? day(g.on) : undefined, address: cut(g.address, 60), name: cut(g.to, 40), amount: money(g.amount) })), 3] }),
   };

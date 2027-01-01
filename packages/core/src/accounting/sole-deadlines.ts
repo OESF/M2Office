@@ -15,7 +15,7 @@ const yen = (n: number): string => `${n.toLocaleString('ja-JP')} 円`;
 export interface IncomeDeadlineFacts {
   today: string;
   /** 帳簿のある年ごとの、確定申告の期限・振替納税の日（分からなければ空）・「確定申告」で入れた出した日 */
-  returns: { year: number; due: string; transferOn: string; filed: string | null }[];
+  returns: { year: number; due: string; transferOn: string; filed: string | null; /** 次の年に繰り越す赤字がある（前の年の分だけ、申告の時期に見る） */ loss?: boolean }[];
   /** 前の年の申告納税額（出した日を入れたときに控えた額）。分からなければ `null` */
   priorTax: number | null;
   filing: 'blue' | 'white';
@@ -44,8 +44,8 @@ export function buildIncomeDeadlines(f: IncomeDeadlineFacts): DeadlineRow[] {
 
   for (const r of f.returns) push('income-return', `income-return:${r.year}-12`, r.due, `${r.year} 年の分です。納める期限も同じ日です`, {
     owner: true, ...(r.filed ? { state: 'done' as const, on: r.filed, marks: false } : {}),
-    ...(f.filing === 'blue' ? { miss: '加算税と延滞税がかかり、青色申告特別控除も 10 万円に減ります' } : {}),
-    notes: [...(r.transferOn ? [`振替納税を頼んでいれば、引き落としは ${Number(r.transferOn.slice(5, 7))} 月 ${Number(r.transferOn.slice(8))} 日です`] : []), '税金が戻る方は、年が明けたら出せます'],
+    ...(r.loss ? { miss: '次の 3 年に繰り越せるはずの赤字が、使えなくなるおそれがあります' } : f.filing === 'blue' ? { miss: '加算税と延滞税がかかり、青色申告特別控除も 10 万円に減ります' } : {}),
+    notes: [...(r.loss ? ['赤字を次の年に繰り越すための申告です。納める税金が無くても、期限までに必ず出してください'] : []), ...(r.transferOn ? [`振替納税を頼んでいれば、引き落としは ${Number(r.transferOn.slice(5, 7))} 月 ${Number(r.transferOn.slice(8))} 日です`] : []), '税金が戻る方は、年が明けたら出せます'],
   });
 
   // ---- 予定納税（今年の分だけ。来年の分は、今年の申告で決まる） ----

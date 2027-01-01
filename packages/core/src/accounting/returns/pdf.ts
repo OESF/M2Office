@@ -124,12 +124,16 @@ export async function incomePdf(name: string, v: BkIncomeView, now: Date): Promi
   doc.text(top, sub, ['', 'マイナンバーは M2Office では預かりません。申告するときに、本人と家族の番号を本人が入れてください。'], 9);
   const table = (page: string, s: BkIncomeView['sheets'][number]) => {
     doc.text(page, sub, ['', plain(s.title.replace('第二表　', ''))], 9.5);
-    // 字の列を左に、額の列を右に寄せる。額の列は狭く、字の列は残りの幅を分ける
+    // 字の列を左に、額の列（空の列を含む）を右に寄せる。額の列は狭く、見出しの列は字の長さに合わせ、残りを字の列で分ける
     const cols = s.cols!;
-    const money = cols.map((_, i) => s.rows.every((r) => typeof r.cells?.[i] !== 'string') && s.rows.some((r) => typeof r.cells?.[i] === 'number'));
-    const each = (523 - money.filter(Boolean).length * 80) / (1 + money.filter((m) => !m).length);
+    const money = cols.map((_, i) => s.rows.every((r) => typeof r.cells?.[i] !== 'string'));
+    const texts = money.filter((m) => !m).length;
+    const room = 523 - (cols.length - texts) * 80;
+    const longest = Math.max(...s.rows.map((r) => font.widthOfTextAtSize(plain(r.label), 8))) + 12;
+    const head = texts === 0 ? room : Math.min(Math.max(longest, room / (1 + texts)), room - texts * 60);
+    const each = texts === 0 ? 0 : (room - head) / texts;
     const cell = (x: string | number | null | undefined) => (typeof x === 'number' ? num(x) : plain(x ?? ''));
-    doc.table(page, sub, ['', ...cols], s.rows.map((r) => ({ cells: [plain(r.label), ...cols.map((_, i) => cell(r.cells?.[i]))] })), [each, ...money.map((m) => (m ? 80 : each))], 1 + money.filter((m) => !m).length, 8);
+    doc.table(page, sub, ['', ...cols], s.rows.map((r) => ({ cells: [plain(r.label), ...cols.map((_, i) => cell(r.cells?.[i]))] })), [head, ...money.map((m) => (m ? 80 : each))], 1 + texts, 8);
   };
   for (const s of v.sheets.filter((x) => x.id === '1-head')) table(top, s);
   for (const s of v.sheets.filter((x) => !x.cols)) {

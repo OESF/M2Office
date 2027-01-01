@@ -12,7 +12,7 @@ import { bankCompany, lateCompany, sampleCompany, unitCompany } from './accounti
 import { ACCOUNT_KIN, ADVICE, LATER_PARTS, ONLY_ANSWER, REPAIR, SLIP, ask, keep, openStep, part, pickList, type, wait } from './accounting-steps.mjs';
 import { GUTTER, marks, takeHelpShots } from './help.mjs';
 import { mount } from './shots.mjs';
-import { NOW_FILING, soleShop } from './sole-sample.mjs';
+import { MIHON_HOME, NOW_FILING, soleShop } from './sole-sample.mjs';
 
 const WIDE = { width: 900, path: '/expense-entry' };
 const office = (tab) => mount('法人会計（ベータ版・評価用）', '/src/Accounting.tsx', 'Accounting', tab);
@@ -79,4 +79,7 @@ await scene(async () => ({ answer: await soleShop(), now: NOW_FILING }), [
   ['sole-statement', sole('statement'), bare, wait(800), "for (const r of document.querySelectorAll('tbody tr')) if (r.lastElementChild.textContent.trim() === '0') r.remove()", marks([[1, 'h3, strong, p', '所得金額'], [2, 'label', '確定申告を e-Tax'], [3, 'button', '1 ページ'], [4, 'button', '控え（PDF）', 'left']])],
   ['sole-income', sole('income'), bare, wait(1200), "{ const h = [...document.querySelectorAll('h3')].find((x) => x.textContent === '申告書の欄'); (h.closest('section') ?? h.parentElement).style.display = 'none'; }", marks([[1, 'h3', '期限'], [2, 'h3', '所得税の確定申告'], [3, 'button', 'e-Tax に読み込むファイル'], [4, 'h3', 'あなたのこと'], [5, 'button, label', '源泉徴収票・証明書', 'left']])],
   ['sole-sheet', sole('income'), bare, wait(1200), "click('第一表　税金の計算')", wait(500), part('申告書の欄'), "document.querySelectorAll('.bk-closing > .row, .row').forEach((x) => { if (!x.closest('section')) x.style.display = 'none'; })", marks([[1, '.bk-step', '第一表　税金'], [2, 'tbody tr:nth-child(2)']])],
+]);
+await scene(async () => ({ answer: await soleShop({ housing: MIHON_HOME }), now: NOW_FILING }), [
+  ['sole-housing', sole('income'), bare, wait(1200), openStep('住宅ローン'), wait(500), part('あなたのこと'), "document.querySelectorAll('.bk-step').forEach((x) => { if (!x.textContent.includes('住宅ローン')) (x.closest('li') ?? x.parentElement).style.display = 'none'; })", "document.querySelectorAll('.bk-closing > .row, .row').forEach((x) => { if (!x.closest('section')) x.style.display = 'none'; })", marks([[1, 'label', '住み始めた日'], [2, 'legend', '家'], [3, 'label', '2026 年の年末の残高', 'top']])],
 ]);

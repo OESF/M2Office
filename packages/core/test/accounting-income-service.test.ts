@@ -17,6 +17,7 @@ import { carryIncome, mergeIncome } from '../src/accounting/returns/income-servi
 import { plain } from '../src/accounting/returns/pdf.js';
 import { ACCOUNTING_TOOLS } from '../src/accounting/tools.js';
 import { dbTest } from './db.js';
+import { HOUSING } from './income-xtx-fixture.js';
 
 const ok = <T extends object>(r: T | { error: string }): T => { assert.ok(!('error' in r), 'error' in r ? String(r.error) : ''); return r as T; };
 const refused = (r: object): string => String((r as { error?: string }).error ?? '');
@@ -201,6 +202,37 @@ test('出した日: そろっていれば残せ、後で数字が変わったら
   assert.equal(ok(await s.income.file(boss, 2026, null)).return.answers.filed, null);
 });
 
+test('赤字と住宅ローン: 前の年の控えの残りを引き継ぎ、期限と繰戻しの目安を伝える。残高だけは毎年聞く。前に外した言葉は捨てて聞き直す', async () => {
+  const s = await setup();
+  s.clock.now = '2027-02-01T01:00:00Z';
+  ok(await s.income.setOwner(admin, 'boss'));
+  // 前の年に出した申告の控え（この会計を始める前の年は画面に出ないが、引き継ぎには使う）
+  const old = { ...structuredClone(DEFAULT_INCOME_ANSWERS), birthDate: '1980-05-10', housing: HOUSING, specials: ['loss'], checked: true };
+  await s.store.saveIncome(T, 'boss', 'boss', 2025, { answers: old as never, filed: { on: '2026-03-10', boxes: { next1: 300_000, next0: 1_000_000 } } });
+  const v = await viewOf(s, boss);
+  assert.deepEqual(v.losses, { list: [{ year: 2024, amount: 300_000 }, { year: 2025, amount: 1_000_000 }], filed: true });
+  assert.match(v.notes.join('\n'), /前の年までの赤字から 1,300,000 円を、今年の所得から引きました/);
+  assert.deepEqual([v.answers.housing!.house.price, v.answers.housing!.loans.map((l) => [l.original, l.balance, l.certifiedOn])], [24_000_000, [[25_000_000, null, null], [3_000_000, null, null]]]);
+  assert.ok(v.todo.some((x) => /架空銀行 本店.*2026 年 12 月 31 日の残高/.test(x)));
+  assert.deepEqual(v.answers.specials, [], '無くなった言葉は捨てる');
+  // 手で入れた赤字より、控えが優先する
+  assert.deepEqual((await save(s, boss, { losses: [{ year: 2025, amount: 9 }], housing: { ...HOUSING, loans: [{ ...HOUSING.loans[0]!, lender: '', balance: 1 }] } })).losses.list.map((l) => l.amount), [300_000, 1_000_000]);
+  assert.ok((await viewOf(s, boss)).todo.some((x) => /銀行の名前/.test(x)));
+  // 引いた額と、引ききれない分のことを伝える。ふるさと納税に、税額から引く種類は付かない
+  const both = await save(s, boss, { housing: { ...HOUSING, loans: [{ ...HOUSING.loans[0]!, balance: 20_000_000 }] }, gifts: [{ to: '架空市', kind: 'furusato', amount: 10_000, on: '2026-05-01', address: '', credit: 'party' }] });
+  assert.match(both.notes.join('\n'), /住宅ローン控除 105,000 円を、所得税から引きました/);
+  assert.equal(both.answers.gifts[0]!.credit, null);
+  await save(s, boss, { housing: null });
+
+  // 今年も赤字になった。期限の知らせに、赤字が使えなくなることを書く
+  await s.store.addEntry(T, { date: '2026-05-10', party: '架空建設', memo: '', source: 'manual', sourceId: '', decided: 'user', reason: '', lines: [...line('debit', 'repair', 9_000_000), ...line('credit', 'cash', 9_000_000)] }, 'acc');
+  const loss = await viewOf(s, boss);
+  assert.match(loss.notes.join('\n'), /3 月 15 日までに申告すれば、次の 3 年の所得から引けます/);
+  assert.ok(loss.sheets.some((x) => x.title === '第四表　損失額の計算'));
+  const due = (await s.service.ownerDeadlines.make(boss))!.rows.map((r) => r.item).find((i) => i.kind === 'income-return')!;
+  assert.match(due.miss, /赤字/);
+});
+
 test('作れないときは、早く伝えて申告書を出さない: 当てはまるもの・赤字・決まりの無い年・法人の会社', async () => {
   const s = await setup();
   ok(await s.income.setOwner(admin, 'boss'));
@@ -210,7 +242,10 @@ test('作れないときは、早く伝えて申告書を出さない: 当ては
   assert.match(refused(await s.income.download(boss, 2026, 'pdf')), /不動産所得/);
   await save(s, boss, { specials: [] });
   await s.store.addEntry(T, { date: '2026-05-10', party: '架空建設', memo: '', source: 'manual', sourceId: '', decided: 'user', reason: '', lines: [...line('debit', 'repair', 9_000_000), ...line('credit', 'cash', 9_000_000)] }, 'acc');
-  assert.match((await viewOf(s, boss)).stop, /赤字.*第四表/);
+  assert.equal((await viewOf(s, boss)).stop, '', '青色の赤字は、第四表で繰り越せる');
+  s.settings.accounting.sole.filing = 'white';
+  assert.match((await viewOf(s, boss)).stop, /赤字.*白色申告では.*繰り越せません/);
+  s.settings.accounting.sole.filing = 'blue';
   assert.match((await viewOf(s, boss, 2027)).stop, /令和 9 年分の申告書の決まりは、まだ入っていません/);
   for (const year of [2025, 2028, 'x']) assert.match(refused(await s.income.view(boss, year)), /年を選んで/);
   assert.match(refused(await s.income.answer(boss, undefined, {})), /年を選んで/);
@@ -291,7 +326,7 @@ test('秘書の道具: 会話で入れた答えが申告書に入る。足りな
   ok(await s.income.setOwner(admin, 'boss'));
   const t = toolsOf(s, boss);
   const first = await t.call('accounting.income');
-  assert.deepEqual([first['year'], first['year_name'], first['path'], first['specials'].length, first['total'].draft], [2026, '令和 8 年分（2026 年）', '/sole-accounting/income', 12, true]);
+  assert.deepEqual([first['year'], first['year_name'], first['path'], first['specials'].length, first['total'].draft], [2026, '令和 8 年分（2026 年）', '/sole-accounting/income', 10, true]);
   assert.ok(first['todo'].some((x: string) => /生年月日/.test(x)));
   assert.ok(first['deadlines'].some((d: { title: string; by: string }) => /確定申告/.test(d.title) && d.by === '2027-03-15'));
 
