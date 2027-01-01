@@ -105,6 +105,36 @@ test('経営者の直した文: 消さず、資料に無い数字の文を伝え
   assert.equal((await view(c)).story!.edited, false, '画面から作り直せる');
 });
 
+test('何の会社かが分からないとき: 書き足すことを伝え、人が直したら消える', async () => {
+  const c = await mid();
+  const asks = async () => (await view(c)).left.some((x) => x.name === '何の会社か');
+  c.ai.answers.push(['新しく借りたいお金', BORROW], story({ known: true, business: '売上は前の月より増えています。' }));
+  ok(await c.service.bank.draft(c.me, { request: REQUEST }));
+  assert.equal(await asks(), true, '会社の知識が無ければ、AI が分かると答えても伝える');
+  ok(await c.service.bank.save(c.me, { business: '部品を作っています。' }));
+  assert.equal(await asks(), false);
+});
+
+test('打ち手の名前が文字で合わないとき: 意味で 1 つに決まれば進み、決まらなければ候補を返す', async () => {
+  const c = await mid();
+  const month = (await c.store.listPeriods(c.me.tenantId)).at(-1)!.month;
+  await read(c, month);
+  const pick = (no: unknown) => c.ai.answers.unshift(['候補の打ち手のどれ', { no }]);
+  pick(0);
+  const r = await call(accountingChooseMove, c, { title: '値段の見直し', start: '来月' });
+  assert.deepEqual([r['available'], r['choices']], [false, ['値上げする', '家賃を下げる']]);
+  for (const wrong of [9, -1, 1.5, '1']) { pick(wrong); assert.equal((await call(accountingChooseMove, c, { title: '値段の見直し', start: '来月' }))['available'], false, `候補に無い番号: ${wrong}`); }
+  pick(1);
+  assert.equal((await call(accountingChooseMove, c, { title: '値段の見直し', start: '来月' }))['available'], true);
+  assert.equal((await c.store.listMoves(c.me.tenantId))[0]!.title, '値上げする');
+  pick(0);
+  const d = await call(accountingDropMove, c, { title: '人を減らす話' });
+  assert.deepEqual([d['available'], d['choices']], [false, ['値上げする']]);
+  assert.equal((await c.store.listMoves(c.me.tenantId)).length, 1, '決まるまで消さない');
+  pick(1);
+  assert.equal((await call(accountingDropMove, c, { title: '値段の見直し' }))['available'], true);
+});
+
 test('PDF と Excel: 1 つのファイルにまとまり、額が画面と同じ。年度を閉じていれば決算書が入る', async () => {
   const c = await buildSampleCompany({ scene: 'return', today: '2026-12-05' });
   const year = (await c.store.listPeriods(c.me.tenantId)).at(-1)!.month;

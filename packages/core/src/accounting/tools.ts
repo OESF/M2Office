@@ -1277,6 +1277,10 @@ export const accountingBankDocs: Tool = {
 const MOVE_OUT = rObj({
   title: rStr('打ち手', { label: true }), start: rStr('始める月'), result: rStr('見込みと実際の比べ。ほかの理由でも動くので、打ち手のおかげと言い切らない'), check: rStr('確かめ方'),
 }, '選んだ打ち手');
+/** 名前が 1 つに決まらなかったときの返事。 */
+const pickAgain = (reason: string, choices: string[] | undefined) => ({
+  available: false, reason: choices ? `${reason}。choices を見せて、どれかを利用者に尋ねる` : reason, ...(choices ? { choices } : {}), path: BANK_PATH,
+});
 const moveOut = (m: BkMoveView) => ({ title: m.title, start: m.start, result: moveText(m), check: m.check });
 
 /**
@@ -1321,7 +1325,7 @@ export const accountingChooseMove: Tool = {
     if (!service) return UNAVAILABLE;
     const start = str(args['start']);
     const r = await service.moves.choose(who(ctx), { title: str(args['title']), start: start === '来月' ? '' : start });
-    if ('error' in r) return { available: false, reason: r.error, ...(r.choices ? { choices: r.choices } : {}), path: BANK_PATH };
+    if ('error' in r) return pickAgain(r.error, r.choices);
     return { available: true, move: moveOut(r.move), path: BANK_PATH };
   },
 };
@@ -1338,12 +1342,12 @@ export const accountingDropMove: Tool = {
   helpText: '「値上げはやめた」で、選んだ打ち手を削除します',
   description: '選んだ打ち手を削除する。「値上げはやめた」「この打ち手は削除して」はこれ',
   args: { properties: { title: { type: 'string', description: '打ち手の名前' } }, required: ['title'] },
-  returns: { properties: { ...common('available', 'reason'), title: opt(rStr('削除した打ち手', { label: true })), path: opt(rStr('画面の場所')) } },
+  returns: { properties: { ...common('available', 'reason'), choices: opt(rArr(rStr('打ち手の名前', { label: true }), '1 つに決まらないときの候補')), title: opt(rStr('削除した打ち手', { label: true })), path: opt(rStr('画面の場所')) } },
   async invoke(args, ctx) {
     const service = ctx.accounting?.service;
     if (!service) return UNAVAILABLE;
     const r = await service.moves.drop(who(ctx), { title: str(args['title']) });
-    return 'error' in r ? { available: false, reason: r.error } : { available: true, title: r.title, path: BANK_PATH };
+    return 'error' in r ? pickAgain(r.error, r.choices) : { available: true, title: r.title, path: BANK_PATH };
   },
 };
 

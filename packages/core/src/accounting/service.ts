@@ -322,6 +322,7 @@ export class AccountingService {
     const resultsOf = (c: ClosingBooks, books: Books, from: string, to: string) => monthResults(books, monthsBetween(from, to), new Set(c.periods.map((p) => p.month)), this.cashAccounts(c as Ctx));
     this.moves = new AccountingMoves({
       store: deps.store, open: viewerOpen, record, now: this.now, books: (c, to) => this.books(c as Ctx, to), results: (c, books, month) => resultsOf(c, books, c.start, month), readMonth: (c) => this.readMonth(c as Ctx).month,
+      llmFor: deps.llmFor, log: this.log,
     });
     this.bank = new AccountingBank({
       store: deps.store, cash: this.cash, open: viewerOpen, record, llmFor: deps.llmFor, now: this.now, log: this.log, books: (c, to) => this.books(c as Ctx, to), results: resultsOf,

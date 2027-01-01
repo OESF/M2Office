@@ -29,6 +29,8 @@ export interface BkBankStory extends Record<BkStoryPart, string> {
   borrow: BkBorrow | null;
   /** 人が直したか。直した文は、秘書が書き直さない */
   edited: boolean;
+  /** 何の会社かが会社の知識から分からず、下書きに書けていない。人が直したら消える */
+  needBusiness?: true;
   updatedAt: string;
 }
 
