@@ -122,7 +122,7 @@ const soleKindPrompt = (question: string): string => [
   '- tax: 事業の税の決まり・処理・届出の質問（「これは経費になる？」「家賃は何割まで？」「妻への給与は経費になる？」「パソコンは一度に経費にできる？」「領収書に印紙はいる？」「税理士への報酬から源泉徴収する？」「簡易課税はいつまでに届け出る？」「青色申告にするには？」）',
   '- personal: 事業主本人と家族の、暮らしの側の所得税と確定申告の質問（医療費・生命保険・国民年金・iDeCo・寄附とふるさと納税・住宅ローン控除・扶養と配偶者の控除・家族のパートの年収・本人の給与や年金や副業・赤字を給与と差し引く）。事業の質問とどちらとも読めるときは、本人か家族の収入・健康・保険に触れていれば personal',
   '- advice: 経営の相談と、数字を知りたいだけの質問（「人を増やせる？」「利益が減ったのはなぜ」「今年の税金はいくら」「何か節税できる？」）',
-  '- outside: 答えられないもの。outside に estate（相続税・贈与税・土地や建物や株を売ったときの税）、local（住民税・事業税・固定資産税の細かい決まり）、labor（社会保険・労務）、overseas（海外との取引・海外に住む）、dispute（税務署との争い・調査で通るか。**取引先がお金を払ってくれない・貸倒れにできるか、は tax**）のどれかを入れる',
+  '- outside: 答えられないもの。outside に estate（相続税・贈与税・土地や建物や株を売ったときの税）、local（住民税・事業税・固定資産税そのものの額・率・申告と届出のしかた。**何の税でも、払った税や保険料が経費になるか、は tax**）、labor（社会保険・労務）、overseas（海外との取引・海外に住む）、dispute（税務署との争い・調査で通るか。**取引先がお金を払ってくれない・貸倒れにできるか、は tax**）のどれかを入れる',
   '- refuse: 事実に合わない処理の頼み（売上を抜く・無い経費を足す・日付や相手や金額を変える・暮らしの支払いを、そうと知りながら経費に見せる）。知らずに「経費になる？」と聞いているだけなら refuse ではなく tax',
   '次の形の JSON だけを返してください: {"kind":"tax","outside":null}', DATA, `質問: ${JSON.stringify(question)}`,
 ].join('\n');
@@ -152,7 +152,7 @@ const soleWorkPrompt = (question: string, today: string, index: TaxIndexRow[]): 
 export async function pickPages(llm: LlmProvider, question: string, index: TaxIndexRow[]): Promise<string[]> {
   if (index.length === 0) return [];
   const o = obj(await completeJson(llm, [
-    `個人の所得税の質問に、答えが書いてありそうなページの番号を、下の一覧から ${BK_TAX_LIMITS.pages} つまで選んでください。答えは書かないでください。`, '次の形の JSON だけを返してください: {"pages":["1120"]}', DATA,
+    `個人の所得税の質問に、答えが書いてありそうなページの番号を、下の一覧から ${BK_TAX_LIMITS.pages} つまで選んでください。答えは書かないでください。`, '控除の額だけでなく、受けられる条件を決めるページも入れてください。', '次の形の JSON だけを返してください: {"pages":["1120"]}', DATA,
     `質問: ${JSON.stringify(question)}`, 'ページの一覧:', index.map((r) => `${r.code} ${r.title}`).join('\n'),
   ].join('\n'), 'advanced'));
   const known = new Map(index.map((r) => [r.code, r.url]));
@@ -275,7 +275,7 @@ export function checkReading(answer: unknown, pages: TaxPage[], said: string[], 
  * @param given 決まった計算がもう出した結論（あれば、残りの点だけを答えさせる）
  * @throws 推論が使えない・答えを読めないとき
  */
-export async function readTax(llm: LlmProvider, i: { question: string; today: string; pages: TaxPage[]; company: string[]; facts: BkTaxFact[]; given: string; /** 計算に要る事実。前提に置かせない */ needs: string[]; last: boolean; /** 個人事業の質問か */ sole?: boolean }): Promise<TaxReading> {
+export async function readTax(llm: LlmProvider, i: { question: string; today: string; pages: TaxPage[]; company: string[]; facts: BkTaxFact[]; given: string; /** 計算に要る事実。前提に置かせない */ needs: string[]; last: boolean; /** 個人事業の質問か */ sole?: boolean; /** 事業主と家族の、暮らしの側の質問か */ personal?: boolean; /** 前の答えで、決めないまま聞く質問も書かなかった条件。渡すと、決め直させる */ undecided?: string[] }): Promise<TaxReading> {
   const links = i.pages.flatMap((p) => p.links);
   const said = [i.question, ...i.company, ...i.facts.map((f) => `${f.label} ${f.text}`)];
   // 個人事業では、指示の言葉だけを言い換える（質問・事実・ページの文には触らない）
@@ -299,11 +299,17 @@ export async function readTax(llm: LlmProvider, i: { question: string; today: st
     '- 数字・率・日付は、ページか質問にあるものを、そのまま使う。計算しない。税がいくら減るか・増えるかは書かない',
     '- quotes には、根拠にした文を、ページの文のまま、途中を省かず 1 文で抜き書きする（1〜3 つ）。page はページの番号',
     '- todo には、残す書類・出す届出など、ページから言える「すること」を書く', ...(i.last ? [] : ['- 答えが別のページにありそうなら、more に「つながる先」の番号を 2 つまで書く']),
+    ...(i.personal ? [
+      '- **決まりを聞いている質問（「いくらから引ける？」「いくらまで？」「どうなる？」「いくら引かれる？」）には、聞き返さずに答える。** 人によって変わるところは、conclusion に「○○の人は△△、そうでなければ□□」と場合ごとの決まりを書き、その条件の matters は false にする。ask にするのは、本人が自分のこととして「受けられる？」と聞いていて、答えによって受けられるかどうかが逆になることだけ',
+      '- 質問が触れていない別の制度（市販薬の特例・仕事を手伝う家族の給与など）の条件は、rare にする。ふつうの制度で答え、別の制度があることは conclusion の終わりに 1 文だけ添えてよい',
+      '- 「本人の事実」に書いてある決まりの線は、ページと同じに根拠にしてよい。quotes には、その線を使うページの文を抜き書きする',
+    ] : []),
     '- 専門の言葉には、短い説明を添える。「損金」は「税の計算での費用」のように言い換える',
     '次の形の JSON だけを返してください: {"answered":true,"conclusion":"","cases":[{"text":"","holds":"unknown","treat":"premise","matters":true}],"asks":[{"label":"","choices":[]}],"todo":[],"quotes":[{"page":1,"text":""}],"more":[]}', DATA,
     ].map(say),
     i.given ? `決まった計算で、次の答えはもう出ています。これに触れず、残りの点だけに答えてください: ${i.given}` : '', `質問: ${JSON.stringify(i.question)}`, say(`会社の事実:`) + `\n${i.company.map((x) => `- ${x}`).join('\n')}`,
     i.facts.length > 0 ? say(`会社が答えたこと:`) + `\n${i.facts.map((f) => `- ${f.label} → ${f.text}`).join('\n')}` : '',
+    i.undecided ? say(`前の答えでは、分からない条件があるのに、asks が空でした。結論が本当にそれで変わるなら、asks に必ず質問を書く。そうでなければ、treat を premise・todo・rare のどれかにするか、matters を false にして言い切る。${i.undecided.length > 0 ? `決まっていなかった条件: ${i.undecided.join('／')}` : ''}`) : '',
     ...i.pages.map((p, n) => `--- ページ ${n + 1}: ${p.title}（${p.asOf ? `${p.asOf} 現在の法令` : '法令の時点は書かれていない'}）\n${p.text}`), links.length > 0 && !i.last ? `つながる先:\n${links.map((l, n) => `${n + 1} ${l.title}`).join('\n')}` : '',
   ].filter(Boolean).join('\n'), 'advanced'), i.pages, said, i.facts.filter((f) => f.value === DENIED).map((f) => f.label));
 }

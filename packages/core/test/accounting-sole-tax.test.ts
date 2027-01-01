@@ -7,7 +7,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { bkShiftMonth, type BkTaxRecord } from '@m2office/shared';
 import { MockPageFetcher, type LlmProvider } from '../src/index.js';
+import { outlookTaxRules } from '../src/accounting/law/owner-taxes.js';
 import { RULE_QUOTES } from '../src/accounting/law/small-taxes.js';
+import { familyPayLimits } from '../src/accounting/returns/income-tax.js';
 import { readValues } from '../src/accounting/tax-ai.js';
 import { taxCalc, type TaxCompany, type TaxValues } from '../src/accounting/tax-calc.js';
 import { SOLE_CALCS } from '../src/accounting/tax-calc-sole.js';
@@ -92,12 +94,12 @@ function site() {
 }
 
 /** 頼みの種類ごとに、決めた答えを返す AI。 */
-function fake(a: { kind: string; outside?: string; work?: object; read?: object }) {
+function fake(a: { kind: string; outside?: string; work?: object; read?: object; /** 決め直しの頼みへの答え */ again?: object }) {
   const prompts: string[] = [];
   const llm = { name: 'fake', complete: async (r: { messages: { content: string }[] }) => {
     const t = r.messages[0]!.content;
     prompts.push(t);
-    return { text: JSON.stringify(/の質問を分けて/.test(t) ? { kind: a.kind, outside: a.outside ?? null } : /^個人事業をしている人の税の質問から/.test(t) ? a.work : /^個人の所得税の質問に/.test(t) ? { pages: ['1120'] } : /^質問と同じ/.test(t) || !/^あなたは/.test(t) ? { cases: [] } : a.read) };
+    return { text: JSON.stringify(/の質問を分けて/.test(t) ? { kind: a.kind, outside: a.outside ?? null } : /^個人事業をしている人の税の質問から/.test(t) ? a.work : /^個人の所得税の質問に/.test(t) ? { pages: ['1120'] } : /^質問と同じ/.test(t) || !/^あなたは/.test(t) ? { cases: [] } : a.again && t.includes('前の答えでは、分からない条件がある') ? a.again : a.read) };
   } } as unknown as LlmProvider;
   return { llm, prompts };
 }
@@ -118,6 +120,37 @@ async function shop(a: Parameters<typeof fake>[0]) {
 }
 const PC = { topic: 'asset', area: 'shotoku', values: { thing: 'パソコン', amount: 280_000 }, pages: [], rest: '' };
 const READ = { answered: true, conclusion: '10 万円を超えた分を引けます。', cases: [], asks: [], quotes: [{ page: 1, text: MEDICAL_TEXT }] };
+
+test('暮らしの質問では、決まりを聞いているだけなら聞き返さないよう頼み、家族の年収の線を事実として渡す。事業の質問には付けない', async () => {
+  const limits = familyPayLimits(outlookTaxRules(2026)!);
+  assert.deepEqual(limits, { income: 620_000, salary: 1_360_000, pensionOver65: 1_720_000, pensionUnder65: 1_220_000 });
+  const c = await shop({ kind: 'personal', read: READ });
+  await c.ask(owner, { question: '離れて暮らす母の扶養の控除は受けられる？' });
+  const asked = c.prompts.find((p) => /^あなたは/.test(p))!;
+  assert.match(asked, /聞き返さずに答える/);
+  assert.match(asked, /給与だけなら年 1,360,000 円まで、公的年金だけなら 65 歳以上は年 1,720,000 円まで/);
+  const b = await shop({ kind: 'tax', work: { ...PC, topic: 'rule', pages: ['1120'] }, read: READ });
+  await b.ask(acc);
+  assert.doesNotMatch(b.prompts.find((p) => /^あなたは/.test(p))!, /聞き返さずに答える|年分の決まり/);
+  assert.match(c.prompts.find((p) => /の質問を分けて/.test(p))!, /払った税や保険料が経費になるか、は tax/);
+});
+
+test('分からない条件があるのに聞く質問が無いときは、1 度だけ決め直させる。それでも決まらなければ、言い切らない', async () => {
+  const open = { ...READ, cases: [{ text: '今年のうちに納める額が決まっている', holds: 'unknown', treat: 'ask', matters: true }] };
+  const work = { ...PC, topic: 'rule', pages: ['1120'] };
+  const tries = (c: { prompts: string[] }) => c.prompts.filter((p) => p.includes('前の答えでは、分からない条件がある'));
+  const c = await shop({ kind: 'tax', work, read: open, again: { ...READ, cases: [{ ...open.cases[0], treat: 'premise' }] } });
+  const r = await c.ask(acc);
+  assert.deepEqual([r.answer.state, r.answer.cases.map((x) => x.holds)], ['answer', ['assumed']]);
+  assert.equal(tries(c).length, 1);
+  assert.match(tries(c)[0]!, /決まっていなかった条件: 今年のうちに納める額が決まっている/);
+  const still = await shop({ kind: 'tax', work, read: open });
+  assert.equal((await still.ask(acc)).answer.state, 'unsure');
+  assert.equal(tries(still).length, 1);
+  const sure = await shop({ kind: 'tax', work, read: READ });
+  assert.equal((await sure.ask(acc)).answer.state, 'answer');
+  assert.equal(tries(sure).length, 0);
+});
 
 test('事業の質問は、帳簿の担当も聞ける。答えは残り、所得税の額は出ない', async () => {
   const c = await shop({ kind: 'tax', work: PC });

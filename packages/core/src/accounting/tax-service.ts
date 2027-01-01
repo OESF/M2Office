@@ -314,7 +314,7 @@ export class AccountingTax {
       if (calc) { out.notes.push(`次の点は、根拠のページを読めず、確かめられませんでした: ${i.work.rest}`); return out; }
       return { ...out, state: 'unsure', conclusion: 'いまは確かめられません。根拠になる国税庁のページを読めませんでした。', help: helpFor(topic, i.question, i.facts, texts, sole) };
     }
-    const job = { question: i.question, today: this.today(), company: texts, facts: i.facts, given: calc?.conclusion ?? '', needs: [], sole };
+    const job = { question: i.question, today: this.today(), company: texts, facts: i.facts, given: calc?.conclusion ?? '', needs: [], sole, personal: !!i.mine };
     // 答えが空や途中で返ることがある。1 度だけ頼み直し、それでもだめなら、計算した答えは残す
     const ask = (last: boolean) => readTax(llm, { ...job, pages: read, last }).catch(() => readTax(llm, { ...job, pages: read, last }));
     let r: TaxReading;
@@ -327,6 +327,12 @@ export class AccountingTax {
       // 答えのもとがページに無ければ、つながる先を 1 度だけ読み足す。会社の事実が足りないだけなら、読み足しても決まらない
       const extra = (await Promise.all(r.more.filter((u) => !read.some((p) => p.url === u)).map((u) => pages.page(u)))).filter((p): p is TaxPage => !!p);
       if (extra.length > 0) { read.push(...extra); r = await ask(true).catch(() => r); }
+    }
+    if (r.found && !r.sure && r.asks.length === 0) {
+      // 決めないまま、聞くことも書かずに返すことがある。このままでは答えも質問も出せないので、1 度だけ決め直させる
+      const undecided = r.cases.filter((x) => x.holds === 'unknown').map((x) => x.text);
+      const again = await readTax(llm, { ...job, pages: read, last: true, undecided }).catch(() => null);
+      if (again?.found) r = again;
     }
     return this.finish(out, calc, r, read, source, i, texts, c.table, sole);
   }

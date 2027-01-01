@@ -26,6 +26,7 @@ import { pensionYearly } from './owner-taxes.js';
 import { nextOpenDay } from './returns/books.js';
 import { isDay, obj, returnToday, str, type Fail, type Who } from './returns/common.js';
 import { incomeBooks, type IncomeReturns, type OutlookGround } from './returns/income-service.js';
+import { familyPayLimits } from './returns/income-tax.js';
 import type { AccountingStore } from './store.js';
 
 /** `AccountingService` から借りる処理。 */
@@ -300,7 +301,12 @@ export class OwnerOutlook {
     if (!g) return (await this.deps.income.allowed(who)) ? ['個人事業主'] : null;
     const m = await this.make(who, undefined, undefined, false);
     const made = 'error' in m || 'closed' in m ? null : m;
-    return [`個人事業主で、${g.statement.filing === 'blue' ? '青色申告' : '白色申告'}をしている`, ...(made?.outcome ? [`${made.view.year} 年の合計所得金額の見込みは ${yen(made.outcome.tax.total)}`] : [])];
+    const year = Number(returnToday(this.deps).slice(0, 4));
+    const law = outlookTaxRules(year);
+    const line = law && familyPayLimits(law);
+    return [`個人事業主で、${g.statement.filing === 'blue' ? '青色申告' : '白色申告'}をしている`, ...(made?.outcome ? [`${made.view.year} 年の合計所得金額の見込みは ${yen(made.outcome.tax.total)}`] : []),
+      // 本人のことではなく決まりだが、国税庁のページから文字で読めないので、ここで渡す
+      ...(line ? [`${year} 年分の決まり: 家族の合計所得金額が ${yen(line.income)}以下になるのは、収入が給与だけなら年 ${yen(line.salary)}まで、公的年金だけなら 65 歳以上は年 ${yen(line.pensionOver65)}まで・65 歳未満は年 ${yen(line.pensionUnder65)}まで`] : [])];
   }
 
   /** 残さずに、手を 1 つ入れて計算する（「共済に月 5 万円入ったらどうなる？」）。 */

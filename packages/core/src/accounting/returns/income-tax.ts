@@ -78,6 +78,21 @@ export function relativeIncome(law: IncomeTaxRules, p: Pick<BkIncomeRelative, 'p
   return Math.max(0, salary + pension - bothAdjustment(law, salary, pension) + p.other);
 }
 
+/**
+ * 家族の収入が給与だけ・年金だけのとき、扶養と配偶者控除の所得の線に収まる、いちばん多い年収。
+ *
+ * 税の質問で使う。国税庁のページは年金の計算の表を文字で載せていないので、ページだけでは答えられない。
+ */
+export function familyPayLimits(law: IncomeTaxRules): { income: number; salary: number; pensionOver65: number; pensionUnder65: number } {
+  const income = law.personal.dependents.incomeMax;
+  const most = (of: (pay: number) => number): number => {
+    let [low, high] = [0, 10_000_000];
+    while (low < high) { const mid = Math.ceil((low + high) / 2); if (of(mid) <= income) low = mid; else high = mid - 1; }
+    return low;
+  };
+  return { income, salary: most((p) => employmentIncome(law.personal, p)), pensionOver65: most((p) => pensionIncome(law, p, true, 0)), pensionUnder65: most((p) => pensionIncome(law, p, false, 0)) };
+}
+
 /** 給与と年金の両方がある人の、所得金額調整控除。 */
 function bothAdjustment(law: IncomeTaxRules, salary: number, pension: number): number {
   const cap = law.bothAdjustment;

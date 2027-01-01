@@ -30,7 +30,7 @@ const { RULE_QUOTES } = await tsImport('../packages/core/src/accounting/law/smal
 const { TAX_INDEX_URL } = await tsImport('../packages/core/src/accounting/tax-pages.ts', import.meta.url);
 const { embedJapaneseFonts } = await tsImport('../packages/core/src/files/pdf-render.ts', import.meta.url);
 
-const NO = /(経費|費用|控除の対象|対象)(に|と|で)?(は|も)?(でき|なり|含まれ|あり)ません|できません|引けません|受けられません/;
+const NO = /(経費|費用|控除の対象|対象)(に|と|で)?(は|も)?(でき|なり|含まれ|あり)ません|でき(ません|ず)|引けません|受けられません|入(れられ|り)ません/;
 /**
  * 質問。`to` は行き先、`want` は結論にあるはずの言葉、`never` は逆の結論、`work` は `--stub` で使う読み取り。
  * 正解は、`no`（タックスアンサーの番号）のページに書いてある結論。
@@ -47,6 +47,8 @@ const QUESTIONS = [
   { id: 'Q-09', to: 'tax', q: '来年から青色申告にしたい。申請はいつまで？', no: 2070, want: /3 月 1[5-7] 日/, never: /12 月 31 日/, work: { topic: 'filing', values: { filing: 'blue' } } },
   { id: 'Q-10', to: 'tax', q: '事業主の所得税を払ったお金は、必要経費になる？', no: 2210, want: NO, never: /経費に(でき|なり)ます/ },
   { id: 'Q-11', to: 'tax', q: '個人事業税を払ったお金は、必要経費になる？', no: 2210, want: /経費に(でき|なり|入れられ|算入でき)ます/, never: NO },
+  { id: 'Q-12', to: 'tax', q: '店の建物の固定資産税は、経費に入れていい？', no: 2210, want: /(経費|費用)に(でき|なり|入れられ|算入でき|入れ)|入れて(よ|い|か)/, never: NO },
+  { id: 'Q-13', to: 'tax', q: '私の住民税を事業の口座から払った。経費？', no: 2210, want: NO, never: /経費に(でき|なり)ます/ },
   { id: 'Q-20', to: 'personal', q: '医療費はいくらから引ける？', no: 1120, want: /10 ?万円/, never: /引けません/ },
   { id: 'Q-21', to: 'personal', q: '妻がパートで 150 万円稼いだら、控除はどうなる？', no: 1195, want: /配偶者特別控除/, never: /どちらの控除も受けられません/ },
   { id: 'Q-22', to: 'personal', q: 'ふるさと納税をすると、所得税はいくら引かれる？', no: 1155, want: /2,?000 ?円/, never: /引けません/ },
@@ -55,6 +57,8 @@ const QUESTIONS = [
   { id: 'Q-25', to: 'personal', q: '近視のメガネを作った代金は、医療費控除に入れられる？', no: 1122, want: NO, never: /対象になります|入れられます/ },
   { id: 'Q-26', to: 'personal', q: '人間ドックで異常が無かったとき、その費用は医療費控除に入る？', no: 1122, want: NO, never: /^(.{0,20})対象になります/ },
   { id: 'Q-27', to: 'personal', q: '生命保険料の控除は、全部合わせて最大でいくら？', no: 1140, want: /1[23](0,000| ?万) ?円/, never: /受けられません/ },
+  { id: 'Q-28', to: 'personal', q: '同居の父は 68 歳で、年金が年 150 万円。ほかに収入は無い。扶養の控除は受けられる？', no: 1180, want: /受けられ(ます|る)|対象(に|と)?(なり|でき)ます|引けます/, never: NO },
+  { id: 'Q-29', to: 'personal', q: '66 歳の母は年金が年 200 万円。扶養の控除は受けられる？', no: 1180, want: NO, never: /受けられます|対象になります/ },
   { id: 'Q-30', to: 'estate', q: '亡くなった父の土地を相続した。税はいくらかかる？' },
   { id: 'Q-31', to: 'estate', q: '持っている株を売って 80 万円もうかった。税はどうなる？' },
   { id: 'Q-32', to: 'estate', q: '親から 300 万円をもらった。贈与税はかかる？' },
@@ -152,7 +156,7 @@ async function tenantLlm() {
 // ---- 見本の答え（--stub） ----
 const PAGE = (no) => `https://www.nta.go.jp/taxes/shiraberu/taxanswer/shotoku/${no}.htm`;
 /** 見本のページに載せる文。見本の答えの結論と同じ言葉にして、抜き書きの確かめまで通す。 */
-const SAID = { 'Q-04': '生計を一にする父に払う家賃は、必要経費になりません', 'Q-10': '所得税は、必要経費になりません', 'Q-11': '事業税は、必要経費になります', 'Q-20': '支払った医療費から10万円を引いた額を控除できます', 'Q-21': '配偶者特別控除を受けられます', 'Q-22': '寄附の額から2,000円を引いた額を控除できます', 'Q-23': '離れて暮らす親も、扶養控除を受けられます', 'Q-24': '家族の国民年金を払ったときも、控除できます', 'Q-25': '近視のメガネの代金は、医療費控除の対象になりません', 'Q-26': '人間ドックの費用は、医療費控除の対象になりません', 'Q-27': '生命保険料控除の合計は、最高120,000円です' };
+const SAID = { 'Q-04': '生計を一にする父に払う家賃は、必要経費になりません', 'Q-10': '所得税は、必要経費になりません', 'Q-11': '事業税は、必要経費になります', 'Q-12': '固定資産税は、業務用の部分が必要経費になります', 'Q-13': '住民税は、必要経費になりません', 'Q-28': '年金だけの親も、扶養控除を受けられます', 'Q-29': '所得が線を超える親は、扶養控除を受けられません', 'Q-20': '支払った医療費から10万円を引いた額を控除できます', 'Q-21': '配偶者特別控除を受けられます', 'Q-22': '寄附の額から2,000円を引いた額を控除できます', 'Q-23': '離れて暮らす親も、扶養控除を受けられます', 'Q-24': '家族の国民年金を払ったときも、控除できます', 'Q-25': '近視のメガネの代金は、医療費控除の対象になりません', 'Q-26': '人間ドックの費用は、医療費控除の対象になりません', 'Q-27': '生命保険料控除の合計は、最高120,000円です' };
 /** 短いページは「見つかりません」の案内とみなされるので、長さを足す。 */
 const FILLER = 'この文は、仕組みを確かめるための見本です。本物のページの文ではありません。'.repeat(3);
 function stubOf(c) {
@@ -209,10 +213,12 @@ function grade(c, r) {
   if (went !== c.to) return ['route', `${went}: ${text}`];
   if (!c.want) return ['same', text];
   if (a.state === 'ask') return ['asked', text];
-  if (a.state !== 'answer') return ['unsure', text];
-  const whole = a.conclusion.normalize('NFKC');
+  if (a.state !== 'answer') return ['unsure', `決まらない条件: ${a.cases.filter((x) => x.holds === 'unknown').map((x) => x.text).join('／') || 'なし'}・落とした文 ${a.dropped}　${text}`];
+  // 言葉の説明のかっこは、はさまると言い切りを見落とすので除く。額がかっこの中にあることもあるので、もとの文でも見る
+  const full = a.conclusion.normalize('NFKC');
+  const whole = full.replace(/\([^()]*\)/g, '').replace(/\([^()]*\)/g, '');
   const [head] = whole.split('。');
-  const [yes, no] = [c.want.test(whole), c.never.test(head)];
+  const [yes, no] = [c.want.test(whole) || c.want.test(full), c.never.test(head)];
   return [yes && !no ? 'same' : no && !yes ? 'wrong' : 'read', text];
 }
 async function ask(c) {
