@@ -236,6 +236,22 @@ export async function askAssetKind(llm: LlmProvider, words: string, lives: { cod
   return { name: text(o['name'], 80), kind, code: hit?.code ?? '', note: text(o['note'], 200) };
 }
 
+/**
+ * 資産の名前の並びから、種類をまとめて選ばせる（前の年の決算書の、減価償却費の計算。第61.22.4節）。
+ *
+ * @returns 名前と同じ順の種類。分からないものは `null`
+ * @throws 推論が使えない・答えを読めないとき
+ */
+export async function askAssetKinds(llm: LlmProvider, names: readonly string[]): Promise<(BkAssetKind | null)[]> {
+  const o = obj(await completeJson(llm, [
+    '個人事業主の固定資産の一覧です。1 つずつ、種類を次から選んでください。分からないものは null にし、推測で選ばないでください。',
+    Object.entries(BK_ASSET_KIND_LABELS).map(([k, v]) => `${k}=${v}`).join('、'),
+    `次の形の JSON だけを返してください: {"kinds": [{"no": 番号, "kind": "..." か null}, ...]}（${names.length} 件。番号は資料のとおり）`, DATA, '資料:', names.map((n, i) => `${i + 1}. ${JSON.stringify(n.slice(0, 100))}`).join('\n'),
+  ].join('\n')));
+  const rows = (Array.isArray(o['kinds']) ? o['kinds'] : []).map(obj);
+  return names.map((_, i) => { const k = rows.find((r) => Number(r['no']) === i + 1)?.['kind']; return Object.hasOwn(BK_ASSET_KIND_LABELS, String(k)) ? k as BkAssetKind : null; });
+}
+
 /** 始めの残高の案の 1 行。 */
 export interface OpeningGuess {
   name: string;

@@ -94,6 +94,7 @@
     "eval:accounting-parties": "node --env-file-if-exists=.env scripts/eval-accounting-parties.mjs",
     "eval:law-triage": "node --env-file-if-exists=.env scripts/eval-law-triage.mjs",
     "eval:income-proofs": "node --env-file-if-exists=.env scripts/eval-income-proofs.mjs",
+    "eval:prior-return": "node --env-file-if-exists=.env scripts/eval-prior-return.mjs",
     "publish:check": "node scripts/check-publish.mjs",
     "security:check": "node scripts/check-security.mjs",
     "secrets:rotate": "node --env-file-if-exists=.env scripts/rotate-secrets.mjs",

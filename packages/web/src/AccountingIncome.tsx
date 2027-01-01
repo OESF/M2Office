@@ -7,13 +7,13 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import {
   BK_INCOME_BILLS, BK_INCOME_CREDITS, BK_INCOME_DISABILITY, BK_INCOME_EFFORTS, BK_INCOME_FORMATS, BK_INCOME_GIFTS, BK_INCOME_GIFT_WAYS, BK_INCOME_LIFE, BK_INCOME_LIMITS, BK_INCOME_QUAKE, BK_INCOME_SMALL, BK_INCOME_SPECIALS, BK_INCOME_WIDOW, bkMedicalTotals,
-  type BkIncomeAnswers, type BkIncomeBill, type BkIncomeBillKind, type BkIncomeClosed, type BkIncomeCredit, type BkIncomeDisability, type BkIncomeFormat, type BkIncomeGiftKind, type BkIncomeGift, type BkIncomeGiftWay, type BkIncomeLine, type BkIncomeLoss, type BkIncomePolicy, type BkIncomeRead, type BkIncomeRelative, type BkIncomeSmall, type BkIncomeSmallKind, type BkIncomeSlip, type BkIncomeSpecial, type BkIncomeView,
+  type BkIncomeAnswers, type BkIncomeBill, type BkIncomeBillKind, type BkIncomeClosed, type BkIncomeCredit, type BkIncomeDisability, type BkIncomeFormat, type BkIncomeGiftKind, type BkIncomeGift, type BkIncomeGiftWay, type BkIncomeLine, type BkIncomeLoss, type BkIncomePolicy, type BkIncomeRead, type BkIncomeRelative, type BkPriorRead, type BkPriorUndo, type BkIncomeSmall, type BkIncomeSmallKind, type BkIncomeSlip, type BkIncomeSpecial, type BkIncomeView,
 } from '@m2office/shared';
 import type { AccountingTab } from './Accounting.js';
 import { toYen } from './AccountingClosing.js';
 import { AccountingDeadlines } from './AccountingDeadlines.js';
 import { Housing } from './AccountingHousing.js';
-import { Check, Day, FileCard, FilePick, FilerSection, MyNumberSave, Pick, Rows, SheetList, Text, Yen, dayText, readReturn, useReturn, type UnsavedReturn } from './AccountingReturnParts.js';
+import { Check, Day, FileCard, FilePick, FilerSection, MyNumberSave, PRIOR_FILES, Pick, ReadResult, Rows, SheetList, Text, Yen, dayText, readPriorFiles, readReturn, useReturn, type PriorResult, type UnsavedReturn } from './AccountingReturnParts.js';
 import { api, describeError } from './api.js';
 import { ExpenseNoteText, today, yen } from './ExpenseForm.js';
 
@@ -105,9 +105,11 @@ function Answers({ v, busy, save, read }: { v: BkIncomeView; busy: boolean; save
   const [at, setAt] = useState('');
   /** 読み取りの結果と、元に戻すための、読み込む前の答え */
   const [got, setGot] = useState<(BkIncomeRead & { before: Partial<Draft> }) | null>(null);
+  const [prior, setPrior] = useState<PriorResult | null>(null);
   const load = (files: File[]) => {
     setOpen(null);
     setGot(null);
+    setPrior(null);
     const all: BkIncomeRead = { done: [], check: [], skipped: [] };
     const before = Object.fromEntries(READ_KEYS.map((k) => [k, v.answers[k]]));
     void read(async () => {
@@ -125,15 +127,36 @@ function Answers({ v, busy, save, read }: { v: BkIncomeView; busy: boolean; save
       return last;
     }).finally(() => setAt(''));
   };
+  const loadPrior = (files: File[]) => {
+    setOpen(null);
+    setGot(null);
+    setPrior(null);
+    void read(async () => {
+      let last: { return: BkIncomeView } | undefined;
+      const r = await readPriorFiles(files, async (f) => { last = await api.accounting.readPriorReturn(v.year, f); return last as { return: BkIncomeView; read: BkPriorRead }; }, setAt);
+      setPrior(r);
+      return last;
+    }).finally(() => setAt(''));
+  };
+  const undoPrior = (undo: BkPriorUndo[]) => void read(async () => {
+    let last: { return: BkIncomeView; kept: string[] } | undefined;
+    const kept: string[] = [];
+    for (const u of undo) { last = await api.accounting.undoPriorReturn(v.year, u); kept.push(...last.kept); }
+    setPrior(kept.length > 0 ? { done: [], check: [], skipped: kept, undo: [] } : null);
+    return last;
+  });
   return (
     <section className="exp-month">
-      <div className="row wrap exp-bar"><h3>あなたのこと</h3><span className="grow" /><FilePick label={at || '源泉徴収票・証明書を読み込む'} accept="image/jpeg,image/png,image/webp,application/pdf" multiple busy={busy} onFiles={load} /></div>
-      {got && <ReadResult got={got} busy={busy} onUndo={() => void save(got.before).then((ok) => { if (ok) { setGot(null); setOpen(null); } })} onClose={() => setGot(null)} />}
+      <div className="row wrap exp-bar"><h3>あなたのこと</h3><span className="grow" />
+        {!v.losses.filed && <FilePick label={prior === null && at && !got ? at : '前の年の申告書を読み込む'} accept={PRIOR_FILES} multiple busy={busy} onFiles={loadPrior} />}
+        <FilePick label={at || '源泉徴収票・証明書を読み込む'} accept="image/jpeg,image/png,image/webp,application/pdf" multiple busy={busy} onFiles={load} /></div>
+      {prior && <ReadResult got={prior} busy={busy} onUndo={prior.undo.length > 0 ? () => undoPrior(prior.undo) : undefined} onClose={() => setPrior(null)} />}
+      {got && <ReadResult got={got} busy={busy} onUndo={got.done.length === 0 || Object.keys(got.before).length === 0 ? undefined : () => void save(got.before).then((ok) => { if (ok) { setGot(null); setOpen(null); } })} onClose={() => setGot(null)} />}
       <ul className="exp-list">
         {groupsOf(v).map((g) => (
           <li key={g.id} className="exp-item">
             <button className="bk-step" aria-expanded={open === g.id} onClick={() => setOpen(open === g.id ? null : g.id)}><span className="exp-name">{g.title}</span><span className="bk-state">{g.state}</span></button>
-            {open === g.id && <GroupForm g={g} answers={v.answers} busy={busy} onSave={async (p) => { if (await save(p)) { setOpen(null); setGot((cur) => (cur ? { ...cur, before: {} } : null)); } }} />}
+            {open === g.id && <GroupForm g={g} answers={v.answers} busy={busy} onSave={async (p) => { if (await save(p)) { setOpen(null); setGot((cur) => (cur ? { ...cur, before: {} } : null)); setPrior((cur) => (cur ? { ...cur, undo: [] } : null)); } }} />}
           </li>
         ))}
       </ul>
@@ -143,19 +166,6 @@ function Answers({ v, busy, save, read }: { v: BkIncomeView; busy: boolean; save
 
 /** 読み取りで変わる答え。元に戻すときに使う。 */
 const READ_KEYS = ['slips', 'payers', 'social', 'small', 'life', 'earthquake', 'gifts', 'spouse', 'relatives', 'housing', 'specials', 'checked'] as const satisfies readonly (keyof Draft)[];
-
-/** 書類を読み取った結果。入れた後に答えを直したら、元に戻すボタンは出さない（直した分まで消えるため）。 */
-function ReadResult({ got, busy, onUndo, onClose }: { got: BkIncomeRead & { before: Partial<Draft> }; busy: boolean; onUndo: () => void; onClose: () => void }) {
-  const part = (title: string, list: string[], tone: string) => list.length > 0 && <><h4>{title}</h4><ul className="bk-checks">{list.map((x, i) => <li key={i} className={tone}>{x}</li>)}</ul></>;
-  return (
-    <div className="card exp-form bk-read" role="status">
-      {part('入れました', got.done, '')}
-      {part('確かめてください', got.check, 'is-warn')}
-      {part('入れていません', got.skipped, 'is-warn')}
-      <div className="row"><button className="btn ghost small" onClick={onClose}>閉じる</button>{got.done.length > 0 && Object.keys(got.before).length > 0 && <button className="btn ghost small" disabled={busy} onClick={onUndo}>元に戻す</button>}</div>
-    </div>
-  );
-}
 
 /** 1 つのまとまりの下書きと保存。 */
 function GroupForm({ g, answers, busy, onSave }: { g: Group; answers: Draft; busy: boolean; onSave: (p: Partial<Draft>) => Promise<void> }) {

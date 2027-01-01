@@ -295,6 +295,8 @@ export interface BkIncomeAnswers {
   /** 住所と別の都道府県に、事務所や店がある */
   otherOffice: boolean;
   specials: BkIncomeSpecial[];
+  /** 読み込んだ前の年の申告書の、欄の値（第61.22.4節）。前の年の申告を M2Office に残していれば、そちらが優先する */
+  prior: BkPriorBoxes | null;
   /** 当てはまるものが無く、入れ忘れも無いことを確かめたか */
   checked: boolean;
 }
@@ -303,7 +305,7 @@ export interface BkIncomeAnswers {
 export const DEFAULT_INCOME_ANSWERS: BkIncomeAnswers = {
   birthDate: null, job: '', shop: '', disability: 'none', widow: 'none', widowBy: null, student: false, spouse: null, relatives: [], slips: [], payers: [], workers: [], social: [], small: [],
   life: [], earthquake: [], medical: { kind: 'none', notice: { listed: 0, paid: 0, covered: 0 }, bills: [], effort: null, effortBy: '' }, gifts: [], giftWays: { party: 'auto', npo: 'auto', public: 'auto' }, housing: null, losses: [], prepaid: 0, resident: 'self',
-  openedOn: null, closedOn: null, otherOffice: false, specials: [], checked: false,
+  openedOn: null, closedOn: null, otherOffice: false, specials: [], prior: null, checked: false,
 };
 
 /** 出した日と、出したときの欄の値。 */
@@ -311,6 +313,26 @@ export interface BkIncomeFiled { on: string; boxes: Record<string, number> }
 
 /** 書類の読み取りで、答えに入れたもの・確かめてほしいこと・入れなかったものとわけ（ADR-0205）。 */
 export interface BkIncomeRead { done: string[]; check: string[]; skipped: string[] }
+
+/** 読み込んだ前の年の申告書から残す、欄の値（課税所得・税額・申告納税額・青色申告特別控除）。予定納税と、赤字を前の年に戻すときの目安に使う。 */
+export interface BkPriorBoxes { year: number; boxes: Record<string, number> }
+
+/** 前の年の申告書から入れたものを、まとめて元に戻すための控え（第61.22.4節）。画面が持ち、そのまま送り返す。 */
+export interface BkPriorUndo {
+  /** 答えを入れた申告の年。帳簿だけに入れたときは `null` */
+  year: number | null;
+  /** 変えた答えの、読み込む前の値 */
+  answers: Partial<BkIncomeAnswers>;
+  /** 空だったところに入れた、申告書に書く情報の項目 */
+  filer: (keyof BkFiler)[];
+  /** 台帳に足した資産・入れた始めの残高の仕訳・残した月ごとの売上の年 */
+  assets: string[];
+  opening: string | null;
+  history: number | null;
+}
+
+/** 前の年の申告書を読み込んだ結果。何も入れなければ `undo` は `null`。 */
+export interface BkPriorRead extends BkIncomeRead { undo: BkPriorUndo | null }
 
 /** 帳簿から取った、申告書のもとになる額。 */
 export interface BkIncomeBooks {

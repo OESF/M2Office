@@ -68,7 +68,6 @@ export async function readProofs(llm: LlmProvider, bytes: Uint8Array, mimeType: 
 }
 
 const yen = (n: number) => `${n.toLocaleString('ja-JP')} 円`;
-/** 額。空欄は 0、読めなければ（マイナスも） `null`。 */
 /** 都道府県から書いてあるか。 */
 const PREFECTURE = /^(北海道|東京都|京都府|大阪府|.{2,3}県)/;
 
@@ -84,9 +83,10 @@ function townOf(to: string, address: string): { to: string; address: string } {
   return { to: whole, address: whole };
 }
 
-const money = (v: unknown): number | null => { const n = v === null || v === undefined ? null : parseAmount(v) ?? null; return n !== null && n >= 0 && n <= BK_LIMITS.amountMax ? n : null; };
+/** 額。読めなければ（マイナスも） `null`。 */
+export const money = (v: unknown): number | null => { const n = v === null || v === undefined ? null : parseAmount(v) ?? null; return n !== null && n >= 0 && n <= BK_LIMITS.amountMax ? n : null; };
 /** 書かれた言葉。個人番号と同じ 12 桁の数字は、答えに入れない（法人番号は 13 桁）。「株式会社」の「株」を、形の似た字に写した間違いは直す。 */
-const words = (v: unknown, max: number): string => str(typeof v === 'string' ? v.replace(/(?<!\d)\d{4}[- ]?\d{4}[- ]?\d{4}(?!\d)/g, '').replace(/[梪枺柣栱洙抹珠殊袾]式会社/g, '株式会社') : '', max);
+export const words = (v: unknown, max: number): string => str(typeof v === 'string' ? v.replace(/(?<!\d)\d{4}[- ]?\d{4}[- ]?\d{4}(?!\d)/g, '').replace(/[梪枺柣栱洙抹珠殊袾]式会社/g, '株式会社') : '', max);
 /** 額の無い区分か（横線・空欄・0 と書いてあり、ほかに額が無い）。どの項目も `null` のときは、読めなかった区分とみる。 */
 const noAmount = (d: Record<string, unknown>): boolean => {
   const v = [d['certified'], d['rest'], d['yearly']].filter((n) => n !== null && n !== undefined);
@@ -94,7 +94,7 @@ const noAmount = (d: Record<string, unknown>): boolean => {
 };
 const VARIANTS: Record<string, string> = { 髙: '高', 﨑: '崎', 嵜: '崎', 齋: '斎', 齊: '斉', 邊: '辺', 邉: '辺', 濵: '浜', 濱: '浜', 澤: '沢', 廣: '広', 櫻: '桜', 德: '徳', 𠮷: '吉', 國: '国', 惠: '恵', 眞: '真' };
 /** 人の名前を比べる形。空白と、字体の違いをなくす。 */
-const person = (s: string): string => [...s.normalize('NFKC').replace(/[\s様殿]/g, '')].map((c) => VARIANTS[c] ?? c).join('');
+export const person = (s: string): string => [...s.normalize('NFKC').replace(/[\s様殿]/g, '')].map((c) => VARIANTS[c] ?? c).join('');
 
 /** 「令和8年分」などを年にする。「年度」は、1 月から 12 月までの額ではないので `fiscal` を返す。 */
 export function proofYear(v: unknown): number | 'fiscal' | null {

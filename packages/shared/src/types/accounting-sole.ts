@@ -27,6 +27,17 @@ export interface BkSoleSettings {
   filing: BkFiling;
   /** 届け出た専従者給与。空なら、届けた額による上限をかけない（確かめの一覧に出す） */
   family: BkFamilyDeclared[];
+  /** 帳簿を付け始める前の年の、月ごとの売上と仕入（前の年の決算書から。第61.22.4節） */
+  history?: BkSoleHistory | null;
+}
+
+/** 1 年分の、月ごとの売上と仕入。どちらも 1 月から順に 12 個。 */
+export interface BkSoleHistory {
+  year: number;
+  sales: number[];
+  purchase: number[];
+  /** 家事消費と雑収入の、1 年の合計 */
+  misc: number;
 }
 
 /** 個人事業の設定の既定。 */

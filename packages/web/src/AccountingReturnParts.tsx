@@ -3,7 +3,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { bkBoxNo, bkShiftMonth, fillMyNumbers, isMyNumber, myNumberDigits, myNumberPeople, type BkFiler, type BkRefundAccount, type BkReturnSheet } from '@m2office/shared';
+import { bkBoxNo, bkShiftMonth, fillMyNumbers, isMyNumber, myNumberDigits, myNumberPeople, type BkFiler, type BkIncomeRead, type BkPriorRead, type BkPriorUndo, type BkRefundAccount, type BkReturnSheet } from '@m2office/shared';
 import type { AccountingTab } from './Accounting.js';
 import { toYen } from './AccountingClosing.js';
 import { monthText } from './AccountingEntry.js';
@@ -69,6 +69,38 @@ export function FileCard<F extends string>({ v, title, sum, children, formats, f
 /** ファイルを選ぶボタン。 */
 export function FilePick({ label, accept, multiple, busy, onFiles }: { label: string; accept: string; multiple?: boolean; busy: boolean; onFiles: (files: File[]) => void }) {
   return <label className={`btn ghost small exp-pick${busy ? ' is-busy' : ''}`}>{label}<input type="file" accept={accept} multiple={multiple} disabled={busy} aria-label={label} onChange={(e) => { const f = Array.from(e.target.files ?? []); e.target.value = ''; if (f.length > 0) onFiles(f); }} /></label>;
+}
+
+/** 前の年の申告書として選べるファイル。 */
+export const PRIOR_FILES = '.xtx,application/pdf,image/jpeg,image/png,image/webp';
+/** 前の年の申告書を、いくつか読み込んだ結果。`undo` は、後に入れたものから戻すので新しい順。 */
+export interface PriorResult extends BkIncomeRead { undo: BkPriorUndo[] }
+
+/** 前の年の申告書を 1 つずつ読み、結果をまとめる（同じ答えに書き足すので、順に読む）。 */
+export async function readPriorFiles(files: File[], send: (f: File) => Promise<{ read: BkPriorRead }>, onAt: (at: string) => void): Promise<PriorResult> {
+  const all: PriorResult = { done: [], check: [], skipped: [], undo: [] };
+  for (const [i, f] of files.entries()) {
+    onAt(files.length > 1 ? `${i + 1} / ${files.length} を読み取っています…` : '読み取っています…');
+    try {
+      const { read } = await send(f);
+      for (const k of ['done', 'check', 'skipped'] as const) all[k].push(...read[k].filter((x) => !all[k].includes(x)));
+      if (read.undo) all.undo.unshift(read.undo);
+    } catch (e) { all.skipped.push(`${f.name}: ${describeError(e, '読めませんでした')}`); }
+  }
+  return all;
+}
+
+/** 書類を読み取った結果。入れた後に答えを直したら、元に戻すボタンは出さない（直した分まで消えるため）。 */
+export function ReadResult({ got, busy, onUndo, onClose }: { got: BkIncomeRead; busy: boolean; onUndo?: (() => void) | undefined; onClose: () => void }) {
+  const part = (title: string, list: string[], tone: string) => list.length > 0 && <><h4>{title}</h4><ul className="bk-checks">{list.map((x, i) => <li key={i} className={tone}>{x}</li>)}</ul></>;
+  return (
+    <div className="card exp-form bk-read" role="status">
+      {part('入れました', got.done, '')}
+      {part('確かめてください', got.check, 'is-warn')}
+      {part('入れていません', got.skipped, 'is-warn')}
+      <div className="row"><button className="btn ghost small" onClick={onClose}>閉じる</button>{onUndo && <button className="btn ghost small" disabled={busy} onClick={onUndo}>元に戻す</button>}</div>
+    </div>
+  );
 }
 
 /** 保存する前の、個人の申告のデータ。 */

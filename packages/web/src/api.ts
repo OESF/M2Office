@@ -8,7 +8,7 @@
  */
 
 import type { CompanyDesignView, LawGap, MailOverview, OnsiteLawWatchView, MailThreadDetail, SiteEditView, SlideDesign,
-  BkAccount, BkAccountFile, BkAccountItem, BkAccountPlan, BkListRow, BkAdvice, BkAsset, BkAssetGuess, BkAssetOption, BkBankAccount, BkBankRow, BkCashTried, BkCashView, BkPlan, BkLoanView, BkLoanReading, BkCheck, BkClosingAnswers, BkClosingKind, BkClosingView, BkCorpAnswers, BkCorpFormat, BkCorpView, BkIncomeAnswers, BkIncomeClosed, BkIncomeFormat, BkIncomeRead, BkIncomeView, BkCtAnswers, BkDeadlineView, BkOutlookDeals, BkOutlookView, BkPlanDraft, BkFiler, BkReturnFormat, BkReturnView, BkEntry, BkExportFormat, BkMonthResult, BkNote, BkPeriod, BkRule, BkLateView, BkRepeatView, BkBudgetSums, BkBudgetView, BkBankView, BkMoveView, BkStoryPart, BkBreakdown, BkPartyName, BkOpeningPart, BkShare, BkSlipDraft, BkStatements, BkSection, BkTaxRecord, BkTrial, BkUnit, BkUnitResult, BkUnitRule, BkUnitShare, BkVoucher, BkWhatIf, BkWhatIfResult, AccountingSettings, BkSampleMark,
+  BkAccount, BkAccountFile, BkAccountItem, BkAccountPlan, BkListRow, BkAdvice, BkAsset, BkAssetGuess, BkAssetOption, BkBankAccount, BkBankRow, BkCashTried, BkCashView, BkPlan, BkLoanView, BkLoanReading, BkCheck, BkClosingAnswers, BkClosingKind, BkClosingView, BkCorpAnswers, BkCorpFormat, BkCorpView, BkIncomeAnswers, BkIncomeClosed, BkIncomeFormat, BkIncomeRead, BkPriorRead, BkPriorUndo, BkIncomeView, BkCtAnswers, BkDeadlineView, BkOutlookDeals, BkOutlookView, BkPlanDraft, BkFiler, BkReturnFormat, BkReturnView, BkEntry, BkExportFormat, BkMonthResult, BkNote, BkPeriod, BkRule, BkLateView, BkRepeatView, BkBudgetSums, BkBudgetView, BkBankView, BkMoveView, BkStoryPart, BkBreakdown, BkPartyName, BkOpeningPart, BkShare, BkSlipDraft, BkStatements, BkSection, BkTaxRecord, BkTrial, BkUnit, BkUnitResult, BkUnitRule, BkUnitShare, BkVoucher, BkWhatIf, BkWhatIfResult, AccountingSettings, BkSampleMark,
 } from '@m2office/shared';
 import type { SiteChatAiField, SiteChatConfig, SiteChatQa, SiteChatState } from '@m2office/shared';
 import type { ReceptionCheckinView, ReceptionDevice, ReceptionDeviceRole, ReceptionPurpose, ReceptionResponseKind, ReceptionLanguage, ReceptionSettings, ReceptionSummary, ReceptionVisitView } from '@m2office/shared';
@@ -3003,6 +3003,12 @@ export const api = {
     answerIncome: (year: number, answers: Partial<BkIncomeAnswers>) => call<{ return: BkIncomeView }>('/accounting/income', { method: 'PUT', body: JSON.stringify({ year, answers }) }),
     /** 源泉徴収票・支払調書・控除証明書の写真か PDF を 1 つ読み、答えに入れる。 */
     readIncomeProof: (year: number, file: File) => sendRaw<{ return: BkIncomeView; read: BkIncomeRead }>('POST', `/accounting/income/proofs?year=${year}`, file),
+    /** 前の年の申告書と決算書（e-Tax のデータ・PDF・写真）を 1 つ読み、空いている答えと帳簿に入れる。 */
+    readPriorReturn: (year: number, file: File) => sendRaw<{ return: BkIncomeView; read: BkPriorRead }>('POST', `/accounting/income/prior?year=${year}`, file),
+    undoPriorReturn: (year: number, undo: BkPriorUndo) => call<{ return: BkIncomeView; kept: string[] }>(`/accounting/income/prior/undo?year=${year}`, { method: 'POST', body: JSON.stringify(undo) }),
+    /** 前の年の決算書だけを、帳簿に入れる（経理の担当）。 */
+    readPriorBooks: (file: File) => sendRaw<{ read: BkPriorRead }>('POST', '/accounting/prior', file),
+    undoPriorBooks: (undo: BkPriorUndo) => call<{ kept: string[] }>('/accounting/prior/undo', { method: 'POST', body: JSON.stringify(undo) }),
     saveIncomeFiler: (input: Partial<BkFiler>) => call<{ filer: BkFiler }>('/accounting/income/filer', { method: 'PUT', body: JSON.stringify(input) }),
     setIncomeOwner: (userId: string) => call<{ ok: true }>('/accounting/income/owner', { method: 'PUT', body: JSON.stringify({ userId }) }),
     allowIncome: (userIds: string[]) => call<{ ok: true }>('/accounting/income/allowed', { method: 'PUT', body: JSON.stringify({ userIds }) }),

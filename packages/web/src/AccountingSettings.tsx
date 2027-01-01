@@ -6,11 +6,12 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import { BK_ROLE_LABELS, BK_SECTIONS, BK_SECTION_LABELS, BK_SOLE_LIMITS, BK_UNIT_LIMITS, bkIsBalance, bkIsDebit, bkSoleOf, bkTaxRuleAt, type BkAccount, type BkFamilyDeclared, type BkFiling, type BkRule, type BkSection, type BkTaxDefault, type AccountingSettings } from '@m2office/shared';
+import { BK_ROLE_LABELS, BK_SECTIONS, BK_SECTION_LABELS, BK_SOLE_LIMITS, BK_UNIT_LIMITS, bkIsBalance, bkIsDebit, bkSoleOf, bkTaxRuleAt, type BkAccount, type BkFamilyDeclared, type BkFiling, type BkPriorUndo, type BkRule, type BkSection, type BkTaxDefault, type AccountingSettings } from '@m2office/shared';
 import { api, describeError, type AccountingOverview } from './api.js';
 import { Accounts } from './AccountingAccounts.js';
 import { monthText } from './AccountingEntry.js';
 import { OpeningParts } from './AccountingParties.js';
+import { FilePick, PRIOR_FILES, ReadResult, readPriorFiles, type PriorResult } from './AccountingReturnParts.js';
 import { UnitSettings } from './AccountingUnits.js';
 import { ExpenseNoteText, today, yen, type ExpenseNote } from './ExpenseForm.js';
 import { SaveButton } from './save.js';
@@ -23,6 +24,7 @@ export function AccountingSettingsForm({ o, onSaved }: { o: AccountingOverview; 
       {officer && <Basics o={o} onSaved={onSaved} />}
       {officer && o.form === 'sole' && <Sole o={o} onSaved={onSaved} />}
       {officer && o.ready && <Accounts o={o} onSaved={onSaved} />}
+      {officer && o.ready && o.form === 'sole' && <PriorBooks onSaved={onSaved} />}
       {officer && o.ready && <Opening o={o} onSaved={onSaved} />}
       {officer && o.ready && o.hasOpening && <OpeningParts o={o} />}
       {officer && o.ready && <UnitSettings o={o} onSaved={onSaved} />}
@@ -95,6 +97,35 @@ function Sole({ o, onSaved }: { o: AccountingOverview; onSaved: () => void }) {
   );
 }
 
+/** 前の年の決算書から、固定資産・始めの残高・月ごとの売上を入れる（個人事業。第61.22.4節）。 */
+function PriorBooks({ onSaved }: { onSaved: () => void }) {
+  const [got, setGot] = useState<PriorResult | null>(null);
+  const [at, setAt] = useState('');
+  const [note, setNote] = useState<ExpenseNote>(null);
+  const load = async (files: File[]) => {
+    setNote(null); setGot(null);
+    const r = await readPriorFiles(files, api.accounting.readPriorBooks, setAt);
+    setAt(''); setGot(r);
+    if (r.undo.length > 0) onSaved();
+  };
+  const undo = async (list: BkPriorUndo[]) => {
+    setAt('元に戻しています…');
+    try {
+      const kept: string[] = [];
+      for (const u of list) kept.push(...(await api.accounting.undoPriorBooks(u)).kept);
+      setGot(kept.length > 0 ? { done: [], check: [], skipped: kept, undo: [] } : null);
+      onSaved();
+    } catch (e) { setNote({ kind: 'error', text: describeError(e, '元に戻せませんでした') }); } finally { setAt(''); }
+  };
+  return (
+    <section className="card exp-form">
+      <div className="row wrap exp-bar"><h3>前の年の決算書</h3><span className="grow" /><FilePick label={at || '決算書を読み込む'} accept={PRIOR_FILES} multiple busy={!!at} onFiles={(f) => void load(f)} /></div>
+      <ExpenseNoteText note={note} />
+      {got && <ReadResult got={got} busy={!!at} onUndo={got.undo.length > 0 ? () => void undo(got.undo) : undefined} onClose={() => setGot(null)} />}
+    </section>
+  );
+}
+
 type Row = { accountId: string; name: string; section: BkSection; amount: string };
 const toNumber = (s: string) => { const t = s.normalize('NFKC').replace(/[,\s円]/g, '').replace(/^[△▲]/, '-'); return /^-?\d+$/.test(t) ? Number(t) : 0; };
 
@@ -131,11 +162,11 @@ function Opening({ o, onSaved }: { o: AccountingOverview; onSaved: () => void })
   return (
     <section className="card exp-form">
       <h3>始めの残高{date && rows && <span className="muted small">（{date}）</span>}</h3>
-      {!o.hasOpening && !rows && <p className="exp-warn small">まだ入れていません。前の年度の決算書か試算表の写真・PDF・Excel から読み取れます。</p>}
+      {!o.hasOpening && !rows && !closed && <p className="exp-warn small">まだ入れていません。{o.form === 'sole' ? '前の年の決算書を読み込むと入ります。試算表からも読み取れます。' : '前の年度の決算書か試算表の写真・PDF・Excel から読み取れます。'}</p>}
       <ExpenseNoteText note={note} />
       {!rows && !closed && (
         <div className="row wrap exp-bar">
-          <label className={`btn ghost small exp-pick${busy ? ' is-busy' : ''}`}>{busy ? '読み取っています…' : '決算書か試算表から読み取る'}<input type="file" aria-label="決算書か試算表" disabled={busy} accept="image/jpeg,image/png,image/webp,application/pdf,.csv,.xlsx" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void read(f); }} /></label>
+          <label className={`btn ghost small exp-pick${busy ? ' is-busy' : ''}`}>{busy ? '読み取っています…' : o.form === 'sole' ? '試算表から読み取る' : '決算書か試算表から読み取る'}<input type="file" aria-label="決算書か試算表" disabled={busy} accept="image/jpeg,image/png,image/webp,application/pdf,.csv,.xlsx" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void read(f); }} /></label>
           <button className="btn ghost small" onClick={() => void open()}>{o.hasOpening ? '見る・直す' : '手で入れる'}</button>
         </div>
       )}

@@ -10,7 +10,7 @@
 
 import {
   BK_HOUSING_DEALS, BK_HOUSING_SCOPES, BK_HOUSING_TAXES, BK_HOUSING_TYPES, BK_INCOME_BILLS, BK_INCOME_CREDITS, BK_INCOME_DISABILITY, BK_INCOME_EFFORTS, BK_INCOME_GIFTS, BK_INCOME_GIFT_WAYS, BK_INCOME_LIFE, BK_INCOME_LIMITS, BK_INCOME_QUAKE, BK_INCOME_SMALL, BK_INCOME_SPECIALS, BK_INCOME_WIDOW, BK_LIMITS, DEFAULT_INCOME_ANSWERS, bkSoleOf,
-  type BkFiler, type BkHousingPart, type BkIncomeAnswers, type BkIncomeBooks, type BkIncomeClosed, type BkIncomeCredit, type BkIncomeFiled, type BkIncomeHousing, type BkIncomeLine, type BkIncomeLoss, type BkIncomePolicy, type BkIncomeRead, type BkIncomeRelative, type BkIncomeSpecial, type BkIncomeView, type BkSoleStatementView,
+  type BkFiler, type BkHousingPart, type BkIncomeAnswers, type BkIncomeBooks, type BkIncomeClosed, type BkIncomeCredit, type BkIncomeFiled, type BkIncomeHousing, type BkIncomeLine, type BkIncomeLoss, type BkIncomePolicy, type BkIncomeRead, type BkPriorRead, type BkIncomeRelative, type BkIncomeSpecial, type BkIncomeView, type BkSoleStatementView,
 } from '@m2office/shared';
 import type { LlmProvider } from '../../llm/provider.js';
 import type { ClosingBooks } from '../closing-service.js';
@@ -22,18 +22,22 @@ import { badLetters } from './etax.js';
 import { isDay, mergeFiler, obj, returnToday, savedFiler, soleFilerGaps, str, type Fail, type ReturnDeps, type Who } from './common.js';
 import { detailSheets, incomeCsv, firstSheet, headSheet, payersOf, secondSheet, workersOf } from './income-sheets.js';
 import { applyProofs, readProofs } from './income-proofs.js';
+import { applyPrior, priorFiler } from './prior-apply.js';
+import { hasUndo, noUndo, type PriorBooks, type PriorFile } from '../prior-books-service.js';
 import { housingTodo, livingPercent } from './income-housing.js';
 import { LOSS_YEARS, backText, carryBack, lossesAfter } from './income-loss.js';
 import { calcIncomeTax, type IncomeTaxResult } from './income-tax.js';
 import { buildIncomeXtx } from './income-xtx.js';
 import { changeIncome } from './income-talk.js';
 import { incomeKeptUntil } from './income-keep.js';
-import { INCOME_KEEP } from '../law/deadlines.js';
+import { INCOME_KEEP, SOLE_DEADLINES } from '../law/deadlines.js';
 import { incomePdf } from './pdf.js';
 
 /** `AccountingService` から借りる処理。 */
 export interface IncomeDeps extends Pick<ReturnDeps, 'store' | 'company' | 'parties' | 'record' | 'now' | 'shop'> {
   sole: AccountingSole;
+  /** 前の年の申告書を読む処理（決算書を帳簿に入れるのは、経理の担当だけ） */
+  prior: PriorBooks;
   /** 個人事業の会社の帳簿の様子。経理の担当かは確かめない（区画の権限は、この処理が確かめる） */
   books: (tenantId: string) => Promise<ClosingBooks | Fail>;
   llmFor: (tenantId: string) => Promise<LlmProvider>;
@@ -126,6 +130,13 @@ export function mergeIncome(cur: BkIncomeAnswers, p: Record<string, unknown>): B
   if (has('housing')) next.housing = p['housing'] ? housingOf(p['housing']) : null;
   if (has('losses')) next.losses = list(p['losses'], L.losses).map((l) => ({ year: yenOf(l['year']), amount: yenOf(l['amount']) })).filter((l) => l.year > 2000);
   if (has('prepaid')) next.prepaid = yenOf(p['prepaid']);
+  if (has('prior')) {
+    const v = obj(p['prior']);
+    const b = obj(v['boxes']);
+    const year = Number(v['year']);
+    // 申告納税額（50）だけは、還付のときマイナスになる
+    next.prior = p['prior'] && Number.isInteger(year) && year > 2000 ? { year, boxes: { 31: yenOf(b['31']), 44: yenOf(b['44']), 50: Number.isSafeInteger(b['50']) ? b['50'] as number : 0, 59: yenOf(b['59']) } } : null;
+  }
   if (has('specials')) next.specials = (Array.isArray(p['specials']) ? p['specials'] : []).filter((x): x is BkIncomeSpecial => Object.hasOwn(BK_INCOME_SPECIALS, String(x)));
   if (next.specials.length > 0) next.checked = false;
   return next;
@@ -189,9 +200,12 @@ function notesOf(x: { year: number; due: string; answers: BkIncomeAnswers; resul
   const day = `${Number(x.due.slice(5, 7))} 月 ${Number(x.due.slice(8))} 日`;
   const out: string[] = [];
   const now = r.boxes['next0'] ?? 0;
+  const before = x.last?.boxes ?? (a.prior?.year === year - 1 ? a.prior.boxes : null);
+  const part = before && before['50']! >= SOLE_DEADLINES.prepayLine ? Math.floor(before['50']! / 300) * 100 : 0;
+  if (part > 0 && a.prepaid === 0) out.push(`前の年の税額から、${year} 年は予定納税（1 回 ${yenText(part)}ほどを 7 月と 11 月に）の通知が届いたはずです。払っていれば、その額を「予定納税」に入れてください`);
   if (now > 0) {
     out.push(`今年の赤字 ${yenText(now)}は、${day}までに申告すれば、次の ${LOSS_YEARS} 年の所得から引けます。納める税金が無くても、必ず出してください`);
-    const back = x.last && incomeTaxRules(year - 1) ? carryBack(incomeTaxRules(year - 1)!, x.last.boxes, now) : 0;
+    const back = before && incomeTaxRules(year - 1) ? carryBack(incomeTaxRules(year - 1)!, before, now) : 0;
     if (back > 0) out.push(backText(back, day));
   }
   const rest = r.loss.next.filter((l) => l.year < year);
@@ -215,6 +229,9 @@ function notesOf(x: { year: number; due: string; answers: BkIncomeAnswers; resul
   }
   return out;
 }
+
+/** 読み込んだ前の年の申告書の、申告納税額。違う年のものなら `null`。 */
+const priorBoxes = (a: unknown, year: number): number | null => { const { prior } = mergeIncome(DEFAULT_INCOME_ANSWERS, { prior: obj(a)['prior'] }); return prior?.year === year ? prior.boxes['50'] ?? null : null; };
 
 /** 区画を開いた結果。 */
 interface Gate { c: ClosingBooks; owner: BkOwner; /** 答えが残っている年と、出した日 */ kept: { year: number; filedOn: string | null }[]; people: { id: string; name: string }[] }
@@ -332,7 +349,7 @@ export class IncomeReturns {
     const season = !('closed' in g) && !last?.filed && returnToday(this.deps).slice(5) <= '03-31' && !!incomeTaxRules(now - 1) && now - 1 >= Number(c.start.slice(0, 4));
     const loss = season && bkSoleOf(c.settings).filing === 'blue' && (await this.make(who, g, now - 1, [now - 1])).result.loss.next.length > 0;
     return {
-      c, owner, priorTax: last?.filed?.boxes['50'] ?? null, openedOn: dayOf(current?.answers.openedOn) ?? dayOf(last?.answers.openedOn),
+      c, owner, priorTax: last?.filed?.boxes['50'] ?? (current ? priorBoxes(current.answers, now - 1) : null), openedOn: dayOf(current?.answers.openedOn) ?? dayOf(last?.answers.openedOn),
       returns: saved.filter((s) => s.year >= Number(c.start.slice(0, 4))).map((s) => { const law = incomeTaxRules(s.year); return { year: s.year, due: law?.dueOn ?? `${s.year + 1}-03-15`, transferOn: law?.transferOn ?? '', filed: s.row?.filed?.on ?? null, loss: s.year === now - 1 && loss }; }),
     };
   }
@@ -396,6 +413,63 @@ export class IncomeReturns {
     await this.deps.store.saveIncome(who.tenantId, who.userId, g.owner.userId, y.year, { answers: mergeIncome(answers, {}), filed: cur.filed });
     await this.deps.record(who, 'income', { year: y.year });
     return { return: (await this.make(who, g, y.year, y.years)).view, read };
+  }
+
+  /**
+   * 前の年の申告書と決算書を読み、空いている答えと帳簿に入れる（第61.22.4節）。書類は残さない。
+   *
+   * @returns 入れた後の申告書と、入れたもの・確かめてほしいこと・入れなかったもの・元に戻すための控え
+   */
+  async readPrior(who: Who, year: unknown, file: PriorFile): Promise<Fail | { return: BkIncomeView; read: BkPriorRead }> {
+    const g = await this.gate(who);
+    if ('error' in g) return g;
+    if ('closed' in g) return { error: DENIED };
+    const y = year === undefined ? null : this.yearOf(g, year);
+    if (!y) return { error: '年を選んでください' };
+    const got = await this.deps.prior.readFile(who, file, y.year - 1, false);
+    if ('error' in got) return got;
+    const { prior } = got;
+    const undo = noUndo();
+    const { view } = await this.make(who, g, y.year, y.years);
+    const cur = await this.answers(who, g.owner.userId, y.year);
+    const { patch, before, read } = applyPrior({ ...cur.answers, losses: view.losses.list }, prior, { year: y.year, books: view.books, filed: !!cur.last });
+    if (Object.keys(patch).length > 0) {
+      await this.deps.store.saveIncome(who.tenantId, who.userId, g.owner.userId, y.year, { answers: mergeIncome(cur.answers, patch), filed: cur.filed });
+      await this.deps.record(who, 'income', { year: y.year });
+      Object.assign(undo, { year: y.year, answers: before });
+    }
+    const filer = priorFiler(view.filer, prior);
+    if (filer.keys.length > 0) {
+      const saved = await this.saveFiler(who, filer.patch);
+      if (!('error' in saved)) { undo.filer = filer.keys; read.done.push(`申告書に書く情報（${filer.labels.join('・')}）`); read.check.push('住所や税務署が、前の年から変わっていないかを確かめてください'); }
+    }
+    const books = await this.deps.prior.apply(who, prior, y.year - 1);
+    const all = { ...undo, assets: books.undo.assets, opening: books.undo.opening, history: books.undo.history };
+    return {
+      return: (await this.make(who, g, y.year, y.years)).view,
+      read: { done: [...read.done, ...books.read.done], check: [...prior.check, ...read.check, ...books.read.check], skipped: [...prior.skipped, ...read.skipped, ...books.read.skipped], undo: hasUndo(all) ? all : null },
+    };
+  }
+
+  /** 前の年の申告書から入れたものを、まとめて元に戻す。帳簿の分は、読み込んだ後に直していないものだけ。 */
+  async undoPrior(who: Who, year: unknown, input: unknown): Promise<Fail | { return: BkIncomeView; kept: string[] }> {
+    const g = await this.gate(who);
+    if ('error' in g) return g;
+    if ('closed' in g) return { error: DENIED };
+    const y = year === undefined ? null : this.yearOf(g, year);
+    if (!y) return { error: '年を選んでください' };
+    const p = obj(input);
+    const books = await this.deps.prior.undo(who, p);
+    if ('error' in books) return books;
+    const answers = obj(p['answers']);
+    if (Object.keys(answers).length > 0) {
+      const cur = await this.answers(who, g.owner.userId, y.year);
+      await this.deps.store.saveIncome(who.tenantId, who.userId, g.owner.userId, y.year, { answers: mergeIncome(cur.answers, answers), filed: cur.filed });
+      await this.deps.record(who, 'income', { year: y.year });
+    }
+    const keys = (Array.isArray(p['filer']) ? p['filer'] : []).filter((k): k is string => ['name', 'nameKana', 'postalCode', 'address', 'phone', 'taxOffice'].includes(String(k)));
+    if (keys.length > 0) await this.saveFiler(who, Object.fromEntries(keys.map((k) => [k, ''])));
+    return { return: (await this.make(who, g, y.year, y.years)).view, kept: books.kept };
   }
 
   /**

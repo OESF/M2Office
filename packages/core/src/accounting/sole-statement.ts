@@ -89,7 +89,7 @@ const WHITE_OTHER: Slot[] = [
 const WHITE_FREE = ['㋾', '㋻', '㋕', '㋵', '㋟'];
 
 /** 貸借対照表の決まった行（4 ページ）。預金は名前で分ける。 */
-const BS_ASSETS: Slot[] = [
+export const BS_ASSETS: Slot[] = [
   { no: 'G01', label: '現金', ids: ['cash'], name: /^現金/ },
   { no: 'G02', label: '当座預金', ids: [], name: /当座/ },
   { no: 'G03', label: '定期預金', ids: [], name: /定期/ },
@@ -108,7 +108,7 @@ const BS_ASSETS: Slot[] = [
   { no: 'G16', label: '土地', ids: ['land'], name: /土地/ },
 ];
 const BS_ASSET_FREE = 7;
-const BS_LIABILITIES: Slot[] = [
+export const BS_LIABILITIES: Slot[] = [
   { no: 'G50', label: '支払手形', ids: [], name: /支払手形/ },
   { no: 'G51', label: '買掛金', ids: ['payable'], name: /買掛/ },
   { no: 'G52', label: '借入金', ids: ['short-loan', 'long-loan'], name: /借入/ },

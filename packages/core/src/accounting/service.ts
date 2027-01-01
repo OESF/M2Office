@@ -11,7 +11,7 @@
 
 import { createHash, randomUUID } from 'node:crypto';
 import {
-  BK_LIMITS, BK_NO_TAX, BK_SAMPLE_SOURCE, BK_SOLE_LIMITS, bkSampleNote, bkSoleOf, type BkSoleSettings, type BkFamilyDeclared, type BkSampleMark, bkDefaultAccounts, bkExtensionOf, bkFiscalStartOf, bkNameOf, type BkForm, EXPENSE_LIMITS, bkEntryNumber, bkFiscalYear, bkIsDebit, bkMonthEnd, bkShiftMonth, bkTaxRuleAt, canUseAgent, effectiveTaxTable, taxRateOn, bkActsAs, bkStandard,
+  BK_LIMITS, BK_NO_TAX, BK_SAMPLE_SOURCE, BK_SOLE_LIMITS, bkSampleNote, bkSoleOf, type BkSoleHistory, type BkSoleSettings, type BkFamilyDeclared, type BkSampleMark, bkDefaultAccounts, bkExtensionOf, bkFiscalStartOf, bkNameOf, type BkForm, EXPENSE_LIMITS, bkEntryNumber, bkFiscalYear, bkIsDebit, bkMonthEnd, bkShiftMonth, bkTaxRuleAt, canUseAgent, effectiveTaxTable, taxRateOn, bkActsAs, bkStandard,
   type BkAccount, type BkAdvice, type BkBankAccount, type BkBankRow, type BkCheck, type BkEntry, type BkExportFormat, type BkLine, type BkMonthResult, type BkNote, type BkPeriod, type BkRule, type BkSection, type BkShare, type BkSlipDraft, type BkStatements,
   BK_SECTION_LABELS, bkNamed, type BkSource, type BkTaxDefault, type BkTaxRecord, type BkTrial, type BkVoucher, type BkWhatIf, type BkWhatIfResult, type AccountingSettings, type TaxRateEntry, type User,
 } from '@m2office/shared';
@@ -57,6 +57,7 @@ import type { PageFetcher } from '../competitors/fetcher.js';
 import type { ReturnDeps } from './returns/common.js';
 import { CorporateReturns } from './returns/corporate-service.js';
 import { IncomeReturns } from './returns/income-service.js';
+import { PriorBooks } from './prior-books-service.js';
 import { partyId } from './returns/corporate-details.js';
 import { AccountingReturns } from './returns/service.js';
 import { buildExport, type ExportInput } from './export.js';
@@ -146,12 +147,22 @@ const yen = (n: number) => `${n.toLocaleString('ja-JP')} 円`;
 const monthText = (m: string) => `${m.slice(0, 4)} 年 ${Number(m.slice(5))} 月`;
 const TAXES: BkTaxDefault[] = ['none', 'standard', 'food', 'news', 'exempt', 'export'];
 
+/** 付け始める前の年の、月ごとの売上と仕入（第61.22.4節）。形が違えば残さない。 */
+function historyOf(v: unknown): BkSoleHistory | null {
+  const p = obj(v);
+  const twelve = (x: unknown) => (Array.isArray(x) && x.length === 12 && x.every((n) => Number.isSafeInteger(n) && Math.abs(n as number) <= BK_LIMITS.amountMax) ? x as number[] : null);
+  const [year, sales, purchase, misc] = [Number(p['year']), twelve(p['sales']), twelve(p['purchase']), Number(p['misc'] ?? 0)];
+  return Number.isInteger(year) && year > 2000 && year < 2100 && sales && purchase && Number.isSafeInteger(misc) ? { year, sales, purchase, misc } : null;
+}
+
 /** 個人事業の設定（青色か白色か・届け出た専従者給与）を、読める形だけ受け取る。渡さなかった項目は、いまの値のまま。 */
 export function readSole(v: unknown, cur: BkSoleSettings): BkSoleSettings | Fail {
   const p = obj(v);
   const filing = p['filing'] === undefined ? cur.filing : p['filing'] === 'white' ? 'white' : p['filing'] === 'blue' ? 'blue' : null;
   if (!filing) return { error: '青色申告か白色申告かを選んでください' };
-  if (p['family'] === undefined) return { ...cur, filing };
+  const history = p['history'] === undefined ? cur.history ?? null : historyOf(p['history']);
+  const kept = history ? { history } : {};
+  if (p['family'] === undefined) return { filing, family: cur.family, ...kept };
   if (!Array.isArray(p['family']) || p['family'].length > BK_SOLE_LIMITS.familyMax) return { error: `家族の従業員は ${BK_SOLE_LIMITS.familyMax} 人までです` };
   const yenOf = (x: unknown) => { const n = typeof x === 'number' ? x : typeof x === 'string' && x.trim() ? Number(x.replace(/[,，円\s]/g, '')) : 0; return Number.isSafeInteger(n) && n >= 0 && n <= BK_LIMITS.amountMax ? n : null; };
   const family: BkFamilyDeclared[] = [];
@@ -162,7 +173,7 @@ export function readSole(v: unknown, cur: BkSoleSettings): BkSoleSettings | Fail
     if (monthly === null || bonus === null) return { error: `${name}さんの給与の額を、0 以上の円で入れてください` };
     family.push({ name, relation: str(x['relation'], BK_SOLE_LIMITS.relationChars), monthly, bonus });
   }
-  return { filing, family };
+  return { filing, family, ...kept };
 }
 const VOUCHER_MIME: Record<BkVoucher['kind'], string> = { png: 'image/png', jpeg: 'image/jpeg', webp: 'image/webp', pdf: 'application/pdf' };
 /** 証憑のファイルの置き場の鍵。 */
@@ -207,6 +218,8 @@ export class AccountingService {
   readonly sole: AccountingSole;
   /** 個人事業主の所得税の確定申告（第61.11節）。事業主本人の区画 */
   readonly income: IncomeReturns;
+  /** 前の年の決算書を帳簿に入れる処理（第61.22.4節） */
+  readonly prior: PriorBooks;
   /** 年度の見込みと、特例の比べ（第58.21節）。 */
   readonly outlook: AccountingOutlook;
   /** お金の予定と、借入の返済の予定表（第58.31節）。 */
@@ -270,8 +283,12 @@ export class AccountingService {
       store: deps.store, closing: this.closing, now: this.now, record,
       open: async (who) => { const c = await officerOpen(who); return 'error' in c || c.form === 'sole' ? c : { error: '個人事業会計で使います' }; },
     });
+    this.prior = new PriorBooks({
+      store: deps.store, company: returnDeps.company, closing: this.closing, llmFor: deps.llmFor, log: this.log, open: officerOpen, saveOpening: (who, rows) => this.saveOpening(who, rows),
+      saveHistory: async (who, history) => { const r = await this.updateSettings(who, { sole: { history } }); return 'error' in r ? r : { ok: true }; },
+    });
     this.income = new IncomeReturns({
-      ...returnDeps, sole: this.sole, llmFor: deps.llmFor, log: this.log,
+      ...returnDeps, sole: this.sole, prior: this.prior, llmFor: deps.llmFor, log: this.log,
       books: async (tenantId) => { const c = await this.load(tenantId); return !c ? { error: NO_START } : c.form === 'sole' ? c : { error: '個人事業会計で使います' }; },
       person: async (who) => { const u = (await this.access(who.tenantId, who.userId)) ? await deps.repo.findUserById(who.tenantId, who.userId) : null; return u?.status === 'active' ? { admin: u.roles.includes('admin') } : null; },
       people: async (tenantId) => (await deps.repo.listUsers(tenantId)).filter((u) => u.status === 'active').map((u) => ({ id: u.id, name: u.displayName || u.email })),

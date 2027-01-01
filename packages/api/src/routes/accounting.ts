@@ -22,6 +22,8 @@ const PAGE = 100;
 const REFUSED = /だけができます|^帳簿を見られるのは|^確定申告の中身を見られるのは/;
 const fileLimit = (maxSize: number) => bodyLimit({ maxSize, onError: (c) => c.json({ error: `ファイルが大きすぎます（${Math.round(maxSize / 1024 / 1024)} MB まで）` }, 413) });
 const nameOf = (v: string | undefined) => { try { return decodeURIComponent(v ?? '').slice(0, 200); } catch { return ''; } };
+/** 前の年の申告書のファイル。画像でも PDF でもなければ、中身（e-Tax のデータか）は会計の処理が確かめる。 */
+const priorFile = (bytes: Uint8Array) => { const kind = receiptKind(bytes); return { bytes, mimeType: !kind ? '' : kind === 'pdf' ? 'application/pdf' : `image/${kind}` }; };
 /** 作ったファイルを返す。ファイルと一緒に伝えることは、見出しに入れる。 */
 function fileOut(c: Context<AppEnv>, r: { error: string } | { name: string; mime: string; bytes: Uint8Array; notes: string[] }): Response {
   if ('error' in r) return c.json(r, REFUSED.test(r.error) ? 403 : 400);
@@ -288,6 +290,13 @@ export function accountingRoute(deps: AppDeps) {
     const kind = receiptKind(bytes);
     return kind ? send(c, await service.income.readProof(who(c), c.req.query('year'), { bytes, mimeType: kind === 'pdf' ? 'application/pdf' : `image/${kind}` })) : c.json({ error: '画像（JPEG・PNG・WebP）か PDF を選んでください' }, 415);
   });
+  /** 前の年の申告書と決算書（e-Tax のデータ・写真・PDF）を読み、空いている答えと帳簿に入れる（第61.22.4節）。 */
+  app.post('/income/prior', receiptLimit, async (c) => send(c, await service.income.readPrior(who(c), c.req.query('year'), priorFile(await bytesOf(c)))));
+  /** 入れたものを元に戻す（本文は、読み込んだときに返した控え）。 */
+  app.post('/income/prior/undo', async (c) => send(c, await service.income.undoPrior(who(c), c.req.query('year'), await body(c))));
+  /** 経理の担当が、前の年の決算書だけを帳簿に入れる。 */
+  app.post('/prior', receiptLimit, async (c) => send(c, await service.prior.read(who(c), priorFile(await bytesOf(c)))));
+  app.post('/prior/undo', async (c) => send(c, await service.prior.undo(who(c), await body(c))));
   app.put('/income/filer', async (c) => send(c, await service.income.saveFiler(who(c), await body(c))));
   /** 事業主を決める（本文 `{ userId }`）。 */
   app.put('/income/owner', async (c) => send(c, await service.income.setOwner(who(c), (await body(c))['userId'])));

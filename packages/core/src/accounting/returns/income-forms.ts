@@ -13,13 +13,13 @@ const t5 = (n: number) => String(n).padStart(5, '0');
 const steps = (head: string, from: number, names: readonly string[], step = 10) => names.map((x, i) => `${head}${t5(from + step * i)}=${x}`).join(' ');
 const nos = (list: string) => [...list].map((x) => `s:${x}`);
 
-/** 申告書の第一表。`b:` は欄の番号、`h:` は区分など。 */
+/** 申告書の第一表。`b:` は欄の番号、`h:` は区分など。事業・給与・年金のほかの収入（イ・ウ・エ・キ〜サ）は書かず、前の年の申告書を読むときだけに使う。 */
 const FIRST = `KOA020-1(
   ABA00000(ABA00010=@NENBUN ABA00020=@SHINKOKU_KBN ABA00030=@ZEIMUSHO ABA00040=@TEISYUTSU_DAY
     ABA00050(ABA00060(ABA00080=@NOZEISHA_ZIP ABA00090=@NOZEISHA_ADR) ABA00100(ABA00110=h:nextYear ABA00120=@ICHIGATSUIPPI_ADR) ABA00125=@NOZEISHA_BANGO ABA00130=@NOZEISHA_NM_KN ABA00140=@NOZEISHA_NM
       ABA00160=@SHOKUGYO ABA00170=@NOZEISHA_YAGO ABA00200=@BIRTHDAY ABA00220=@NOZEISHA_TEL ABA00230(ABA00240=h:blue ABA00253=h:loss)))
   ABB00000(
-    ABB00010(ABB00020(ABB00025=h:books ABB00030=b:ア) ABB00075=h:adjusted ABB00080=b:オ ABB00090(ABB00100=b:カ))
+    ABB00010(ABB00020(ABB00025=h:books ABB00030=b:ア ABB00040=b:イ) ABB00050=b:ウ ABB00070=b:エ ABB00075=h:adjusted ABB00080=b:オ ABB00090(ABB00100=b:カ ABB00105=b:キ ABB00110=b:ク) ABB00120(ABB00130=b:ケ ABB00180=b:コ) ABB00230=b:サ)
     ABB00270(ABB00280(ABB00300=b:1) ABB00370=b:6 ABB01050(ABB01060=b:7 ABB01130=b:10) ABB00410=b:12)
     ABB00420(ABB00435=h:self ABB00440=b:28 ABB00450=b:13 ABB00460=b:14 ABB00470=b:15 ABB00480=b:16 ABB00490=b:29 ABB00495=h:single ABB00500=b:17 ABB00510=b:19 ABB00515=h:spouseSpecial ABB00520=b:21 ABB00540=b:23
       ABB00542(ABB00546=h:specificCount ABB00548=b:24) ABB00550=b:25 ABB00555=b:26 ABB00560=b:30)
@@ -102,7 +102,7 @@ export const BLUE_FORM = `KOA210/12.0(
         AMF00180(${steps('AMF', 190, nos('⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳㉑㉒㉓㉔'))} AMF00355*free(AMF00060=.name AMF00360=.amount) AMF00370=s:㉛ AMF00380=s:㉜) AMF00390=s:㉝
         AMF00400(AMF00410(AMF00440=s:㊲) AMF00450(AMF00460=s:㊳ AMF00490=s:㊷)) AMF00500=s:㊸ AMF00510=s:㊹ AMF00530=s:㊺))))
   KOA210-2*blue2(
-    AMF00580(${Array.from({ length: 12 }, (_, m) => `AMF${t5(590 + 30 * m)}(AMF${t5(600 + 30 * m)}=.sales${m + 1} AMF${t5(610 + 30 * m)}=.purchase${m + 1})`).join(' ')} AMF00960=.misc AMF00970(AMF00980=.sales AMF00990=.purchase))
+    AMF00580(${Array.from({ length: 12 }, (_, m) => `AMF${t5(590 + 30 * m)}(AMF${t5(600 + 30 * m)}=.sales${m + 1} AMF${t5(610 + 30 * m)}=.purchase${m + 1})`).join(' ')} AMF00950=.home AMF00960=.misc AMF00970(AMF00980=.sales AMF00990=.purchase))
     AMF01070(AMF01170(AMF01200(AMF01210=.salary AMF01220=.bonus AMF01230=.wages) AMF01240=.wageTax) AMF01250(AMF01270(AMF01280=.salary AMF01290=.bonus AMF01300=.wages) AMF01310=.wageTax))
     AMF01320(AMF01330*.family(AMF01340=.name AMF01350=.relation AMF01360=.age AMF01370=.months AMF01380(AMF01410=.total)) AMF01421(AMF01422=.familyRest AMF01423=.familyRestMonths AMF01424(AMF01427=.familyRestTotal)) AMF01430(AMF01440=.familyMonths AMF01450(AMF01480=.familyTotal)))
     AMF02120*.rents(AMF02130(AMF02140=.address AMF02150=.name) AMF02160=.item AMF02170(AMF02200=.rent) AMF02210=.necessary)
@@ -119,8 +119,8 @@ export const BLUE_FORM = `KOA210/12.0(
     AMG00020(AMG00025*moreAssets(AMG00030=.name AMG00220=.open AMG00420=.close) AMG00040(AMG00050=s:from ${steps('AMG', 60, Array.from({ length: 16 }, (_, n) => `s:ao${n}`))} AMG00230=s:aoSum)
       AMG00240(AMG00250=s:to ${steps('AMG', 260, Array.from({ length: 16 }, (_, n) => `s:ac${n}`))} AMG00430=s:draw AMG00440=s:acSum))
     AMG00450(AMG00460(AMG00465*moreDebts1(AMG00470=.name AMG00570=.open AMG00700=.close) AMG00475*moreDebts2(AMG00480=.name AMG00590=.open AMG00720=.close))
-      AMG00490(AMG00500=s:from ${steps('AMG', 510, Array.from({ length: 6 }, (_, n) => `s:do${n}`))} AMG00600=s:capitalOpen AMG00610=s:doSum)
-      AMG00620(AMG00630=s:to ${steps('AMG', 640, Array.from({ length: 6 }, (_, n) => `s:dc${n}`))} AMG00730=s:loan AMG00740=s:capital AMG00750=s:before AMG00760=s:dcSum)))))`;
+      AMG00490(AMG00500=s:from ${steps('AMG', 510, Array.from({ length: 6 }, (_, n) => `s:do${n}`))} AMG00580=s:allowOpen AMG00600=s:capitalOpen AMG00610=s:doSum)
+      AMG00620(AMG00630=s:to ${steps('AMG', 640, Array.from({ length: 6 }, (_, n) => `s:dc${n}`))} AMG00710=s:allow AMG00730=s:loan AMG00740=s:capital AMG00750=s:before AMG00760=s:dcSum)))))`;
 
 /** 収支内訳書（一般用）。 */
 export const WHITE_FORM = `KOA110/13.0(
@@ -163,6 +163,16 @@ const INSURANCE = `KOE040*insurance/3.0(IDA00000=@NENBUN IDB00000=@NOZEISHA_NM I
 
 /** 寄附金の明細（3 件ずつ）。 */
 const GIFTS = 'KOE070*gifts/5.0(IGA00000=@NENBUN IGB00000=@NOZEISHA_NM IGC00000*.gifts(IGC00010=.on IGC00020=.address IGC00030=.name IGC00040=.amount) IGD00000(IGD00010=.rest IGD00020=.restSum) IGE00000(IGE00010=.sum))';
+
+/** 前の年の申告のデータを読むときの様式（第61.22.4節）。青色と白色の決算書を、どちらも読めるようにする。 */
+export const PRIOR_FORMS = [APPLICATION, BLUE_FORM, WHITE_FORM, HOUSING, PARTY, NPO, PUBLIC, INSURANCE, GIFTS, LOANS].join('\n');
+/** 決算書の様式だけ（帳簿の担当が渡したとき）。 */
+export const PRIOR_STATEMENT = [BLUE_FORM, WHITE_FORM].join('\n');
+/**
+ * 読める、いちばん古い版（令和 6 年分）。2027-01-01 に、国税庁のスキーマの版どうしを見比べ、ここで使う欄の場所と意味が変わっていないことを確かめた。
+ * 紙の上の番号は年でずれるが、欄の記号は変わらない。
+ */
+export const PRIOR_OLDEST: Record<string, number> = { KOA020: 22, KOA210: 11, KOA110: 12, KOB130: 20, KOB200: 16, KOB920: 8, KOB930: 9, KOE040: 3, KOE070: 5, KOE080: 3 };
 
 /** 所得税の申告に入れる様式を、手続で決まった順に並べる。値の無い様式は書かれない。 */
 export const incomeForms = (blue: boolean): string => [APPLICATION, blue ? BLUE_FORM : WHITE_FORM, HOUSING, PARTY, MEDICAL, SELF_MEDICATION, NPO, PUBLIC, INSURANCE, GIFTS, LOANS].join('\n');
