@@ -7,6 +7,7 @@ export * from './service.js';
 export * from './tools.js';
 export * from './agents.js';
 export { stockValueFrom } from './stock.js';
+export { AccountingBank } from './bank-service.js';
 export { AccountingCash, accountingLoanKey } from './cash-service.js';
 export * from './sample.js';
 export * from './sample-store.js';

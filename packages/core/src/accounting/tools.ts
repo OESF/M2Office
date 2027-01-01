@@ -4,6 +4,7 @@
  * - 届出と申告の期限を調べる・届出を知らせに入れる・出したことにする（第58.23節）。**届出は出さない**
  * - 税の質問に答える（第58.22節）・年度の見込みと特例の比べを出す・これからの予定を見込みに入れる（第58.21節）
  * - 部門ごとの損益・部門の分け方・予算（第58.31.5節・第58.31.6節）
+ * - 銀行に出す資料をそろえる・選んだ打ち手を振り返る（第58.31.10節）。**銀行には送らない**
  * - 遅れている入金・相手ごとの内訳・毎月の仕訳（第58.31.7節〜第58.31.9節）。入金をたずねるメールの材料と記録（**送るのは、承認の後の `gmail.send` だけ**）
  * - 数字を調べる・書類を入れる・現金の出し入れを入れる・経営の相談・「もしも」の計算・事情を覚える
  * - 個人事業の家事按分を、根拠と一緒に決める（第61.7節）
@@ -14,13 +15,14 @@
  * 明細と書類の言葉は社外の人の言葉なので、結果に `untrusted` を付ける（不変則 I-6）。
  */
 
-import { BK_BUDGET_LINES, BK_COMMON_NAME, BK_INCOME_BILLS, BK_INCOME_DISABILITY, BK_INCOME_GIFTS, BK_INCOME_LIFE, BK_INCOME_QUAKE, BK_INCOME_SMALL, BK_INCOME_SPECIALS, BK_INCOME_WIDOW, BK_DEADLINE_KINDS, BK_OWNER_DEADLINES, BK_CASH_SURE, BK_DECIDED_LABELS, BK_MEASURES, BK_MEASURE_KINDS, BK_PLAN_KINDS, BK_SECTION_LABELS, bkEntryNumber, type BkBudgetSums, type BkBudgetView, type BkEntry, type BkPlan, type BkIncomeView, type BkMeasureId, type BkRange, type BkVoucher, type BkAccount, type BkRepeatView } from '@m2office/shared';
+import { BK_BUDGET_LINES, BK_COMMON_NAME, BK_INCOME_BILLS, BK_INCOME_DISABILITY, BK_INCOME_GIFTS, BK_INCOME_LIFE, BK_INCOME_QUAKE, BK_INCOME_SMALL, BK_INCOME_SPECIALS, BK_INCOME_WIDOW, BK_DEADLINE_KINDS, BK_OWNER_DEADLINES, BK_CASH_SURE, BK_DECIDED_LABELS, BK_MEASURES, BK_MEASURE_KINDS, BK_PLAN_KINDS, BK_SECTION_LABELS, bkEntryNumber, type BkBudgetSums, type BkBudgetView, type BkEntry, type BkPlan, type BkIncomeView, type BkMeasureId, type BkRange, type BkVoucher, type BkAccount, type BkRepeatView, type BkMoveView } from '@m2office/shared';
 import { loadFile } from '../files/service.js';
 import type { Tool, ToolContext } from '../tools/registry.js';
 import { common, opt, rArr, rNum, rObj, rStr } from '../tools/returns.js';
 import { INCOME_TALK_ITEMS, incomeEntries } from './returns/income-talk.js';
 import { BUDGET_COMMON_WORDS } from './budget-service.js';
 import { accountNamed, accountsNear } from './named.js';
+import { moveText } from './moves.js';
 import { readSpokenPlan } from './outlook-service.js';
 import { sameParty } from './statement.js';
 import type { AccountingService } from './service.js';
@@ -1241,6 +1243,110 @@ export const accountingBudgetDecide: Tool = {
   },
 };
 
+const BANK_PATH = `${ACCOUNTING_PATH}/advice`;
+
+/**
+ * 銀行に出す資料をそろえる（第58.31.10節）。会社の説明を下書きし、入るものと入らないものを返す。帳簿を見られる人。
+ *
+ * @remarks 危険度 `write-internal`。残すのは説明の下書きだけで、人が直した文は書き直さない。**銀行には送らない。** 借りられるかは判定しない
+ */
+export const accountingBankDocs: Tool = {
+  name: 'accounting.bank_docs',
+  risk: 'write-internal',
+  activityLabel: '銀行に出す資料をそろえています',
+  helpText: '「銀行に出す資料を作って」で、資金繰り表・試算表・決算書・借入の一覧・会社の説明をそろえます。銀行には送りません',
+  description: '銀行や信用金庫に出す資料（資金繰り表・試算表・決算書・借入の一覧・会社の説明）をそろえ、会社の説明を下書きする。「銀行に出す資料を作って」「融資の相談に行くので書類をまとめて」「4 月に 500 万円を 5 年で借りたい」はこれ。返済の予定表のファイルを入れる頼みは accounting.add_loan、手元のお金を知りたいだけなら accounting.cash',
+  args: { properties: { request: { type: 'string', description: '利用者の言葉を、額・月・年数・利率・使いみちを落とさず、そのまま渡す。言われていないことは足さない' } }, required: ['request'] },
+  returns: { properties: {
+    ...common('available', 'reason'), included: opt(rArr(rStr('書類', { label: true }), '入るもの')), left: opt(rArr(rStr('書類とわけ'), '入らないもの。手元の書類を添えてもらう')), missing: opt(rArr(rStr('足りないもの'), '借りたときを並べるのに足りないこと。利用者に 1 度だけ聞く')),
+    borrow: opt(rStr('新しい借入の返済の計算')), business: opt(rStr('会社の説明の下書き')), use: opt(rStr('お金の使いみちの下書き')), repay: opt(rStr('返し方の下書き')), path: opt(rStr('PDF と Excel を取り出し、文を直す画面の場所')),
+  } },
+  async invoke(args, ctx) {
+    const service = ctx.accounting?.service;
+    if (!service) return UNAVAILABLE;
+    const r = await service.bank.draft(who(ctx), { request: str(args['request']), keep: true });
+    if ('error' in r) return { available: false, reason: r.error, path: BANK_PATH };
+    const { bank } = r;
+    return {
+      available: true, included: bank.parts.map((p) => `${p.name}（${p.note}）`), left: bank.left.map((p) => `${p.name}: ${p.why}`), missing: bank.missing, borrow: bank.borrowText,
+      business: bank.story?.business ?? '', use: bank.story?.use ?? '', repay: bank.story?.repay ?? '', path: BANK_PATH,
+    };
+  },
+};
+
+const MOVE_OUT = rObj({
+  title: rStr('打ち手', { label: true }), start: rStr('始める月'), result: rStr('見込みと実際の比べ。ほかの理由でも動くので、打ち手のおかげと言い切らない'), check: rStr('確かめ方'),
+}, '選んだ打ち手');
+const moveOut = (m: BkMoveView) => ({ title: m.title, start: m.start, result: moveText(m), check: m.check });
+
+/**
+ * 選んだ打ち手と、見込みと実際の差を返す（第58.31.10節）。帳簿を見られる人。
+ *
+ * @remarks 危険度 `read`
+ */
+export const accountingMoves: Tool = {
+  name: 'accounting.moves',
+  risk: 'read',
+  activityLabel: '選んだ打ち手を確かめています',
+  helpText: '「値上げの効果は出た？」で、選んだ打ち手の見込みと、締めた月の実際の数字を比べます',
+  description: '前に選んだ打ち手について、見込みと実際の数字を返す。「値上げの効果は出た？」「決めた打ち手はどうなった？」はこれ。choices は、今月の読みの中で、まだ選んでいない打ち手の名前',
+  args: { properties: {} },
+  returns: { properties: { ...common('available', 'reason'), moves: opt(rArr(MOVE_OUT, '選んだ打ち手')), choices: opt(rArr(rStr('打ち手の名前', { label: true }), 'いま選べる打ち手')), path: opt(rStr('画面の場所')) } },
+  async invoke(_args, ctx) {
+    const service = ctx.accounting?.service;
+    if (!service) return UNAVAILABLE;
+    const r = await service.moves.list(who(ctx));
+    return 'error' in r ? { available: false, reason: r.error } : { available: true, moves: r.moves.map(moveOut), choices: r.choices, path: BANK_PATH };
+  },
+};
+
+/**
+ * 今月の読みの打ち手を 1 つ選び、次の月と 3 か月後に比べられるようにする（第58.31.10節）。帳簿を見られる人。
+ *
+ * @remarks 危険度 `write-internal`。お金は動かない。画面から削除できる
+ */
+export const accountingChooseMove: Tool = {
+  name: 'accounting.choose_move',
+  risk: 'write-internal',
+  activityLabel: '打ち手を選んでいます',
+  helpText: '「値上げの案でいく」で、今月の読みの打ち手を選びます。始めた月と 3 か月後に、見込みと実際を比べます',
+  description: '今月の読みにある打ち手から、行うものを 1 つ選んで残す。「値上げの案でいく。2 月から」はこれ。利用者が行うと言ったときだけ呼ぶ。検討しているだけ・効果を聞くだけでは呼ばない。読みに無いことを行う話は accounting.plan',
+  args: { properties: {
+    title: { type: 'string', description: '打ち手の名前。利用者の言葉でよい（1 つに決まらなければ候補を返す）' },
+    start: { type: 'string', description: '始める月（YYYY-MM）。言われていなければ「来月」とだけ書く' },
+  }, required: ['title', 'start'] },
+  returns: { properties: { ...common('available', 'reason'), choices: opt(rArr(rStr('打ち手の名前', { label: true }), '1 つに決まらないときの候補')), move: opt(MOVE_OUT), path: opt(rStr('画面の場所')) } },
+  async invoke(args, ctx) {
+    const service = ctx.accounting?.service;
+    if (!service) return UNAVAILABLE;
+    const start = str(args['start']);
+    const r = await service.moves.choose(who(ctx), { title: str(args['title']), start: start === '来月' ? '' : start });
+    if ('error' in r) return { available: false, reason: r.error, ...(r.choices ? { choices: r.choices } : {}), path: BANK_PATH };
+    return { available: true, move: moveOut(r.move), path: BANK_PATH };
+  },
+};
+
+/**
+ * 選んだ打ち手を削除する（第58.31.10節）。帳簿を見られる人。
+ *
+ * @remarks 危険度 `write-internal`。帳簿は変わらない
+ */
+export const accountingDropMove: Tool = {
+  name: 'accounting.drop_move',
+  risk: 'write-internal',
+  activityLabel: '選んだ打ち手を削除しています',
+  helpText: '「値上げはやめた」で、選んだ打ち手を削除します',
+  description: '選んだ打ち手を削除する。「値上げはやめた」「この打ち手は削除して」はこれ',
+  args: { properties: { title: { type: 'string', description: '打ち手の名前' } }, required: ['title'] },
+  returns: { properties: { ...common('available', 'reason'), title: opt(rStr('削除した打ち手', { label: true })), path: opt(rStr('画面の場所')) } },
+  async invoke(args, ctx) {
+    const service = ctx.accounting?.service;
+    if (!service) return UNAVAILABLE;
+    const r = await service.moves.drop(who(ctx), { title: str(args['title']) });
+    return 'error' in r ? { available: false, reason: r.error } : { available: true, title: r.title, path: BANK_PATH };
+  },
+};
+
 function withSample(t: Tool): Tool {
   return {
     ...t, returns: { ...t.returns, properties: { ...t.returns?.properties, sample: opt(rStr('見本の帳簿（架空の会社の数字）のときの知らせ。必ず答えに添える')) } },
@@ -1256,4 +1362,4 @@ function withSample(t: Tool): Tool {
 }
 
 /** 会計のツール。 */
-export const ACCOUNTING_TOOLS: Tool[] = [accountingNumbers, accountingAddVoucher, accountingAddCash, accountingAdvise, accountingWhatIf, accountingOutlook, accountingTax, accountingDeadlines, accountingFiled, accountingPlan, accountingCash, accountingCashLine, accountingAddLoan, accountingLate, accountingBreakdown, accountingRepeats, accountingAddRepeat, accountingStopRepeat, accountingUnits, accountingSetUnit, accountingMarkUnit, accountingBudget, accountingBudgetDraft, accountingBudgetEdit, accountingBudgetUndo, accountingBudgetDecide, accountingLateMailContext, accountingLateMailDraft, accountingLateMailSent, accountingRemember, accountingShare, accountingSoleChecks, accountingSoleSettings, accountingIncome, accountingIncomeAnswer, accountingIncomeProof].map(withSample);
+export const ACCOUNTING_TOOLS: Tool[] = [accountingNumbers, accountingAddVoucher, accountingAddCash, accountingAdvise, accountingWhatIf, accountingOutlook, accountingTax, accountingDeadlines, accountingFiled, accountingPlan, accountingCash, accountingCashLine, accountingAddLoan, accountingLate, accountingBreakdown, accountingRepeats, accountingAddRepeat, accountingStopRepeat, accountingUnits, accountingSetUnit, accountingMarkUnit, accountingBudget, accountingBudgetDraft, accountingBudgetEdit, accountingBudgetUndo, accountingBudgetDecide, accountingBankDocs, accountingMoves, accountingChooseMove, accountingDropMove, accountingLateMailContext, accountingLateMailDraft, accountingLateMailSent, accountingRemember, accountingShare, accountingSoleChecks, accountingSoleSettings, accountingIncome, accountingIncomeAnswer, accountingIncomeProof].map(withSample);

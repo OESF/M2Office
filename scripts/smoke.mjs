@@ -11433,5 +11433,69 @@ console.log('\n■ 169. 部門と予算（部門ごとの損益・締めた月�
   }
 }
 
+console.log('\n■ 170. 銀行に出す資料と打ち手の振り返り（資金繰り表・会社の説明・ファイル・見込みと実際・見られる人。第58.31.10節、ADR-0238）');
+{
+  const { default: pg } = await import('pg');
+  const owner = new pg.Client({ connectionString: process.env.MIGRATION_DATABASE_URL ?? 'postgres://m2office:m2office@localhost:3105/m2office' });
+  await owner.connect();
+  const { rows: saved } = await owner.query(`select accounting, company, hr from tenant_settings where tenant_id = 't-alpha'`);
+  const { rows: used } = await owner.query(`select 1 from bk_periods where tenant_id = 't-alpha' union all select 1 from bk_entries where tenant_id = 't-alpha' limit 1`);
+  const at = (path, method = 'GET', body = undefined, who = 'admin', tenant = 'a') => call(tenant, `/v1/accounting${path}`, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }, who);
+  const jst = new Date(Date.now() + 9 * 3_600_000);
+  const month = (n) => new Date(Date.UTC(jst.getUTCFullYear(), jst.getUTCMonth() + n, 1)).toISOString().slice(0, 7);
+  try {
+    if (used.length > 0) console.log('  －  会社 a に帳簿があるため、銀行に出す資料と打ち手は確かめていない');
+    else {
+      await call('a', '/v1/admin/extensions/accounting/enabled', { method: 'PUT', body: JSON.stringify({ enabled: true }) });
+      await at('/settings', 'PUT', { startMonth: month(-3), taxpayer: 'exempt' });
+      await at('/opening', 'PUT', { rows: [{ accountId: 'cash', amount: 1_000_000 }, { accountId: 'capital', amount: 1_000_000 }] });
+      const slip = (n, party, debit, credit, amount) => at('/entries', 'POST', { date: `${month(n)}-10`, party, memo: '', lines: [{ side: 'debit', accountId: debit, amount, tax: 'none' }, { side: 'credit', accountId: credit, amount, tax: 'none' }] });
+      for (const n of [-3, -2, -1]) { await slip(n, '確認用の客', 'cash', 'sales', 300_000 + n * 10_000); await slip(n, '確認用の大家', 'rent', 'cash', 100_001); }
+      await slip(-2, '確認用の銀行', 'cash', 'long-loan', 240_000); await slip(-1, '確認用の銀行', 'long-loan', 'cash', 20_000);
+      for (const n of [-3, -2]) await at('/close', 'POST', { month: month(n) });
+      const bank = (await at('/bank-docs')).body?.bank;
+      const m = (n) => bank?.months?.find((x) => x.month === month(n));
+      bank?.months?.length === 10 && m(-2)?.in === 280_000 && m(-2).out === -100_001 && m(-2).loan === 240_000 && m(-1)?.loan === -20_000 && m(-1).state === 'open' && m(-1).closing === 1_000_000 + 840_000 - 300_003 + 220_000
+        && bank.months.every((x, k) => x.opening + x.in + x.out + x.asset + x.loan === x.closing && (k === 0 || x.opening === bank.months[k - 1].closing))
+        ? ok('資金繰り表の過ぎた月が帳簿と 1 円まで合い、先の 6 か月までつながる') : ng('資金繰り表が帳簿と合わない', JSON.stringify(bank?.months ?? bank).slice(0, 1200));
+
+      const saved1 = await at('/bank-docs', 'PUT', { business: '確認用の会社の説明です。売上は 98,765,432 円です。', use: '', repay: '' });
+      const again = (await at('/bank-docs')).body?.bank;
+      const pdf = await at('/bank-docs/file', 'POST', { format: 'pdf' });
+      const odd = await at('/bank-docs/file', 'POST', { format: 'exe' });
+      saved1.status === 200 && again?.story?.business?.startsWith('確認用の会社の説明') && again.unmatched?.length === 1 && pdf.status === 200 && odd.status === 400
+        ? ok('会社の説明を直して残し、帳簿に無い数字の文を伝え、1 つの PDF にできる') : ng('会社の説明か PDF が合わない', JSON.stringify({ saved1: saved1.status, story: again?.story, unmatched: again?.unmatched, pdf: pdf.status, odd: odd.status }).slice(0, 900));
+
+      // 今月の読みは推論で作るので、決まった中身を置いて確かめる
+      const action = { title: '確認用の値上げ', body: '5% 上げる', good: '', risk: '', effect: '', check: '売上を見る', params: { pricePct: 5, volumePct: 0, variablePct: 0, hireYen: 0, fixedYen: 0, onceYen: 0 } };
+      const advice = { month: month(-2), closed: true, question: '', changes: [], actions: [action], questions: [], taxQuestions: [], facts: [], dropped: 0, createdAt: new Date().toISOString() };
+      await owner.query(`insert into bk_advice (tenant_id, month, data) values ('t-alpha', $1, $2) on conflict (tenant_id, month) do update set data = excluded.data`, [month(-2), JSON.stringify(advice)]);
+      const chosen = await at('/moves', 'POST', { title: '確認用の値上げ', start: month(-1) });
+      const twice = await at('/moves', 'POST', { title: '確認用の値上げ', start: month(-1) });
+      await at('/close', 'POST', { month: month(-1) });
+      const move = (await at('/moves')).body?.moves?.[0];
+      chosen.status === 200 && twice.status === 400 && move?.checks?.length === 1 && move.checks[0].actual.sales === 290_000 && move.expected?.sales > move.before.sales && move.next === month(1)
+        ? ok('選んだ打ち手の見込みを残し、始めた月を締めると実際の数字と並ぶ') : ng('打ち手の振り返りが合わない', JSON.stringify({ chosen, twice: twice.status, move }).slice(0, 1200));
+
+      const tries = [['/bank-docs', 'GET'], ['/bank-docs', 'PUT', { business: '侵入' }], ['/bank-docs/draft', 'POST', { request: '侵入' }], ['/bank-docs/file', 'POST', { format: 'pdf' }], ['/moves', 'GET'], ['/moves', 'POST', { title: '確認用の値上げ' }], [`/moves/${move?.id}`, 'DELETE']];
+      const outsider = await Promise.all(tries.map(([p, method, x]) => at(p, method, x, 'member')));
+      const other = await Promise.all([at('/moves', 'GET', undefined, 'admin', 'b'), at('/bank-docs', 'GET', undefined, 'admin', 'b'), at(`/moves/${move?.id}`, 'DELETE', undefined, 'admin', 'b')]);
+      const still = (await at('/moves')).body?.moves?.length;
+      const gone = await at(`/moves/${move?.id}`, 'DELETE');
+      outsider.every((x) => x.status >= 400) && other.at(-1).status >= 400 && still === 1 && gone.status === 200 && [...outsider, ...other].every((x) => !/確認用/.test(JSON.stringify(x.body ?? '')))
+        ? ok('帳簿を見られない人と、ほかの会社の人は、資料と打ち手を見ることも変えることもできない') : ng('資料と打ち手が、見られない人に開いている', JSON.stringify({ outsider: outsider.map((x) => x.status), other: other.map((x) => x.status), still, gone: gone.status }));
+    }
+  } catch (err) {
+    ng('銀行に出す資料と打ち手の確認が途中で止まった', String(err?.stack ?? err));
+  } finally {
+    if (used.length === 0) {
+      for (const t of ['bk_moves', 'bk_budgets', 'bk_unit_rules', 'bk_unit_marks', 'bk_units', 'bk_repeats', 'bk_party_names', 'bk_opening_parts', 'bk_cash_plans', 'bk_outlooks', 'bk_advice', 'bk_periods', 'bk_entries', 'bk_events']) await owner.query(`delete from ${t} where tenant_id = 't-alpha'`).catch(() => undefined);
+      const json = (v) => (v ? JSON.stringify(v) : null);
+      await owner.query(`update tenant_settings set accounting = $1, company = $2, hr = $3 where tenant_id = 't-alpha'`, [json(saved[0]?.accounting), json(saved[0]?.company), json(saved[0]?.hr)]).catch(() => undefined);
+    }
+    await owner.end();
+  }
+}
+
 console.log('');
 console.log(process.exitCode ? '\x1b[31m一部の確認に失敗しました\x1b[0m' : '\x1b[32mすべての確認を通過しました\x1b[0m');

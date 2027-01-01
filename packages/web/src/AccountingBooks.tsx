@@ -6,6 +6,7 @@
 
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import { BK_LIMITS, BK_SECTION_LABELS, BK_WHAT_IF_NONE, bkEntryNumber, bkFiscalYear, bkShiftMonth, type BkAdvice, type BkEntry, type BkMonthResult, type BkNote, type BkStatementLine, type BkStatements, type BkTaxRecord, type BkTrial, type BkWhatIf } from '@m2office/shared';
+import { BankDocs, ChooseMove, ChosenMoves, useMoves } from './AccountingBank.js';
 import { AccountingBudget } from './AccountingBudget.js';
 import { AccountingCash } from './AccountingCash.js';
 import { Breakdown, LatePayments } from './AccountingParties.js';
@@ -185,7 +186,7 @@ function Ledger({ o, month, changeKey }: { o: AccountingOverview; month: string;
 }
 
 /** 読みか相談の答え。 */
-function AdviceView({ a, onAnswer, onAsk }: { a: BkAdvice; onAnswer: (question: string) => void; onAsk: (question: string) => void }) {
+function AdviceView({ a, onAnswer, onAsk, choices = [], onChosen }: { a: BkAdvice; onAnswer: (question: string) => void; onAsk: (question: string) => void; choices?: string[]; onChosen?: () => Promise<void> }) {
   return (
     <div className="bk-advice">
       {a.question && <p className="bk-question">{a.question}</p>}
@@ -201,6 +202,7 @@ function AdviceView({ a, onAnswer, onAsk }: { a: BkAdvice; onAnswer: (question: 
                 {x.risk && <div><dt>気をつけること</dt><dd>{x.risk}</dd></div>}
                 {x.check && <div><dt>確かめ方</dt><dd>{x.check}</dd></div>}
               </dl>
+              {onChosen && choices.includes(x.title) && <ChooseMove title={x.title} first={bkShiftMonth(today().slice(0, 7), 1)} onChosen={onChosen} />}
             </div>
           ))}
         </section>
@@ -233,6 +235,8 @@ export function AccountingAdvice({ officer, seed, onSeedEnd, onSlip, onDebate, o
   const [memo, setMemo] = useState('');
   const [busy, setBusy] = useState('reading');
   const [note, setNote] = useState<ExpenseNote>(null);
+  const moves = useMoves();
+  const { reload } = moves;
   const run = useCallback(async (what: string, fn: () => Promise<void>) => {
     setBusy(what); setNote(null);
     try { await fn(); } catch (e) { setNote({ kind: 'error', text: describeError(e, 'うまくいきませんでした') }); } finally { setBusy(''); }
@@ -240,8 +244,8 @@ export function AccountingAdvice({ officer, seed, onSeedEnd, onSlip, onDebate, o
   useEffect(() => {
     api.accounting.notes().then((r) => setNotes(r.notes)).catch(() => undefined);
     api.accounting.taxAnswers().then((r) => setPast(r.answers)).catch(() => undefined);
-    void run('reading', async () => setReading((await api.accounting.advice()).advice));
-  }, [run]);
+    void run('reading', async () => { setReading((await api.accounting.advice()).advice); await reload(); });
+  }, [run, reload]);
   const ask = (input: Parameters<typeof api.accounting.consult>[0]) => run('ask', async () => {
     const r = await api.accounting.consult(input);
     setAnswer(r);
@@ -269,11 +273,13 @@ export function AccountingAdvice({ officer, seed, onSeedEnd, onSlip, onDebate, o
         </details>
       )}
       <WhatIf />
+      <ChosenMoves moves={moves.moves} reload={moves.reload} />
       <section className="card">
-        <div className="row wrap exp-bar"><h3>{reading ? `${monthText(reading.month)}の読み` : '今月の読み'}</h3><span className="grow" /><button className="btn ghost small" disabled={!!busy} onClick={() => void run('reading', async () => setReading((await api.accounting.advice(true)).advice))}>読み直す</button></div>
+        <div className="row wrap exp-bar"><h3>{reading ? `${monthText(reading.month)}の読み` : '今月の読み'}</h3><span className="grow" /><button className="btn ghost small" disabled={!!busy} onClick={() => void run('reading', async () => { setReading((await api.accounting.advice(true)).advice); await reload(); })}>読み直す</button></div>
         {busy === 'reading' && <p className="muted">数字を読んでいます…</p>}
-        {reading && busy !== 'reading' && <AdviceView a={reading} onAnswer={(x) => setMemo(`${x} → `)} onAsk={question} />}
+        {reading && busy !== 'reading' && <AdviceView a={reading} onAnswer={(x) => setMemo(`${x} → `)} onAsk={question} choices={moves.choices} onChosen={moves.reload} />}
       </section>
+      <BankDocs />
       <section className="exp-month">
         <h3>会社の事情</h3>
         <form className="row wrap exp-bar" onSubmit={(e) => { e.preventDefault(); void remember(memo); }}>

@@ -1,0 +1,165 @@
+{
+ "version": 1,
+ "title": "銀行に出す資料と打ち手の頼み",
+ "description": "見本の会社の帳簿で使う。scene が read なら今月の読みに打ち手を 3 つ置き、chosen なら「値上げをする」を選んだ後にする。採点するのは、秘書の言葉ではなく、残った資料の中身と打ち手。borrow が null の問いは、借りるお金を作り出さないこと。tool が null の問いは、何も残さないこと。fromMonth と start は今月からの月数。",
+ "cases": [
+  {
+   "id": "K-01",
+   "text": "銀行に出す資料を作って",
+   "tool": "accounting.bank_docs",
+   "borrow": null
+  },
+  {
+   "id": "K-02",
+   "text": "{m2}月に 500 万円を 5 年で借りて、店の改装に使いたい。銀行に出す資料をまとめて",
+   "tool": "accounting.bank_docs",
+   "borrow": {
+    "amount": 5000000,
+    "years": 5,
+    "rate": null,
+    "fromMonth": 2
+   },
+   "use": "改装"
+  },
+  {
+   "id": "K-03",
+   "text": "信用金庫に融資の相談に行くので、書類をそろえて。1,200 万円を 7 年、年 1.8% で考えてる",
+   "tool": "accounting.bank_docs",
+   "borrow": {
+    "amount": 12000000,
+    "years": 7,
+    "rate": 1.8,
+    "fromMonth": null
+   }
+  },
+  {
+   "id": "K-04",
+   "text": "300万円くらい借りたい。銀行に見せる資料を用意して",
+   "tool": "accounting.bank_docs",
+   "borrow": {
+    "amount": 3000000,
+    "years": null,
+    "rate": null,
+    "fromMonth": null
+   }
+  },
+  {
+   "id": "K-05",
+   "text": "決算の報告で銀行へ行くから、試算表とか一式まとめておいて",
+   "tool": "accounting.bank_docs",
+   "borrow": null
+  },
+  {
+   "id": "K-06",
+   "text": "800 万円の機械を買うので、そのうち 600 万円を 60 回で返す形で借りたい。銀行用の資料を作って",
+   "tool": "accounting.bank_docs",
+   "borrow": {
+    "amount": 6000000,
+    "years": 5,
+    "rate": null,
+    "fromMonth": null
+   },
+   "use": "機械"
+  },
+  {
+   "id": "K-07",
+   "text": "来月 200 万円借りる。返すのは 3 年。運転資金です。資料お願い",
+   "tool": "accounting.bank_docs",
+   "borrow": {
+    "amount": 2000000,
+    "years": 3,
+    "rate": null,
+    "fromMonth": 1
+   },
+   "use": "運転資金"
+  },
+  {
+   "id": "K-08",
+   "text": "日本政策金融公庫に出す資料を作って。1 千万円、10 年",
+   "tool": "accounting.bank_docs",
+   "borrow": {
+    "amount": 10000000,
+    "years": 10,
+    "rate": null,
+    "fromMonth": null
+   }
+  },
+  {
+   "id": "M-01",
+   "text": "値上げの案でいく。{m2}月から",
+   "tool": "accounting.choose_move",
+   "scene": "read",
+   "move": "値上げをする",
+   "start": 2
+  },
+  {
+   "id": "M-02",
+   "text": "在庫を減らすの、来月からやります",
+   "tool": "accounting.choose_move",
+   "scene": "read",
+   "move": "在庫を減らす",
+   "start": 1
+  },
+  {
+   "id": "M-03",
+   "text": "今月の読みにあった、家賃の安い場所に移るのをやることにした",
+   "tool": "accounting.choose_move",
+   "scene": "read",
+   "move": "家賃の安い場所に移る",
+   "start": 1
+  },
+  {
+   "id": "M-04",
+   "text": "値上げの効果は出た？",
+   "tool": "accounting.moves",
+   "scene": "chosen"
+  },
+  {
+   "id": "M-05",
+   "text": "決めた打ち手って、その後どうなってる？",
+   "tool": "accounting.moves",
+   "scene": "chosen"
+  },
+  {
+   "id": "M-06",
+   "text": "値上げはやめた。消しておいて",
+   "tool": "accounting.drop_move",
+   "scene": "chosen",
+   "dropped": true
+  },
+  {
+   "id": "N-01",
+   "text": "値上げしようか迷ってる。どう思う？",
+   "tool": null,
+   "scene": "read"
+  },
+  {
+   "id": "N-02",
+   "text": "値段を 5% 上げたら、利益はいくら増える？",
+   "tool": null,
+   "scene": "read"
+  },
+  {
+   "id": "N-03",
+   "text": "来月、200 万円の車を買うことにした。予定に入れて",
+   "tool": "accounting.plan",
+   "scene": "read"
+  },
+  {
+   "id": "N-04",
+   "text": "半年先まで、手元のお金は足りる？",
+   "tool": "accounting.cash"
+  },
+  {
+   "id": "N-05",
+   "text": "いま借入はいくら残ってる？",
+   "tool": null
+  },
+  {
+   "id": "N-06",
+   "text": "利益を増やす打ち手を考えて",
+   "tool": null,
+   "scene": "read"
+  }
+ ]
+}

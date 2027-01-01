@@ -216,6 +216,14 @@ export function accountingRoute(deps: AppDeps) {
   /** 言葉で直す（本文 `{ year, text }`）。 */
   app.post('/budget/say', async (c) => { const b = await body(c); return send(c, await service.budget.say(who(c), b['year'], b['text'])); });
   app.delete('/budget/changes/:id', async (c) => send(c, ID.test(c.req.param('id')) ? await service.budget.undo(who(c), c.req.query('year'), c.req.param('id')) : { error: '直しが見つかりません' }));
+  // 銀行に出す資料と、選んだ打ち手（第58.31.10節）。どこにも送らず、ファイルを返すだけ
+  app.get('/bank-docs', async (c) => send(c, await service.bank.view(who(c))));
+  app.put('/bank-docs', async (c) => send(c, await service.bank.save(who(c), await body(c))));
+  app.post('/bank-docs/draft', async (c) => send(c, await service.bank.draft(who(c), { request: (await body(c))['request'] })));
+  app.post('/bank-docs/file', async (c) => fileOut(c, await service.bank.file(who(c), (await body(c))['format'])));
+  app.get('/moves', async (c) => send(c, await service.moves.list(who(c))));
+  app.post('/moves', async (c) => { const b = await body(c); return send(c, await service.moves.choose(who(c), { title: b['title'], start: b['start'] })); });
+  app.delete('/moves/:id', async (c) => send(c, ID.test(c.req.param('id')) ? await service.moves.drop(who(c), { id: c.req.param('id') }) : { error: '選んだ打ち手が見つかりません' }));
   app.post('/budget/decide', async (c) => send(c, await service.budget.decide(who(c), (await body(c))['year'])));
 
   app.get('/repeats', async (c) => send(c, await service.parties.repeats(who(c))));

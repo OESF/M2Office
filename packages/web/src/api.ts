@@ -8,7 +8,7 @@
  */
 
 import type { CompanyDesignView, LawGap, MailOverview, OnsiteLawWatchView, MailThreadDetail, SiteEditView, SlideDesign,
-  BkAccount, BkAccountFile, BkAccountItem, BkAccountPlan, BkListRow, BkAdvice, BkAsset, BkAssetGuess, BkAssetOption, BkBankAccount, BkBankRow, BkCashTried, BkCashView, BkPlan, BkLoanView, BkLoanReading, BkCheck, BkClosingAnswers, BkClosingKind, BkClosingView, BkCorpAnswers, BkCorpFormat, BkCorpView, BkIncomeAnswers, BkIncomeClosed, BkIncomeFormat, BkIncomeRead, BkIncomeView, BkCtAnswers, BkDeadlineView, BkOutlookDeals, BkOutlookView, BkPlanDraft, BkFiler, BkReturnFormat, BkReturnView, BkEntry, BkExportFormat, BkMonthResult, BkNote, BkPeriod, BkRule, BkLateView, BkRepeatView, BkBudgetSums, BkBudgetView, BkBreakdown, BkPartyName, BkOpeningPart, BkShare, BkSlipDraft, BkStatements, BkSection, BkTaxRecord, BkTrial, BkUnit, BkUnitResult, BkUnitRule, BkUnitShare, BkVoucher, BkWhatIf, BkWhatIfResult, AccountingSettings, BkSampleMark,
+  BkAccount, BkAccountFile, BkAccountItem, BkAccountPlan, BkListRow, BkAdvice, BkAsset, BkAssetGuess, BkAssetOption, BkBankAccount, BkBankRow, BkCashTried, BkCashView, BkPlan, BkLoanView, BkLoanReading, BkCheck, BkClosingAnswers, BkClosingKind, BkClosingView, BkCorpAnswers, BkCorpFormat, BkCorpView, BkIncomeAnswers, BkIncomeClosed, BkIncomeFormat, BkIncomeRead, BkIncomeView, BkCtAnswers, BkDeadlineView, BkOutlookDeals, BkOutlookView, BkPlanDraft, BkFiler, BkReturnFormat, BkReturnView, BkEntry, BkExportFormat, BkMonthResult, BkNote, BkPeriod, BkRule, BkLateView, BkRepeatView, BkBudgetSums, BkBudgetView, BkBankView, BkMoveView, BkStoryPart, BkBreakdown, BkPartyName, BkOpeningPart, BkShare, BkSlipDraft, BkStatements, BkSection, BkTaxRecord, BkTrial, BkUnit, BkUnitResult, BkUnitRule, BkUnitShare, BkVoucher, BkWhatIf, BkWhatIfResult, AccountingSettings, BkSampleMark,
 } from '@m2office/shared';
 import type { SiteChatAiField, SiteChatConfig, SiteChatQa, SiteChatState } from '@m2office/shared';
 import type { ReceptionCheckinView, ReceptionDevice, ReceptionDeviceRole, ReceptionPurpose, ReceptionResponseKind, ReceptionLanguage, ReceptionSettings, ReceptionSummary, ReceptionVisitView } from '@m2office/shared';
@@ -3050,6 +3050,13 @@ export const api = {
     sayBudget: (year: string, text: string) => call<{ view: BkBudgetView; done: string[]; before: BkBudgetSums; after: BkBudgetSums }>('/accounting/budget/say', { method: 'POST', body: JSON.stringify({ year, text }) }),
     undoBudget: (year: string, id: string) => call<{ budget: BkBudgetView }>(`/accounting/budget/changes/${encodeURIComponent(id)}?year=${year}`, { method: 'DELETE' }),
     decideBudget: (year: string) => call<{ budget: BkBudgetView }>('/accounting/budget/decide', { method: 'POST', body: JSON.stringify({ year }) }),
+    bankDocs: () => call<{ bank: BkBankView }>('/accounting/bank-docs'),
+    saveBankDocs: (input: Record<BkStoryPart, string>) => call<{ bank: BkBankView }>('/accounting/bank-docs', { method: 'PUT', body: JSON.stringify(input) }),
+    draftBankDocs: (request: string) => call<{ bank: BkBankView; dropped: number }>('/accounting/bank-docs/draft', { method: 'POST', body: JSON.stringify({ request }) }),
+    bankFile: (format: 'pdf' | 'xlsx') => saveExport('/v1/accounting/bank-docs/file', { format }, '銀行に出す資料'),
+    moves: () => call<{ moves: BkMoveView[]; choices: string[] }>('/accounting/moves'),
+    chooseMove: (title: string, start: string) => call<{ move: BkMoveView }>('/accounting/moves', { method: 'POST', body: JSON.stringify({ title, start }) }),
+    dropMove: (id: string) => call<{ title: string }>(`/accounting/moves/${encodeURIComponent(id)}`, { method: 'DELETE' }),
     repeats: () => call<{ repeats: BkRepeatView[] }>('/accounting/repeats'),
     addRepeat: (input: Record<string, unknown>) => call<{ repeat: BkRepeatView }>('/accounting/repeats', { method: 'POST', body: JSON.stringify(input) }),
     stopRepeat: (id: string) => call<{ ok: true }>(`/accounting/repeats/${encodeURIComponent(id)}`, { method: 'DELETE' }),

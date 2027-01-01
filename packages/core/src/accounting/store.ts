@@ -8,7 +8,7 @@
 import type { TaxPage, TaxPageStore } from './tax-pages.js';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
-import type { BkBudget, BkUnit, BkUnitMark, BkUnitRule, BkLoan, BkOpeningPart, BkPartyName, BkRepeat, BkSampleMark, BkDeadlineSaved, BkAccount, BkAdvice, BkAsset, BkBankAccount, BkClosingAnswers, BkCorpAnswers, BkCtAnswers, BkIncomeAnswers, BkIncomeFiled, BkSoleAnswers, BkFiler, BkBankRow, BkCsvLayout, BkEntry, BkLine, BkNote, BkOutlookSaved, BkPeriod, BkRule, BkShare, BkSource, BkTax, BkTaxRecord, BkTaxWork, BkVoucher } from '@m2office/shared';
+import type { BkBudget, BkMove, BkUnit, BkUnitMark, BkUnitRule, BkLoan, BkOpeningPart, BkPartyName, BkRepeat, BkSampleMark, BkDeadlineSaved, BkAccount, BkAdvice, BkAsset, BkBankAccount, BkClosingAnswers, BkCorpAnswers, BkCtAnswers, BkIncomeAnswers, BkIncomeFiled, BkSoleAnswers, BkFiler, BkBankRow, BkCsvLayout, BkEntry, BkLine, BkNote, BkOutlookSaved, BkPeriod, BkRule, BkShare, BkSource, BkTax, BkTaxRecord, BkTaxWork, BkVoucher } from '@m2office/shared';
 import { insertSampleBooks, type SampleBefore } from './sample-store.js';
 import { createPool } from '../repository/pool.js';
 import { incomeKeptUntil } from './returns/income-keep.js';
@@ -247,6 +247,10 @@ export interface AccountingStore extends TaxPageStore {
   decideBudget(tenantId: string, b: Pick<BkBudget, 'id' | 'yearTo' | 'rev'>, by: string, at: string): Promise<number | null>;
   /** 下書きを削除する。決めた予算は消せない */
   deleteBudget(tenantId: string, id: string): Promise<boolean>;
+  /** 選んだ打ち手（第58.31.10節）。選んだ順 */
+  listMoves(tenantId: string): Promise<BkMove[]>;
+  addMove(tenantId: string, m: BkMove): Promise<void>;
+  deleteMove(tenantId: string, id: string): Promise<boolean>;
   /** 期限に残したこと（第58.23.7節）と、知らせた段。日は残さない */
   listDeadlines(tenantId: string): Promise<StoredDeadline[]>;
   saveDeadline(tenantId: string, key: string, data: BkDeadlineSaved, by: string): Promise<void>;
@@ -292,7 +296,7 @@ const ENTRY_SELECT = `select e.id, e.no, to_char(e.entry_on, 'YYYY-MM-DD') as en
   from bk_entries e`;
 
 /** 確認待ち（第58.7節）: AI が決めた・分からない・手と始めの残高のほかで額の大きいもの。 */
-const needsReview = (e: Pick<BkEntry, 'decided' | 'source' | 'reviewedAt' | 'lines'>, large: number): boolean =>
+export const needsReview = (e: Pick<BkEntry, 'decided' | 'source' | 'reviewedAt' | 'lines'>, large: number): boolean =>
   !e.reviewedAt && (e.decided === 'ai' || e.decided === 'near' || e.decided === 'unknown' || ((e.source === 'bank' || e.source === 'voucher') && e.decided !== 'user' && e.lines.some((l) => l.amount >= large)));
 
 function where(q: EntryQuery, p: unknown[]): string {
@@ -851,6 +855,19 @@ export class PostgresAccountingStore implements AccountingStore {
     return (await this.q(tenantId, 'update bk_repeats set stopped_at = $3 where tenant_id = $1 and id = $2 and stopped_at is null returning id', [tenantId, id, at])).length > 0;
   }
 
+  async listMoves(tenantId: string): Promise<BkMove[]> {
+    return (await this.q<{ id: string; data: Omit<BkMove, 'id' | 'createdBy' | 'createdAt'>; by: string; at: Date }>(tenantId, 'select id, data, created_by as by, created_at as at from bk_moves where tenant_id = $1 order by created_at, id', [tenantId]))
+      .map((r) => ({ ...r.data, id: r.id, createdBy: r.by, createdAt: iso(r.at)! }));
+  }
+
+  async addMove(tenantId: string, { id, createdBy, createdAt, ...data }: BkMove): Promise<void> {
+    await this.q(tenantId, 'insert into bk_moves (tenant_id, id, data, created_by, created_at) values ($1, $2, $3, $4, $5)', [tenantId, id, JSON.stringify(data), createdBy, createdAt]);
+  }
+
+  async deleteMove(tenantId: string, id: string): Promise<boolean> {
+    return (await this.q(tenantId, 'delete from bk_moves where tenant_id = $1 and id = $2 returning id', [tenantId, id])).length > 0;
+  }
+
   async listPartyNames(tenantId: string): Promise<BkPartyName[]> {
     return this.q<BkPartyName & pg.QueryResultRow>(tenantId, 'select key, name_from as "from", name_to as "to" from bk_party_names where tenant_id = $1 order by key', [tenantId]);
   }
@@ -1015,7 +1032,7 @@ export interface MemoryBooks {
   events: BkEvent[]; advice: Map<string, BkAdvice>; notes: BkNote[]; state: BkState; lastNo: number;
   assets: BkAsset[]; shares?: BkShare[]; closings: Map<string, BkClosingAnswers>; filer: BkFiler | null; returns: Map<string, Partial<ReturnAnswers[ReturnKind]>>; returnReminded: Map<string, number>; outlooks: Map<string, { answers: Partial<BkOutlookSaved>; notified: string[] }>; tax: StoredTax[]; deadlines: Map<string, { data: Partial<BkDeadlineSaved>; notified: string[] }>;
   loans: BkLoan[]; cash: Map<string, unknown>; repeats: BkRepeat[]; partyNames: BkPartyName[]; openingParts: BkOpeningPart[];
-  units: BkUnit[]; unitMarks: BkUnitMark[]; unitRules: BkUnitRule[]; budgets: BkBudget[];
+  units: BkUnit[]; unitMarks: BkUnitMark[]; unitRules: BkUnitRule[]; budgets: BkBudget[]; moves: BkMove[];
 }
 
 /** テスト用の帳簿の置き場（メモリ）。締めた月を守る決まりも、データベースの引き金と同じに働く。 */
@@ -1043,7 +1060,7 @@ export class MemoryAccountingStore implements AccountingStore {
   private of(t: string): MemoryBooks {
     const b = this.all.get(t) ?? {
       accounts: [], entries: [], banks: [], files: [], rows: [], vouchers: [], rules: [], periods: [], events: [], advice: new Map(), notes: [],
-      state: { syncedAt: null, syncError: '', archivedAt: null, reminded: '', sample: null }, lastNo: 0, assets: [], closings: new Map(), filer: null, returns: new Map(), returnReminded: new Map(), outlooks: new Map(), tax: [], deadlines: new Map(), loans: [], cash: new Map(), repeats: [], partyNames: [], openingParts: [], units: [], unitMarks: [], unitRules: [], budgets: [],
+      state: { syncedAt: null, syncError: '', archivedAt: null, reminded: '', sample: null }, lastNo: 0, assets: [], closings: new Map(), filer: null, returns: new Map(), returnReminded: new Map(), outlooks: new Map(), tax: [], deadlines: new Map(), loans: [], cash: new Map(), repeats: [], partyNames: [], openingParts: [], units: [], unitMarks: [], unitRules: [], budgets: [], moves: [],
     };
     this.all.set(t, b);
     return b;
@@ -1224,6 +1241,9 @@ export class MemoryAccountingStore implements AccountingStore {
     m.set(key, structuredClone(after));
     return true;
   }
+  async listMoves(t: string) { return structuredClone(this.of(t).moves); }
+  async addMove(t: string, m: BkMove) { this.of(t).moves.push(structuredClone(m)); }
+  async deleteMove(t: string, id: string) { const b = this.of(t); const n = b.moves.length; b.moves = b.moves.filter((m) => m.id !== id); return b.moves.length < n; }
   async listRepeats(t: string) { return structuredClone(this.of(t).repeats); }
   async addRepeat(t: string, r: BkRepeat) { this.of(t).repeats.push(structuredClone(r)); }
   async stopRepeat(t: string, id: string, at: string) { const r = this.of(t).repeats.find((x) => x.id === id && !x.stoppedAt); if (r) r.stoppedAt = at; return !!r; }

@@ -61,7 +61,7 @@ alter table bk_entries add constraint bk_entries_source_check check (source in (
 alter table bk_entries drop constraint if exists bk_entries_decided_check;
 alter table bk_entries add constraint bk_entries_decided_check check (decided in ('record', 'near', 'rule', 'ai', 'user', 'unknown'));
 alter table bk_cash_plans drop constraint if exists bk_cash_plans_key_check;
-alter table bk_cash_plans add constraint bk_cash_plans_key_check check (key in ('line', 'plans', 'notice', 'late') or key ~ '^snap:[0-9]{4}-[0-9]{2}$');
+alter table bk_cash_plans add constraint bk_cash_plans_key_check check (key in ('line', 'plans', 'notice', 'late') or key ~ '^snap:[0-9]{4}-[0-9]{2}$') not valid;
 
 -- 見本の帳簿を消すときに、足した表も空にする（移行 314 の関数に 3 つの表を足したもの）
 create or replace function m2o_bk_sample_remove(p_tenant text) returns integer

@@ -181,6 +181,7 @@ const PROMPT = [
   '- ほかの会社や業種の平均とは比べない（出典のある数字が材料に無いため）',
   '- 税額と、税が減る額は、材料の「今年の見込み」にあるものだけを使う（プログラムが計算したもの）。ほかの税額は書かない。税が減ることを言うときは、手元のお金の増減も必ず添える。ほかの税の決まりは一般的な説明にとどめ、会社が国税庁のページか税務署の電話相談で確かめるとよいことを、1 つずつ短い文で taxQuestions に入れる',
   '- 材料に「予算」があれば、予算との差の大きいものを、わけと一緒に必ず「変わったこと」に入れる。「部門」があれば、利益の出ている部門とそうでない部門を見る。「共通」の費用は、どの部門のせいとも言わない',
+  '- 材料に「選んだ打ち手」があれば、見込みと実際の差を「変わったこと」で必ず伝える。ほかの理由でも動くので、打ち手のおかげ・打ち手のせいと言い切らない。同じ打ち手をもう一度勧めない',
   '- 税理士や会計士に頼むこと・聞くことは勧めない。会社が自分で終えられるように助ける',
   '- 数字の表を並べ直すだけの答えにしない。専門用語を使うときは、短い説明を添える',
   '- 「会社の事情」は経営者から聞いたことです。材料と合わせて読み、もう聞いたことは聞かない',
@@ -218,7 +219,7 @@ export function checkAdvice(answer: unknown, facts: BkFact[], shape: CostShape, 
     const more = effect ? numbersIn(effect) : [];
     const body = clean(a['body'], more);
     const title = clean(a['title'], more);
-    return body && title ? [{ title, body, good: clean(a['good'], more), risk: clean(a['risk'], more), effect, check: clean(a['check'], more) }] : [];
+    return body && title ? [{ title, body, good: clean(a['good'], more), risk: clean(a['risk'], more), effect, check: clean(a['check'], more), params: w }] : [];
   });
   const list = (v: unknown, n: number) => (Array.isArray(v) ? v : []).map((x) => clean(x)).filter(Boolean).slice(0, n);
   return { changes, actions, questions: list(o['questions'], 2), taxQuestions: list(o['taxQuestions'], 5), facts, dropped };

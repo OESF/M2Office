@@ -190,7 +190,7 @@ export async function buildSampleCompany(o: SampleOptions): Promise<SampleCompan
   const repo = {
     listUsers: async () => users, findUserById: async (_t: string, id: string) => users.find((u) => u.id === id) ?? null,
     getTenantSettings: async () => settings, saveTenantSettings: async (_t: string, k: keyof TenantSettings, v: never) => { settings = { ...settings, [k]: v }; },
-    listUserGroupIds: async () => [], getUserSettings: async () => DEFAULT_USER_SETTINGS, createNotification: async () => undefined, appendAudit: async () => undefined,
+    listUserGroupIds: async () => [], searchKnowledge: async () => ({ hits: [], rewrites: [] }), getUserSettings: async () => DEFAULT_USER_SETTINGS, createNotification: async () => undefined, appendAudit: async () => undefined,
     listUserCompartments: async (_t: string, id: string) => (id === userId ? [HR_COMPARTMENT] : []), listCompartments: async () => [], isCompartmentMember: async (_t: string, _c: string, id: string) => id === userId,
   } as unknown as Repository;
   const complete = async ({ messages }: { messages: { content: string }[] }) => {

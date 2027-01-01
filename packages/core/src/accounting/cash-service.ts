@@ -8,7 +8,7 @@
 
 import { randomUUID } from 'node:crypto';
 import {
-  BK_CASH_LIMITS, BK_LIMITS, BK_OUTLOOK_LIMITS, bkCashLead, bkFiscalYear, bkMonthEnd, bkNamed, bkShiftMonth,
+  BK_BANK_LIMITS, BK_CASH_LIMITS, BK_LIMITS, BK_OUTLOOK_LIMITS, bkCashLead, bkFiscalYear, bkMonthEnd, bkNamed, bkShiftMonth,
   type BkCashTried, type BkCashTry, type BkCashView, type BkLoan, type BkLoanReading, type BkLoanView, type BkPlan,
 } from '@m2office/shared';
 import { completeJson } from '../expenses/json.js';
@@ -344,6 +344,12 @@ export class AccountingCash {
     const loan = 'error' in c ? null : (await this.deps.store.listLoans(c.tenantId)).find((l) => l.id === id);
     const bytes = loan && await this.deps.files.get(who.tenantId, accountingLoanKey(id));
     return loan && bytes ? { bytes, kind: loan.kind } : null;
+  }
+
+  /** 銀行に出す資料の、先の月の予定（第58.31.10節）。 */
+  async outlookOf(c: ClosingBooks): Promise<{ view: BkCashView; input: CashInput; asOf: string }> {
+    const { view, input, plan } = await this.make(c, BK_BANK_LIMITS.ahead);
+    return { view, input, asOf: plan.asOf };
   }
 
   /** 経営の相談の材料（第58.8.1節）。見積もれなければ空。 */

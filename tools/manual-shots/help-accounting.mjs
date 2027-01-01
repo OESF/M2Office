@@ -8,7 +8,7 @@
  *   SHOTS_URL で画面のアドレスを変えられる（既定 http://a.localhost:3104。`WEB_HTTPS=false WEB_PORT=3104 npm run dev -w packages/web`）
  */
 
-import { lateCompany, sampleCompany, unitCompany } from './accounting-sample.mjs';
+import { bankCompany, lateCompany, sampleCompany, unitCompany } from './accounting-sample.mjs';
 import { ACCOUNT_KIN, ADVICE, LATER_PARTS, ONLY_ANSWER, REPAIR, SLIP, ask, keep, openStep, part, pickList, type, wait } from './accounting-steps.mjs';
 import { GUTTER, marks, takeHelpShots } from './help.mjs';
 import { mount } from './shots.mjs';
@@ -61,6 +61,10 @@ await scene(async () => { const c = await unitCompany(false); return { answer: c
 await scene(async () => { const c = await unitCompany(true); return { answer: c.answer(), now: c.clock.now }; }, [
   ['acc-units', office('books'), bare, wait(500), "click('部門')", wait(900), "document.querySelectorAll('.bk-table tbody tr').forEach((x, i) => { if (i > 10) x.remove(); })", marks([[1, 'th', '共通', 'top'], [2, 'th', '利益', 'left'], [3, 'summary', '部門の決まっていない']])],
   ['acc-budget-compare', office('advice'), bare, wait(1800), only('予算'), marks([[1, '.bk-cash-lead'], [2, '.bk-budget table'], [3, 'th', '着地の見込み', 'top'], [4, 'h4', '2026 年 10 月に'], [5, 'summary', '部門ごと']])],
+]);
+await scene(async () => { const c = await bankCompany(); return { answer: c.answer(), now: c.clock.now }; }, [
+  ['acc-bank', office('advice'), bare, wait(1500), "click('開く', '.bk-bank button')", wait(1200), only('銀行に出す資料'), marks([[1, 'input[aria-label="借りたいお金と使いみち"]'], [2, '.bk-bank textarea'], [3, 'th', '借りたときの月末の残り'], [4, 'h4', '入らないもの'], [5, 'button', 'PDF で取り出す', 'top']])],
+  ['acc-moves', office('advice'), bare, wait(1500), only('選んだ打ち手'), marks([[1, 'th', '選んだとき', 'top'], [2, 'th', '見込み', 'top'], [3, 'th', '2026 年 8 月〜', 'top'], [4, 'button', '削除', 'after']])],
 ]);
 await scene(company('april'), [
   ['acc-closing', office('closing'), bare, marks([[1, 'button', '台帳に入れる', 'top'], [2, 'button', '仕訳を入れる'], [3, 'button', '該当なし', 'after'], [4, '.bk-step', '棚卸'], [5, 'button', '決算の書類', 'left']])],

@@ -9,7 +9,7 @@ import JSZip from 'jszip';
 import { PDFDocument, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
 import {
   ACCOUNTING_BETA_MARK, ACCOUNTING_BETA_NOTE, BK_ACTION_LABELS, BK_DECIDED_LABELS, BK_DEP_LABELS, BK_LIMITS, BK_SECTION_LABELS, BK_SOURCE_LABELS, bkEntryNumber, bkIsBalance, bkIsDebit,
-  type BkAccount, type BkAsset, type BkBudget, type BkUnit, type BkUnitMark, type BkUnitResult, type BkUnitRule, type BkBankAccount, type BkBankRow, type BkBreakdown, type BkOpeningPart, type BkPartyName, type BkRepeat, type BkClosingAnswers, type BkClosingView, type BkCorpAnswers, type BkCtAnswers, type BkFiler, type BkEntry, type BkExportFormat, type BkLine, type BkLoan, type BkMonthResult, type BkOutlookSaved, type BkDeadlineSaved, type BkTaxRecord, type BkPeriod, type BkRule, type BkStatementLine, type BkStatements, type BkTrial, type BkVoucher,
+  type BkAccount, type BkAsset, type BkBudget, type BkMove, type BkUnit, type BkUnitMark, type BkUnitResult, type BkUnitRule, type BkBankAccount, type BkBankRow, type BkBreakdown, type BkOpeningPart, type BkPartyName, type BkRepeat, type BkClosingAnswers, type BkClosingView, type BkCorpAnswers, type BkCtAnswers, type BkFiler, type BkEntry, type BkExportFormat, type BkLine, type BkLoan, type BkMonthResult, type BkOutlookSaved, type BkDeadlineSaved, type BkTaxRecord, type BkPeriod, type BkRule, type BkStatementLine, type BkStatements, type BkTrial, type BkVoucher,
 } from '@m2office/shared';
 import { encodeShiftJis } from '../expenses/export.js';
 import { renderDocx } from '../files/docx.js';
@@ -65,14 +65,14 @@ export interface ExportInput {
   loans?: { loan: BkLoan; file: Uint8Array | null }[];
   cash?: Record<string, unknown>;
   /** 毎月の仕訳・相手の名前のまとめ・始めの残高の内訳（第58.31.7節・第58.31.8節） */
-  more?: { repeats: BkRepeat[]; names: BkPartyName[]; openingParts: BkOpeningPart[]; units: BkUnit[]; unitMarks: BkUnitMark[]; unitRules: BkUnitRule[]; budgets: BkBudget[] };
+  more?: { repeats: BkRepeat[]; names: BkPartyName[]; openingParts: BkOpeningPart[]; units: BkUnit[]; unitMarks: BkUnitMark[]; unitRules: BkUnitRule[]; budgets: BkBudget[]; moves: BkMove[] };
   returns?: { consumption: { to: string; answers: Partial<BkCtAnswers> }[]; corporate: { to: string; answers: Partial<BkCorpAnswers> }[] };
   now: Date;
 }
 
 type Out = { name: string; mime: string; bytes: Uint8Array; notes: string[] };
 type Row = (string | number)[];
-const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+export const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const csvCell = (v: string | number): string => { const s = String(v); return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
 const toCsv = (rows: Row[]): string => rows.map((r) => `${r.map(csvCell).join(',')}\r\n`).join('');
 const jst = (at: string | null): string => (at ? new Date(Date.parse(at) + 9 * 3_600_000).toISOString().slice(0, 19).replace('T', ' ') : '');
@@ -184,13 +184,13 @@ function journalRows(entries: BkEntry[], accounts: BkAccount[], files: Map<strin
 const breakdownRows = (list: BkBreakdown[]): Row[] => list.flatMap((b) => [
   ...[...b.rows, ...(b.rest ? [b.rest] : [])].map((r): Row => [b.name, r.name, r.opening, r.debit, r.credit, r.closing]), [b.name, '合計', b.total.opening, b.total.debit, b.total.credit, b.total.closing] as Row]);
 
-const TRIAL_COLUMNS = ['区分', '科目', '前からの残高', '借方', '貸方', '終わりの残高'];
-const trialRows = (t: BkTrial): Row[] => [...t.rows.map((r): Row => [BK_SECTION_LABELS[r.section], r.name, r.opening, r.debit, r.credit, r.closing]), ['', '合計', '', t.debit, t.credit, ''], ['', '期間の利益（決算の前）', '', '', '', t.profit]];
+export const TRIAL_COLUMNS = ['区分', '科目', '前からの残高', '借方', '貸方', '終わりの残高'];
+export const trialRows = (t: BkTrial): Row[] => [...t.rows.map((r): Row => [BK_SECTION_LABELS[r.section], r.name, r.opening, r.debit, r.credit, r.closing]), ['', '合計', '', t.debit, t.credit, ''], ['', '期間の利益（決算の前）', '', '', '', t.profit]];
 
 /** 月の推移の行（画面と PDF と Excel で同じ並びにする）。 */
 export const RESULT_LINES: [keyof BkMonthResult, string][] = [['sales', '売上高'], ['cogs', '売上原価'], ['gross', '粗利'], ['sga', '販売費と管理費'], ['operating', '営業の利益'], ['ordinary', '経常の利益'], ['profit', '利益（決算の前）'],
   ['cash', '月末の現金と預金'], ['receivable', '月末の売掛'], ['payable', '月末の買掛と未払']];
-const resultRows = (list: BkMonthResult[]): Row[] => RESULT_LINES.map(([k, label], i) => [label, ...list.map((r) => r[k] as number), i < 7 ? list.reduce((n, r) => n + (r[k] as number), 0) : '']);
+export const resultRows = (list: BkMonthResult[]): Row[] => RESULT_LINES.map(([k, label], i) => [label, ...list.map((r) => r[k] as number), i < 7 ? list.reduce((n, r) => n + (r[k] as number), 0) : '']);
 
 /** 部門ごとの損益の行。 */
 const unitRows = (r: BkUnitResult): Row[] => [
@@ -262,6 +262,13 @@ export class TablePdf {
     }
   }
 
+  /** 文の見出しを描く。ページの終わりに見出しだけが残らないよう、2 行分の場所を取る。 */
+  head(title: string, sub: string, label: string): void {
+    if (this.y < 84) this.start(title, sub);
+    this.put(label, 36, 11, this.bold);
+    this.y -= 19;
+  }
+
   /** 文を、幅で折り返して描く。 */
   text(title: string, sub: string, lines: string[], size = 9): void {
     for (const l of lines) {
@@ -269,10 +276,12 @@ export class TablePdf {
       do {
         let n = rest.length;
         while (n > 1 && this.font.widthOfTextAtSize(rest.slice(0, n), size) > this.size[0] - 72) n -= 1;
+        // 句読点と閉じる括弧は、行の初めに置かない（余白に 2 文字まで出す）
+        for (let k = 0; k < 2 && n < rest.length && '、。，．）」』】％%'.includes(rest[n]!); k++) n += 1;
         if (this.y < 48) this.start(title, sub);
         if (n > 0) this.put(rest.slice(0, n), 36, size, this.font);
         this.y -= size + 7;
-        rest = rest.slice(n);
+        rest = rest.slice(n).trimStart();
       } while (rest);
     }
   }
@@ -295,16 +304,38 @@ export class TablePdf {
   }
 }
 
-/** 試算表と月の推移の PDF。 */
-export async function trialPdf(i: Pick<ExportInput, 'books' | 'from' | 'to' | 'results' | 'company' | 'closed' | 'now'>): Promise<Uint8Array> {
+/** 表を描く PDF。書体は 1 つで約 1.5 MB あるので、いくつもの書類を続けるときも 1 回だけ埋め込む。 */
+export interface PdfKit {
+  pdf: PDFDocument;
+  /** 新しい書類を始める。`size` は紙の大きさ、`foot` は足の注記 */
+  table: (size: [number, number], foot: string) => TablePdf;
+}
+
+/** 空の PDF を開く。 */
+export async function openPdf(): Promise<PdfKit> {
   const pdf = await PDFDocument.create();
   const { font, fit } = await embedJapaneseFonts(pdf);
   const { font: bold } = await embedJapaneseFonts(pdf, 'bold');
+  return { pdf, table: (size, foot) => new TablePdf(pdf, font, bold, fit, size, foot) };
+}
+
+/** 試算表と月の推移の材料。 */
+type TrialInput = Pick<ExportInput, 'books' | 'from' | 'to' | 'results' | 'company' | 'closed' | 'now'>;
+
+/** 試算表と月の推移の PDF。 */
+export async function trialPdf(i: TrialInput): Promise<Uint8Array> {
+  const kit = await openPdf();
+  drawTrial(kit, i);
+  return kit.pdf.save();
+}
+
+/** 試算表と月の推移を描く。 */
+export function drawTrial(kit: PdfKit, i: TrialInput): void {
   const num = (n: number) => (n === 0 ? '' : n < 0 ? `△${Math.abs(n).toLocaleString('ja-JP')}` : n.toLocaleString('ja-JP'));
   const foot = `決算の前の数字です（減価償却と税金の計算が入っていないことがあります）。${isExcluded(i.books.settings) ? '税抜' : '税込'}で記帳。${jst(i.now.toISOString()).slice(0, 10)} に M2Office で作成`;
   const period = `${i.company ? `${i.company}　` : ''}${monthText(i.from)} から ${monthText(i.to)}${i.closed ? '' : '（まだ締めていない月を含みます）'}　単位: 円`;
   const t = trialBalance(i.books, i.from, i.to, true);
-  const tall = new TablePdf(pdf, font, bold, fit, [595, 842], foot);
+  const tall = kit.table([595, 842], foot);
   tall.start('試算表', period);
   const rows = t.rows.flatMap((r, n): { cells: string[]; strong?: boolean; band?: boolean }[] => [
     ...(n === 0 || t.rows[n - 1]!.section !== r.section ? [{ cells: [`${bkIsBalance(r.section) ? '貸借対照表' : '損益計算書'}・${BK_SECTION_LABELS[r.section]}（${bkIsDebit(r.section) ? '借方' : '貸方'}の科目）`], strong: true }] : []),
@@ -313,29 +344,32 @@ export async function trialPdf(i: Pick<ExportInput, 'books' | 'from' | 'to' | 'r
   tall.table('試算表', period, ['科目', '前からの残高', '借方', '貸方', '終わりの残高'], [...rows, { cells: ['合計', '', num(t.debit), num(t.credit), ''], strong: true, band: true }, { cells: ['期間の利益（決算の前）', '', '', '', num(t.profit)], strong: true, band: true }], [203, 80, 80, 80, 80], 1);
   for (let n = 0; n < i.results.length; n += 12) {
     const list = i.results.slice(n, n + 12);
-    const side = new TablePdf(pdf, font, bold, fit, [842, 595], foot);
+    const side = kit.table([842, 595], foot);
     side.start('月の推移', period);
     const w = Math.min(90, (770 - 100) / (list.length + 1));
     side.table('月の推移', period, ['', ...list.map((r) => `${Number(r.month.slice(5))} 月${r.closed ? '' : '*'}`), '合計'],
       resultRows(list).map((r, k) => ({ cells: r.map((c) => (typeof c === 'number' ? num(c) : c)), strong: ['粗利', '営業の利益', '利益（決算の前）'].includes(String(r[0])), band: k === 7 })), [100, ...Array<number>(list.length + 1).fill(w)], 1, 7.5);
   }
-  return pdf.save();
 }
 
 /** 決算書の行を、表の行にする（字下げは全角の空白）。 */
-const statementRows = (list: BkStatementLine[]): Row[] => list.map((l) => [`${'　'.repeat(l.level)}${l.label}`, l.amount ?? '']);
-const EQUITY_COLUMNS = ['', '始めの残高', '当期純利益', 'そのほかの動き', '終わりの残高'];
+export const statementRows = (list: BkStatementLine[]): Row[] => list.map((l) => [`${'　'.repeat(l.level)}${l.label}`, l.amount ?? '']);
+export const EQUITY_COLUMNS = ['', '始めの残高', '当期純利益', 'そのほかの動き', '終わりの残高'];
 
 /** 決算書の PDF（貸借対照表・損益計算書・株主資本等変動計算書・キャッシュフロー計算書）。`more` の表を、その後に続ける。 */
 export async function statementsPdf(s: BkStatements, excluded: boolean, now: Date, more: DocTable[] = []): Promise<Uint8Array> {
-  const pdf = await PDFDocument.create();
-  const { font, fit } = await embedJapaneseFonts(pdf);
-  const { font: bold } = await embedJapaneseFonts(pdf, 'bold');
+  const kit = await openPdf();
+  drawStatements(kit, s, excluded, now, more);
+  return kit.pdf.save();
+}
+
+/** 決算書を描く。 */
+export function drawStatements(kit: PdfKit, s: BkStatements, excluded: boolean, now: Date, more: DocTable[] = []): void {
   const num = (n: number | null) => (n === null ? '' : n < 0 ? `△${Math.abs(n).toLocaleString('ja-JP')}` : n.toLocaleString('ja-JP'));
   const state = s.locked ? '' : s.closed ? '（年度を閉じる前）' : '（締める前の月を含みます）';
   const foot = `${s.locked ? '' : '年度を閉じる前の数字です。'}${excluded ? '税抜' : '税込'}で記帳。${[...s.problems, ...s.notes].map((p) => `${p}。`).join('')}${jst(now.toISOString()).slice(0, 10)} に M2Office で作成`;
   const period = `${s.company ? `${s.company}　` : ''}${monthText(s.from)} から ${monthText(s.to)}${state}　単位: 円`;
-  const doc = new TablePdf(pdf, font, bold, fit, [595, 842], foot);
+  const doc = kit.table([595, 842], foot);
   const rows = (list: BkStatementLine[]) => list.map((l) => ({ cells: [`${'　'.repeat(l.level)}${l.label}`, num(l.amount)], strong: l.strong, band: l.strong && l.level === 0 && l.amount !== null }));
   const page = (title: string, sub: string, head: string[], body: Parameters<TablePdf['table']>[3], widths: number[]) => { doc.start(title, sub); doc.table(title, sub, head, body, widths, 1, 9); };
   const at = `${s.company ? `${s.company}　` : ''}${monthText(s.to)}末${state}　単位: 円`;
@@ -349,7 +383,6 @@ export async function statementsPdf(s: BkStatements, excluded: boolean, now: Dat
     if (t.head.length > 0 && t.rows.length > 0) { doc.table(t.title, t.sub, t.head, t.rows, t.widths, t.left, 7.5); doc.text(t.title, t.sub, [''], 4); }
     doc.text(t.title, t.sub, t.notes ?? [], 9);
   }
-  return pdf.save();
 }
 
 /** 「見直しておくこと」の文。 */
@@ -466,7 +499,7 @@ export async function buildExport(i: ExportInput): Promise<Out | { error: string
   zip.file('年度の見込み.json', JSON.stringify(i.outlooks ?? [], null, 2));
   zip.file('お金の予定.json', JSON.stringify(i.cash ?? {}, null, 2));
   if (i.more) { zip.file('毎月の仕訳.json', JSON.stringify(i.more.repeats, null, 2)); zip.file('相手の名前のまとめ.json', JSON.stringify(i.more.names, null, 2)); zip.file('始めの残高の内訳.json', JSON.stringify(i.more.openingParts, null, 2));
-    zip.file('部門.json', JSON.stringify({ units: i.more.units, rules: i.more.unitRules, marks: i.more.unitMarks }, null, 2)); zip.file('予算.json', JSON.stringify(i.more.budgets, null, 2)); }
+    zip.file('部門.json', JSON.stringify({ units: i.more.units, rules: i.more.unitRules, marks: i.more.unitMarks }, null, 2)); zip.file('予算.json', JSON.stringify(i.more.budgets, null, 2)); zip.file('選んだ打ち手.json', JSON.stringify(i.more.moves, null, 2)); }
   for (const [n, { loan, file }] of (i.loans ?? []).entries()) {
     const head = `借入/${String(n + 1).padStart(2, '0')}_${loan.lender.replace(/[\\/:*?"<>|\s]/g, '_')}`;
     zip.file(`${head}.csv`, await renderSheet('返済の予定', ['返す日', '元金', '利息', '残り'], loan.rows.map((r) => [r.on, r.principal, r.interest, r.balance ?? '']), 'csv'));

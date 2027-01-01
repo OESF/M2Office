@@ -4318,6 +4318,8 @@ button.rcs-col { cursor: pointer; }
 .bk-unit .exp-bar label { display: inline-flex; align-items: center; gap: calc(8px * var(--space-scale)); }
 .bk-unit-row { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .bk-cash { display: flex; flex-direction: column; gap: calc(10px * var(--space-scale)); min-width: 0; }
+.bk-bank .field { margin: 0; }
+.bk-bank .field textarea { min-height: 0; }
 .bk-cash h4 { margin: calc(10px * var(--space-scale)) 0 calc(4px * var(--space-scale)); }
 .bk-cash .bk-cash-lead { margin: 0; color: var(--ink); font-size: calc(16px * var(--font-scale)); overflow-wrap: anywhere; }
 .bk-cash .bk-cash-lead.is-alert { color: var(--danger); }

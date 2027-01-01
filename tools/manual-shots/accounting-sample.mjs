@@ -89,3 +89,22 @@ export async function unitCompany(decided) {
   if (decided) ok(await c.service.budget.decide(c.me));
   return c;
 }
+
+/** 見本の会社（12 月）に、銀行に出す資料の下書きと、8 月から始めた打ち手を足す。「銀行に出す資料」「選んだ打ち手」の図に使う。 */
+export async function bankCompany() {
+  const c = await sampleCompany('december');
+  const ok = (r) => { if ('error' in r) throw new Error(r.error); return r; };
+  const request = '2027 年 4 月に 300 万円を 5 年、年 1.8% で借りて、店の改装に使いたい';
+  c.ai.answers.push(
+    ['新しく借りたいお金', { borrowing: true, amount: 3_000_000, month: '2027-04', years: 5, rate: 1.8 }],
+    ['会社の説明を下書き', { business: '当社は、文具と雑貨の店です。近くの会社に事務用品をまとめて納める仕事もしています。', use: '店の改装に使います。', repay: '毎月の営業の利益から返します。毎月返す元金は 50,000 円です。' }],
+  );
+  const action = { title: '値段を少し見直す', body: 'よく売れる商品の値段を 3% 上げます。', good: '', risk: '', effect: '', check: '上げた商品の売れた数が、前の月から減っていないかを見ます。', params: { pricePct: 3, volumePct: 0, variablePct: 0, hireYen: 0, fixedYen: 0, onceYen: 0 } };
+  await c.store.saveAdvice(c.me.tenantId, { month: '2026-10', closed: true, question: '', changes: [], actions: [action], questions: [], taxQuestions: [], facts: [], dropped: 0, madeAt: '2026-11-05T00:00:00Z' });
+  const { id } = ok(await c.service.moves.choose(c.me, { title: action.title })).move;
+  const move = (await c.store.listMoves(c.me.tenantId))[0];
+  await c.store.deleteMove(c.me.tenantId, id);
+  await c.store.addMove(c.me.tenantId, { ...move, start: '2026-08' });
+  ok(await c.service.bank.draft(c.me, { request }));
+  return c;
+}

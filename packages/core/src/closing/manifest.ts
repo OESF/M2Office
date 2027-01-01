@@ -302,6 +302,7 @@ export const EXPORT_SHEETS: readonly ExportSheet[] = [
   books('bk_unit_marks', '仕訳に付けた部門'),
   books('bk_unit_rules', '部門の覚え'),
   books('bk_budgets', '予算'),
+  books('bk_moves', '選んだ打ち手'),
   books('bk_filers', '申告の会社の情報'),
   books('bk_deadlines', '申告と届出の期限'),
   books('bk_advice', '経営の相談'),
