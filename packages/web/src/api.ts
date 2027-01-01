@@ -968,6 +968,8 @@ export interface InventoryMoveRequest {
   locationId?: string;
   toLocationId?: string;
   lot?: string;
+  /** バーコードから読んだロットか（出庫。第29.25.2節）。 */
+  lotScanned?: boolean;
   expiresOn?: string;
   reason?: string;
   /** 出庫の用途（第29.9.1節）。省けば品目の既定。 */
@@ -1000,11 +1002,15 @@ export interface InventoryRegisterCreate {
 }
 
 /** 入出庫の記録の結果。 */
+/** 先に使うはずで残っているロット（第29.25.2節）。 */
+export interface InventoryNearerLot { locationId: string; lotId: string; lot: string; expiresOn: string | null; opened: boolean; qty: number }
+
 export interface InventoryMoveResult {
   ok: true;
   moves: InventoryMove[];
   item: InventoryItemView;
   warnings: string[];
+  nearer?: InventoryNearerLot;
 }
 
 /** 見張りの結果の 1 行（仕様書 第29.14節）。 */
@@ -1020,7 +1026,7 @@ export interface InventoryForecastRow {
   leadDays: number;
   low: boolean;
   runningOut: boolean;
-  expiring: { lot: string | null; expiresOn: string; qty: number; days: number }[];
+  expiring: { lot: string | null; expiresOn: string; qty: number; days: number; /** 後から期限の来るロットが先に使われている（第29.25.2節） */ newerFirst?: boolean }[];
   proposal: {
     qty: number; packs: number | null; supplierId: string | null; supplierName: string | null;
     method: InventorySupplier['method'] | null; contact: string | null; reason: string;

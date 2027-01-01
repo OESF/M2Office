@@ -7,11 +7,13 @@
 
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { INVENTORY_ITEM_KINDS, inventoryPurposeLabel, type InventoryItemKind, type InventoryCountRow, type InventoryCountView, type InventoryItemView, type InventoryLocation, type InventoryOutPurpose } from '@m2office/shared';
-import { api, describeError, type InventoryDetail, type InventoryList, type InventoryRegisterResult, type InventorySlipResult, type Me } from './api.js';
+import { api, describeError, type InventoryDetail, type InventoryList, type InventoryMoveResult, type InventoryNearerLot, type InventoryRegisterResult, type InventorySlipResult, type Me } from './api.js';
 import { InventoryPhoto } from './InventoryPhoto.js';
 import { canOpen, openedBreakdown, openedExpired, openedUntil } from './inventory-opened.js';
 import { Scanner } from './Scanner.js';
 import { OutDoneLine, PurposeChips, purposeOf, type OutDone } from './inventory-out.js';
+import { addRead, recordOrder, setTotal, totalOf, type ReadLot } from './inventory-lots.js';
+import { NearerFix } from './inventory-nearer.js';
 import { YahooCredit } from './yahoo-credit.js';
 
 type Mode = 'home' | 'in' | 'out' | 'count' | 'find' | 'register';
@@ -394,17 +396,21 @@ function DraftCard({ draft, busy, onDecide, onSkip }: {
 /**
  * 入庫・出庫: 読む → 数を合わせる → 記録する。記録したらすぐ次を読める。
  *
- * 出庫は用途を選べ（既定はその品目で前に選んだ用途）、続けて別の品目を読むと前の品目をその数と用途で記録する（第29.9.1節）。
+ * 出庫は用途を選べる（既定はその品目で前に選んだ用途。第29.9.1節）。続けて別の品目を読むと選び直す（記録するのは「決定」を押したときだけ）。
+ * ロットの違う同じ品目を続けて読んだら、ロットごとに数えて記録する（第29.25.2節）。
  */
 function MoveFlow({ kind, list, shelf, onShelf, onRecorded }: {
   kind: 'in' | 'out'; list: InventoryList; shelf: InventoryLocation | null; onShelf: (l: InventoryLocation) => void; onRecorded: () => void;
 }) {
   const [item, setItem] = useState<InventoryItemView | null>(null);
-  const [lot, setLot] = useState<{ lot?: string; expiresOn?: string }>({});
-  const [qty, setQty] = useState(1);
+  // 読んだロットごとの数（ロットの無い品目は 1 行だけ。第29.25.2節）
+  const [lots, setLots] = useState<ReadLot[]>([{ qty: 1 }]);
+  const qty = totalOf(lots);
+  const lot = lots[0] ?? { qty: 0 };
   const [pack, setPack] = useState(false);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<OutDone | null>(null);
+  const [nearer, setNearer] = useState<{ itemId: string; unit: string; lot: InventoryNearerLot } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [purpose, setPurpose] = useState<InventoryOutPurpose>('internal');
   const canPack = list.settings.features.units && !!item?.packUnit && !!item?.packSize;
@@ -429,37 +435,52 @@ function MoveFlow({ kind, list, shelf, onShelf, onRecorded }: {
   };
 
   const pick = (i: InventoryItemView, r: Looked | null) => {
-    // 同じ品目を続けて読んだら 1 つ足す
-    if (item?.id === i.id) { setQty((n) => n + 1); return; }
+    const read = r ? { ...(r.parsed.lot ? { lot: r.parsed.lot } : {}), ...(r.parsed.expiresOn ? { expiresOn: r.parsed.expiresOn } : {}) } : {};
+    // 同じ品目を続けて読んだら 1 つ足す（違うロットなら、ロットを分けて数える）
+    if (item?.id === i.id) { setLots((cur) => addRead(cur, read)); return; }
     // 別の品目を選んだら選び直す（前の品目は記録しない。記録するのは「記録する」を押したときだけ。2026-10-20 に三浦さんが求めた）
     setItem(i);
-    setQty(1);
+    setLots(addRead([], read));
     setPack(false);
     setPurpose(purposeOf(i));
     setError(null);
-    setLot(r ? { ...(r.parsed.lot ? { lot: r.parsed.lot } : {}), ...(r.parsed.expiresOn ? { expiresOn: r.parsed.expiresOn } : {}) } : {});
   };
   const record = async () => {
     if (!item || qty <= 0) return;
     setBusy(true);
     setError(null);
+    setNearer(null);
+    const results: InventoryMoveResult[] = [];
+    const rest = recordOrder(lots);
     try {
-      const r = await api.inventory.move({
-        kind, itemId: item.id, qty, unit: pack && canPack ? 'pack' : 'unit',
-        ...(shelf ? { locationId: shelf.id } : {}), ...(kind === 'in' ? lot : { purpose }),
-      });
+      while (rest.length > 0) {
+        const { qty: n, ...read } = rest[0]!;
+        results.push(await api.inventory.move({
+          kind, itemId: item.id, qty: n, unit: pack && canPack ? 'pack' : 'unit',
+          ...(shelf ? { locationId: shelf.id } : {}),
+          // 出庫でも、手に取った物のロットから減らす（第29.25.2節）
+          ...(kind === 'in' ? read : { purpose, ...(read.lot ? { lot: read.lot, lotScanned: true } : {}) }),
+        }));
+        rest.shift();
+      }
+      const r = results.at(-1)!;
+      const moves = results.flatMap((x) => x.moves);
       const how = kind === 'in' ? '入庫' : `出庫（${inventoryPurposeLabel(purpose)}）`;
       // 自動で開けたら、そのことを添える（第29.8.1節）
-      const opened = r.moves.filter((m) => m.kind === 'open' && m.delta > 0).length;
+      const opened = moves.filter((m) => m.kind === 'open' && m.delta > 0).length;
       const openedText = opened ? `（${opened} ${item.packUnit && item.packSize ? item.packUnit : item.unit}開封しました）` : '';
       setDone({
-        text: [`${item.name} を ${pack && canPack ? `${qty} ${item.packUnit}` : `${qty} ${item.unit}`} ${how}しました${openedText}。使える数は ${qtyText(r.item, r.item.available)}`, ...r.warnings].join('。'),
-        moveId: r.moves[0]?.id ?? null,
+        text: [`${item.name} を ${pack && canPack ? `${qty} ${item.packUnit}` : `${qty} ${item.unit}`} ${how}しました${openedText}。使える数は ${qtyText(r.item, r.item.available)}`, ...new Set(results.flatMap((x) => x.warnings))].join('。'),
+        moveId: results[0]!.moves[0]?.id ?? null,
+        ...(results.length > 1 ? { moreIds: results.slice(1).flatMap((x) => x.moves[0]?.id ?? []) } : {}),
       });
+      setNearer(r.nearer ? { itemId: item.id, unit: item.unit, lot: r.nearer } : null);
       setItem(null);
       onRecorded();
     } catch (e) {
       setError(describeError(e, '記録できませんでした'));
+      // ロットを分けた途中で止まったら、記録できた分は欄から外す（もう一度押しても二重に記録しない）
+      if (results.length > 0) { setLots(rest); onRecorded(); }
     } finally {
       setBusy(false);
     }
@@ -469,8 +490,9 @@ function MoveFlow({ kind, list, shelf, onShelf, onRecorded }: {
   const undo = async () => {
     if (!done?.moveId) return;
     try {
-      await api.inventory.undo(done.moveId);
+      for (const id of [done.moveId, ...(done.moreIds ?? [])]) await api.inventory.undo(id);
       setDone({ text: '取り消しました', moveId: null });
+      setNearer(null);
       onRecorded();
     } catch (e) {
       setError(describeError(e, '取り消せませんでした'));
@@ -504,11 +526,14 @@ function MoveFlow({ kind, list, shelf, onShelf, onRecorded }: {
       {item && (
         <div className="m-card">
           <div className="m-name">{item.name}</div>
-          <div className="m-sub">使える数 {qtyText(item, item.available)}{lot.lot ? `・ロット ${lot.lot}` : ''}{lot.expiresOn ? `・期限 ${lot.expiresOn}` : ''}</div>
+          <div className="m-sub">使える数 {qtyText(item, item.available)}{lots.length === 1 && lot.lot ? `・ロット ${lot.lot}` : ''}{lots.length === 1 && lot.expiresOn ? `・期限 ${lot.expiresOn}` : ''}</div>
+          {lots.length > 1 && lots.map((l) => (
+            <div key={l.lot ?? ''} className="m-sub">{l.lot ? `ロット ${l.lot}` : 'ロットなし'}{l.expiresOn ? `・期限 ${l.expiresOn}` : ''}: {l.qty}</div>
+          ))}
           {openedBreakdown(item) && <div className="m-sub">{openedBreakdown(item)}</div>}
           {/* 期限の切れたものは使わない。使う前にその場で知らせる（第29.8.1節） */}
           {kind === 'out' && item.expired > 0 && <p className="m-note error">期限切れ {qtyText(item, item.expired)}があります（使いません）。捨てたら用途を「廃棄」にして記録してください</p>}
-          <QtyStepper value={qty} onChange={setQty} unit={pack && canPack ? item.packUnit : item.unit} />
+          <QtyStepper value={qty} onChange={(n) => setLots((cur) => setTotal(cur, n))} unit={pack && canPack ? item.packUnit : item.unit} />
           {canPack && (
             <div className="segmented m-units">
               <button className={!pack ? 'on' : ''} onClick={() => setPack(false)}>{item.unit}</button>
@@ -520,7 +545,9 @@ function MoveFlow({ kind, list, shelf, onShelf, onRecorded }: {
         </div>
       )}
       {error && <p className="m-note error">{error}</p>}
-      {done && <OutDoneLine done={done} onUndo={() => void undo()} className="m-done" />}
+      {done && <OutDoneLine done={done} onUndo={() => void undo()} className="m-done">
+        {nearer && <NearerFix itemId={nearer.itemId} unit={nearer.unit} nearer={nearer.lot} onDone={(text) => { setNearer(null); setDone({ text, moveId: null }); onRecorded(); }} />}
+      </OutDoneLine>}
     </div>
   );
 }

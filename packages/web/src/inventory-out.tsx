@@ -5,6 +5,7 @@
  * パソコンの在庫の画面（一覧の行の「出庫」・品目の詳細）とスマホの出庫で使う。
  */
 
+import type { ReactNode } from 'react';
 import { INVENTORY_OUT_PURPOSES, defaultOutPurpose, type InventoryItemView, type InventoryOutPurpose } from '@m2office/shared';
 
 /** 品目の用途の既定（API が返した既定。無ければ区分から）。 */
@@ -30,14 +31,17 @@ export interface OutDone {
   text: string;
   /** 取り消す記録（一緒に足した記録はまとめて戻る）。取り消したら `null`。 */
   moveId: string | null;
+  /** ロットを分けて記録したときの、ほかの記録（「取り消す」で一緒に戻す）。 */
+  moreIds?: string[];
 }
 
-/** 記録した結果の行と「取り消す」（その日のうちの取り消し。第29.9節）。 */
-export function OutDoneLine({ done, onUndo, className = 'small muted' }: { done: OutDone; onUndo: () => void; className?: string }) {
+/** 記録した結果の行と「取り消す」（その日のうちの取り消し。第29.9節）。`children` は横に足すボタン（「数を直す」）。 */
+export function OutDoneLine({ done, onUndo, className = 'small muted', children }: { done: OutDone; onUndo: () => void; className?: string; children?: ReactNode }) {
   return (
     <p className={className} role="status">
       {done.text}
       {done.moveId && <> <button type="button" className="link" onClick={onUndo}>取り消す</button></>}
+      {children ? <> {children}</> : null}
     </p>
   );
 }

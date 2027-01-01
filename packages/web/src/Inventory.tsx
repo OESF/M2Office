@@ -14,7 +14,7 @@ import { createPortal } from 'react-dom';
 import { discontinuedText, INVENTORY_ITEM_KINDS, INVENTORY_TAX_CATEGORIES, inventoryCostValue, inventoryKindLabel, inventoryMargin, inventoryPurposeLabel, inventorySaleValue, type InventoryDiscontinued, type InventoryItem, type InventoryOutPurpose, type InventoryItemKind, type InventoryItemView, type InventoryLocation, type InventoryMove, type InventoryMoveKind, type InventorySupplier, type InventoryTaxCategory, type InventoryTaxReview } from '@m2office/shared';
 import { InventoryPhoto } from './InventoryPhoto.js';
 import { canOpen, fromLocalInput, lifeDraftOf, lifeHoursOf, openedBreakdown, openedExpired, openedUntil, toLocalInput } from './inventory-opened.js';
-import { api, describeError, type InventoryDetail, type InventoryList } from './api.js';
+import { api, describeError, type InventoryDetail, type InventoryList, type InventoryNearerLot } from './api.js';
 import { Stocktake } from './Stocktake.js';
 import { Scanner } from './Scanner.js';
 import { BookingsPanel, OrderPanel, SlipResultPanel, SuppliersPanel } from './InventoryOrders.js';
@@ -25,6 +25,7 @@ import { MarketPanel, MarketSection } from './InventoryMarket.js';
 import { InventorySummary, isOut, needsOrder, type SummaryFilter } from './InventorySummary.js';
 import type { InventorySlipResult } from './api.js';
 import { OutDoneLine, PurposeChips, purposeOf, type OutDone } from './inventory-out.js';
+import { NearerFix } from './inventory-nearer.js';
 import { YahooCredit } from './yahoo-credit.js';
 import { BackButton } from './back-button.js';
 
@@ -800,6 +801,7 @@ function ItemView({ id, onBack, userId, initialMessage = null, onDeleted }: {
   const [list, setList] = useState<InventoryList | null>(null);
   const [suppliers, setSuppliers] = useState<InventorySupplier[]>([]);
   const [message, setMessage] = useState<string | null>(initialMessage);
+  const [nearer, setNearer] = useState<InventoryNearerLot | null>(null);
 
   const load = useCallback(() => {
     Promise.all([api.inventory.get(id), api.inventory.list(), api.inventory.suppliers()])
@@ -859,7 +861,12 @@ function ItemView({ id, onBack, userId, initialMessage = null, onDeleted }: {
           <Marks item={item} />
         </div>
       </div>
-      {message && <p className="small muted" role="status">{message}</p>}
+      {message && (
+        <p className="small muted" role="status">
+          {message}
+          {nearer && <> <NearerFix itemId={item.id} unit={item.unit} nearer={nearer} onDone={(text) => { setNearer(null); setMessage(text); load(); }} /></>}
+        </p>
+      )}
       {item.discontinued && (
         <div className="card inv-discontinued">
           <strong>メーカーの終売</strong>
@@ -872,7 +879,7 @@ function ItemView({ id, onBack, userId, initialMessage = null, onDeleted }: {
       )}
       {item.status === 'active' && (
         <MoveForm item={item} locations={list.locations} features={list.settings.features}
-          onDone={(text) => { setMessage(text); load(); }} />
+          onDone={(text, left) => { setMessage(text); setNearer(left ?? null); load(); }} />
       )}
       {canOpen(item, list.settings.features.lots) && detail.stock.some((s) => !s.openedAt && s.qty > 0) && (
         <div className="row">
@@ -942,7 +949,8 @@ function MoveForm({ item, locations, features, onDone }: {
   item: InventoryItemView;
   locations: InventoryLocation[];
   features: InventoryList['settings']['features'];
-  onDone: (text: string) => void;
+  /** `nearer` は、先に使うはずで残っているロット（第29.25.2節）。 */
+  onDone: (text: string, nearer?: InventoryNearerLot) => void;
 }) {
   // いちばん多い出庫を、数 1 で選んでおく（第29.9.1節）
   const [kind, setKind] = useState<InventoryMoveKind>('out');
@@ -979,7 +987,7 @@ function MoveForm({ item, locations, features, onDone }: {
       setExpiresOn('');
       setReason('');
       setMemo(false);
-      onDone([`${KIND_LABELS[kind]}${kind === 'out' ? `（${inventoryPurposeLabel(purpose)}）` : ''}を記録しました。使える数は ${qtyText(r.item, r.item.available)} です`, ...r.warnings].join('。'));
+      onDone([`${KIND_LABELS[kind]}${kind === 'out' ? `（${inventoryPurposeLabel(purpose)}）` : ''}を記録しました。使える数は ${qtyText(r.item, r.item.available)} です`, ...r.warnings].join('。'), r.nearer);
     } catch (e) {
       setError(describeError(e, '記録できませんでした'));
     } finally {

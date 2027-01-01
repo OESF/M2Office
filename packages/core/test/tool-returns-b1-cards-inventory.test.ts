@@ -23,7 +23,7 @@ import type { ResearchProvider } from '../src/research/provider.js';
 /** 担当の道具（第54.4.4節の B1 のうち、名刺・在庫・契約・会員）。 */
 const NAMES = [
   'contacts.search', 'contacts.get', 'contacts.changes', 'card.read',
-  'inventory.search', 'inventory.history', 'inventory.orders', 'inventory.forecast', 'inventory.market', 'inventory.check_market', 'inventory.read_slip',
+  'inventory.search', 'inventory.history', 'inventory.orders', 'inventory.forecast', 'inventory.use_order', 'inventory.market', 'inventory.check_market', 'inventory.read_slip',
   'contracts.find', 'members.find',
 ];
 const TOOLS = new Map<string, Tool>([...CARD_TOOLS, ...INVENTORY_TOOLS, ...CONTRACT_TOOLS, ...MEMBER_TOOLS].map((t) => [t.name, t]));
@@ -233,6 +233,7 @@ test('在庫の読む道具: 行えたときの結果が約束に合い、記録
   const allHistory = await call('inventory.history', { kind: 'out' }, s.ctx);
   assert.ok(allHistory['moves'].length > 0);
 
+  ok(await call('inventory.use_order', {}, s.ctx), 'inventory.use_order');
   const orders = await call('inventory.orders', {}, s.ctx);
   ok(orders, 'inventory.orders');
   assert.equal(orders['orders'].length, 1);
@@ -288,7 +289,7 @@ test('在庫の読む道具: 行えなかったとき（切った会社・見つ
   assert.equal((await call('inventory.market', {}, s.ctx))['available'], false);
   assert.equal((await call('inventory.check_market', { query: 'ハンドクリーム' }, s.ctx))['available'], false);
   s.turnOff();
-  for (const name of ['inventory.search', 'inventory.history', 'inventory.orders', 'inventory.forecast', 'inventory.market', 'inventory.check_market', 'inventory.read_slip']) {
+  for (const name of ['inventory.search', 'inventory.history', 'inventory.orders', 'inventory.forecast', 'inventory.use_order', 'inventory.market', 'inventory.check_market', 'inventory.read_slip']) {
     const r = await call(name, { query: 'ハンドクリーム', fileId: 'img' }, s.ctx);
     assert.equal(r['available'], false, `${name} は在庫管理を切った会社では行えない`);
   }

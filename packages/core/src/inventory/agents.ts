@@ -243,7 +243,7 @@ export const INVENTORY_PACKAGE: ExtensionPackage = {
     publisher: { name: 'M2Office', verified: true },
     platform_schema: '>=1 <2',
     permissions: {
-      tools: ['inventory.search', 'inventory.history', 'inventory.move', 'inventory.forecast', 'inventory.read_slip', 'inventory.receive_slip', 'inventory.reserve', 'inventory.mark_discontinued', 'inventory.orders', 'inventory.record_order', 'gmail.send'],
+      tools: ['inventory.search', 'inventory.history', 'inventory.move', 'inventory.forecast', 'inventory.use_order', 'inventory.read_slip', 'inventory.receive_slip', 'inventory.reserve', 'inventory.mark_discontinued', 'inventory.orders', 'inventory.record_order', 'gmail.send'],
       // 発注のメール（承認のあとに送る）があるため、社外への送信まで
       max_risk_level: 'external-send',
     },

@@ -10,7 +10,7 @@ import type { Tool, ToolContext } from '../tools/registry.js';
 import type { LlmProvider } from '../llm/provider.js';
 import { loadFile } from '../files/service.js';
 import { MIME, type FileKind } from '../files/formats.js';
-import { formatQty, MOVE_KIND_LABELS, toDate, type InventoryService } from './service.js';
+import { formatQty, MOVE_KIND_LABELS, placeName, toDate, type InventoryService } from './service.js';
 import { readSlip } from './slip.js';
 import { toInstant, type InventoryBookings } from './bookings.js';
 import { inventoryItemPath, proposalLine } from './watch.js';
@@ -96,7 +96,6 @@ const ORDER_RETURN = rObj({
   }, '品目 1 行'), '発注した品目'),
 }, '発注 1 件');
 
-const placeName = (l: InventoryLocation | undefined) => (l ? (l.shelf ? `${l.warehouse} ${l.shelf}` : l.warehouse) : '不明な場所');
 
 /** 名前・コード・バーコードから品目を決める。1 つに決まらなければ候補を返す。 */
 async function resolveItem(service: InventoryService, tenantId: string, query: string): Promise<{ item: InventoryItemView } | { candidates: InventoryItemView[] }> {
@@ -465,6 +464,7 @@ export const inventoryForecast: Tool = {
           expiresOn: rStr('使用期限（YYYY-MM-DD）'),
           qty: qtyText('数'),
           days: rNum('期限までの日数（切れていれば負）'),
+          newerFirst: opt(rBool('後から期限の来るロットが先に使われているか（そのときだけ true）')),
         }, 'ロット 1 つ'), '使用期限の近いロット'),
         proposal: rObj({
           text: rStr('発注の案の 1 行', { nullable: true }),
@@ -497,7 +497,7 @@ export const inventoryForecast: Tool = {
         ...(r.weekdayNote ? { weekday: r.weekdayNote } : {}),
         ...(r.onOrder ? { onOrder: formatQty(r, r.onOrder), onOrderDue: r.onOrderDue ?? null } : {}),
         ...(r.discontinued ? { discontinued: discontinuedText(r.discontinued) } : {}),
-        expiring: r.expiring.map((e) => ({ lot: e.lot, expiresOn: e.expiresOn, qty: formatQty(r, e.qty), days: e.days })),
+        expiring: r.expiring.map((e) => ({ lot: e.lot, expiresOn: e.expiresOn, qty: formatQty(r, e.qty), days: e.days, ...(e.newerFirst ? { newerFirst: true } : {}) })),
         proposal: r.proposal ? {
           text: proposalLine(r), qty: r.proposal.qty, packs: r.proposal.packs, unit: r.unit, packUnit: r.packUnit,
           supplier: r.proposal.supplierName, method: r.proposal.method, contact: r.proposal.contact, reason: r.proposal.reason,
@@ -861,6 +861,46 @@ function orderView(o: InventoryOrder) {
 }
 
 /**
+ * 使う順（使用期限の近いロットから）が守れているかを答える（第29.25.2節）。
+ *
+ * @remarks 危険度 `read`。推論を使わず記録から決まる。**だれが使ったかは返さない**（ADR-0241）
+ */
+export const inventoryUseOrder: Tool = {
+  name: 'inventory.use_order',
+  risk: 'read',
+  activityLabel: '使う順を確かめています',
+  helpText: '使用期限の近いロットを残して、後から入った分を先に使っている品目が無いかを調べます。見るだけです',
+  description: '「古いほうから使えてる？」「期限の順に使っている？」に答える。直近 4 週に、後から期限の来るロットが先に使われ、まだ残っているロットを、使用期限の近い順に返す。空なら守れている',
+  args: { properties: {} },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: {
+    properties: {
+      lots: rArr(rObj({
+        itemId: rStr('品目の ID'),
+        name: rStr('品名', { label: true }),
+        path: rStr('品目の画面の場所'),
+        place: rStr('残っている場所'),
+        lot: rStr('残っているロット'),
+        expiresOn: rStr('使用期限（YYYY-MM-DD）', { nullable: true }),
+        qty: qtyText('残っている数'),
+      }, 'ロット 1 つ'), '先に使うはずで残っているロット（30 件まで）'),
+      ...common('count', 'untrusted', 'note'),
+    },
+  },
+  async invoke(_args, ctx) {
+    const inv = await inventoryOf(ctx);
+    if (!inv) return UNAVAILABLE;
+    if (!(await inv.service.settings(ctx.tenantId)).features.lots) return { available: false, reason: 'この会社の在庫管理は、ロットと使用期限を使っていません' };
+    const rows = await inv.service.useOrder(ctx.tenantId);
+    return {
+      available: true, untrusted: true, count: rows.length,
+      lots: rows.slice(0, 30).map((r) => ({ itemId: r.item.id, name: r.item.name, path: inventoryItemPath(r.item.id), place: r.place, lot: r.lot, expiresOn: r.expiresOn, qty: formatQty(r.item, r.qty) })),
+      ...(rows.length === 0 ? { note: '直近 4 週は、使用期限の近いロットから使っています' } : {}),
+    };
+  },
+};
+
+/**
  * 発注の記録を答える（第29.14.4節）。入荷待ち・届いていない発注・品目の発注。
  *
  * @remarks 危険度 `read`
@@ -946,4 +986,4 @@ export const inventoryRecordOrder: Tool = {
   },
 };
 
-export const INVENTORY_TOOLS: Tool[] = [inventorySearch, inventoryHistory, inventoryMove, inventoryForecast, inventoryReadSlip, inventoryReceiveSlip, inventoryReserve, inventoryMarket, inventoryCheckMarket, inventoryMarkDiscontinued, inventoryOrders, inventoryRecordOrder];
+export const INVENTORY_TOOLS: Tool[] = [inventoryUseOrder, inventorySearch, inventoryHistory, inventoryMove, inventoryForecast, inventoryReadSlip, inventoryReceiveSlip, inventoryReserve, inventoryMarket, inventoryCheckMarket, inventoryMarkDiscontinued, inventoryOrders, inventoryRecordOrder];

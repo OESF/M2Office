@@ -214,6 +214,16 @@ export interface InventoryStore {
   saveItem(tenantId: string, item: ItemRecord, userId: string, at: string): Promise<void>;
   /** 期間（`since` 以上 `until` 未満）の品目ごとの使用の合計（使う単位。取り消しを差し引く。予約で使った分と廃棄は除く。需要の予測。第29.14節・第29.14.2節）。 */
   usageByItem(tenantId: string, since: string, until: string): Promise<Map<string, number>>;
+  /**
+   * 使う順を追い越されたロット（第29.25.2節）。`since` からの出庫で、もっと後に期限の来るロットが同じ倉庫で先に使われ、まだ残っているもの。
+   *
+   * @remarks 廃棄・移動・調整・取り消した記録は数えない。そのロットがその倉庫に入る前の出庫も数えない
+   */
+  overtakenLots(tenantId: string, since: string): Promise<{ itemId: string; locationId: string; lotId: string }[]>;
+  /** `since` からの出庫の記録の数（取り消した記録と取り消しの記録は数えない）。 */
+  countOuts(tenantId: string, since: string): Promise<number>;
+  /** `since` から在庫を記録した人（外部のアプリは `app:` で始まる）。 */
+  recorders(tenantId: string, since: string): Promise<string[]>;
   /** 品目の週ごと（月曜はじまり。日本時間）の使用（`since` から。第29.14.1節）。使った週だけを返す。 */
   weeklyUsage(tenantId: string, itemId: string, since: string): Promise<InventoryWeeklyUsage[]>;
   /** 需要の予測を書く（第29.14節）。`null` なら消す。品目のほかの項目と更新の時刻は変えない。`weekdays` は曜日の重み（第29.14.3節）。 */
@@ -542,6 +552,44 @@ export class PostgresInventoryStore implements InventoryStore {
          from inventory_moves where tenant_id = $1 and item_id = $2 and kind = 'out' and (purpose is distinct from 'disposal' or lot_id in (select id from inventory_lots where opened_at is not null)) and created_at >= $3 group by 1 order by 1`,
       [tenantId, itemId, since]);
     return rows.map((r) => ({ week: r.week, qty: Math.max(0, Number(r.used) || 0) }));
+  }
+
+  async overtakenLots(tenantId: string, since: string): Promise<{ itemId: string; locationId: string; lotId: string }[]> {
+    const rows = await this.q<{ item_id: string; location_id: string; lot_id: string }>(tenantId,
+      // 記録の多い店でも 1 度の集計で済むように、ロットごとの「最後に出た時」と「その倉庫に初めて入った時」を先にまとめる
+      `with outs as (
+         select m.item_id, m.lot_id, f.warehouse, max(m.created_at) as last_at
+           from inventory_moves m join inventory_locations f on f.id = m.from_location_id
+          where m.tenant_id = $1 and m.created_at >= $2 and m.kind in ('out', 'open') and m.delta < 0 and m.purpose is distinct from 'disposal'
+            and m.lot_id is not null and m.reversal_of is null
+            and not exists (select 1 from inventory_moves r where r.tenant_id = $1 and r.created_at >= $2 and r.reversal_of = m.id)
+          group by m.item_id, m.lot_id, f.warehouse
+       ), came as (
+         select i.lot_id, t.warehouse, min(i.created_at) as first_at
+           from inventory_moves i join inventory_locations t on t.id = i.to_location_id
+          where i.tenant_id = $1 and i.item_id in (select item_id from outs) and i.lot_id is not null
+          group by i.lot_id, t.warehouse
+       )
+       select s.item_id, s.location_id, s.lot_id
+         from inventory_stock s
+         join inventory_lots l on l.id = s.lot_id and l.opened_at is null and l.expires_on is not null
+         join inventory_locations p on p.id = s.location_id
+         join came c on c.lot_id = l.id and c.warehouse = p.warehouse
+        where s.tenant_id = $1 and s.qty > 0 and exists (
+          select 1 from outs o join inventory_lots u on u.id = o.lot_id and u.opened_at is null
+           where o.item_id = s.item_id and o.warehouse = p.warehouse and u.expires_on > l.expires_on and o.last_at > c.first_at)`, [tenantId, since]);
+    return rows.map((r) => ({ itemId: r.item_id, locationId: r.location_id, lotId: r.lot_id }));
+  }
+
+  async countOuts(tenantId: string, since: string): Promise<number> {
+    const rows = await this.q<{ n: number }>(tenantId,
+      `select count(*)::int as n from inventory_moves m where m.tenant_id = $1 and m.kind = 'out' and m.created_at >= $2 and m.reversal_of is null
+          and not exists (select 1 from inventory_moves r where r.tenant_id = $1 and r.created_at >= $2 and r.reversal_of = m.id)`, [tenantId, since]);
+    return rows[0]?.n ?? 0;
+  }
+
+  async recorders(tenantId: string, since: string): Promise<string[]> {
+    return (await this.q<{ created_by: string }>(tenantId, 'select distinct created_by from inventory_moves where tenant_id = $1 and created_at >= $2', [tenantId, since])).map((r) => r.created_by);
   }
 
   async usageByItem(tenantId: string, since: string, until: string): Promise<Map<string, number>> {
@@ -1216,6 +1264,32 @@ export class MemoryInventoryStore implements InventoryStore {
       out.set(week, (out.get(week) ?? 0) - m.delta);
     }
     return [...out].sort(([a], [b]) => a.localeCompare(b)).map(([week, qty]) => ({ week, qty: Math.max(0, qty) }));
+  }
+
+  async overtakenLots(tenantId: string, since: string): Promise<{ itemId: string; locationId: string; lotId: string }[]> {
+    const mine = this.moves.filter((m) => m.tenantId === tenantId);
+    const reversed = new Set(mine.map((m) => m.reversalOf).filter(Boolean));
+    const warehouse = (id: string | null) => (id ? this.locations.get(id)?.warehouse : undefined);
+    return (await this.listStock(tenantId)).filter((s) => {
+      if (s.qty <= 0 || !s.lotId || s.openedAt || !s.expiresOn) return false;
+      const at = warehouse(s.locationId);
+      const came = mine.filter((i) => i.lotId === s.lotId && i.toLocationId && warehouse(i.toLocationId) === at).map((i) => i.createdAt).sort()[0];
+      return !!came && mine.some((m) => {
+        const u = m.lotId ? this.lots.get(m.lotId) : undefined;
+        return m.itemId === s.itemId && (m.kind === 'out' || m.kind === 'open') && m.delta < 0 && m.purpose !== 'disposal' && m.createdAt >= since && !m.reversalOf && !reversed.has(m.id)
+          && !!u && !u.openedAt && !!u.expiresOn && u.expiresOn > s.expiresOn! && warehouse(m.fromLocationId) === at && came < m.createdAt;
+      });
+    }).map((s) => ({ itemId: s.itemId, locationId: s.locationId, lotId: s.lotId! }));
+  }
+
+  async countOuts(tenantId: string, since: string): Promise<number> {
+    const mine = this.moves.filter((m) => m.tenantId === tenantId);
+    const reversed = new Set(mine.map((m) => m.reversalOf).filter(Boolean));
+    return mine.filter((m) => m.kind === 'out' && m.createdAt >= since && !m.reversalOf && !reversed.has(m.id)).length;
+  }
+
+  async recorders(tenantId: string, since: string): Promise<string[]> {
+    return [...new Set(this.moves.filter((m) => m.tenantId === tenantId && m.createdAt >= since).map((m) => m.createdBy))];
   }
 
   async usageByItem(tenantId: string, since: string, until: string): Promise<Map<string, number>> {

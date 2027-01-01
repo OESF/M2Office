@@ -3965,6 +3965,15 @@ console.log('\n■ 60. 在庫管理（内蔵の拡張。第29章、ADR-0045）')
     const used = await call('a', '/v1/inventory/moves', { method: 'POST', body: JSON.stringify({ kind: 'out', itemId, qty: 7, reason: '販売' }) }, 'member');
     const lots = (used.body?.moves ?? []).map((m) => `${m.lot}:${m.delta}`).join(',');
     used.status === 201 && lots === 'EARLY:-5,LATE:-2' ? ok('使用は、使用期限の近いロットから減らす') : ng('減らす順が違う', lots);
+    // 読んだロットから減らし、期限の近いロットが残っていれば本人に伝える（第29.25.2節）。確かめたら取り消して、数を戻す
+    const near = await call('a', '/v1/inventory/moves', { method: 'POST', body: JSON.stringify({ kind: 'in', itemId, qty: 2, locationId: shelfA?.id, lot: 'EARLY', expiresOn: '2099-01-31' }) }, 'member');
+    const scanned = await call('a', '/v1/inventory/moves', { method: 'POST', body: JSON.stringify({ kind: 'out', itemId, qty: 1, lot: 'LATE', lotScanned: true }) }, 'member');
+    scanned.status === 201 && scanned.body.moves?.[0]?.lot === 'LATE' && scanned.body.nearer?.lot === 'EARLY' && (scanned.body.warnings ?? []).some((w) => w.includes('期限の近いロット EARLY'))
+      ? ok('読んだロットから減らし、期限の近いロットが残っていれば本人に伝える') : ng('使う順の知らせが違う', JSON.stringify(scanned.body));
+    const unread = await call('a', '/v1/inventory/moves', { method: 'POST', body: JSON.stringify({ kind: 'out', itemId, qty: 1, lot: 'UNKNOWN', lotScanned: true }) }, 'member');
+    unread.status === 201 && unread.body.moves?.[0]?.lot === 'EARLY' && (unread.body.warnings ?? []).some((w) => w.includes('帳簿にありません'))
+      ? ok('読んだロットが帳簿に無ければ、期限の近いロットから減らして伝える') : ng('帳簿に無いロットの扱いが違う', JSON.stringify(unread.body));
+    for (const r of [unread, scanned, near]) await call('a', `/v1/inventory/moves/${r.body?.moves?.[0]?.id}/undo`, { method: 'POST' }, 'member');
     const moved = await call('a', '/v1/inventory/moves', { method: 'POST', body: JSON.stringify({ kind: 'transfer', itemId, qty: 3, locationId: shelfA?.id, toLocationId: shelfB?.id }) }, 'member');
     const { body: detail } = await call('a', `/v1/inventory/items/${itemId}`, {}, 'member');
     const at = (loc) => (detail.stock ?? []).filter((s) => s.locationId === loc).reduce((a, s) => a + s.qty, 0);

@@ -80,7 +80,7 @@ export class InventoryWatch {
     const users = (await repo.listUsers(tenantId)).filter((u) => u.status === 'active');
     const inScope = async (userId: string) => canUseAgent(settings.access, INVENTORY_EXTENSION_ID, userId, await repo.listUserGroupIds(tenantId, userId));
     const since = new Date(Date.now() - RECENT_DAYS * 86_400_000).toISOString();
-    const recent = new Set((await this.deps.service.history(tenantId, { since, limit: 2000 })).map((m) => m.createdBy));
+    const recent = new Set(await this.deps.service.recorders(tenantId, since));
     const active = users.filter((u) => recent.has(u.id));
     const chosen: string[] = [];
     for (const u of active) if (await inScope(u.id)) chosen.push(u.id);
@@ -157,7 +157,7 @@ export class InventoryWatch {
       .filter((e) => (e.opened ? e.days === 0 || e.days === 1 : (EXPIRY_NOTICE_DAYS as readonly number[]).includes(e.days) || e.days === 0))
       .map((e) => e.opened
         ? `${nameLink(r)}（開封品${e.lot ? ` ${e.lot}` : ''}）: ${qty(r, e.qty)}が${e.days === 0 ? '今日' : '明日'} ${at(e.expiresAt)} に期限`
-        : `${nameLink(r)}${e.lot ? `（ロット ${e.lot}）` : ''}: ${qty(r, e.qty)}が${e.days === 0 ? '今日' : ` ${e.days} 日後`}に期限`));
+        : `${nameLink(r)}${e.lot ? `（ロット ${e.lot}）` : ''}: ${qty(r, e.qty)}が${e.days === 0 ? '今日' : ` ${e.days} 日後`}に期限${e.newerFirst ? '（後から入った分を先に使っています）' : ''}`));
     // 税率が変わる 30 日前・7 日前・当日に、税込の販売価格の見直しを知らせる（第15.1.1.2節）
     const review = await this.deps.service.taxReview(tenantId, dateIn('Asia/Tokyo', now));
     const reviewDays = review ? Math.round((Date.parse(review.on) - Date.parse(dateIn('Asia/Tokyo', now))) / 86_400_000) : null;

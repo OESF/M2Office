@@ -3314,6 +3314,13 @@ td.num > button.link ~ button.link { margin-left: calc(8px * var(--space-scale))
 .m-secondary { min-height: 56px; font-size: 18px; }
 .m-tertiary { display: block; width: 100%; min-height: 52px; margin-top: 10px; font-size: 17px; border-radius: 14px; border: 1px solid var(--line); background: none; color: var(--muted); cursor: pointer; }
 .m-done button.link { display: inline-flex; align-items: center; min-height: 44px; padding: 0 14px; margin-left: 6px; border: 1px solid var(--accent); border-radius: 10px; text-decoration: none; }
+/* 出庫の結果の横の「数を直す」（第29.25.2節） */
+.nearer-link { color: var(--accent); text-decoration: underline; }
+.nearer-fix { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.nearer-fix input { width: 80px; }
+.m-done .nearer-fix { display: flex; margin-top: 8px; }
+.m-done .nearer-fix input { min-height: 44px; font-size: 18px; }
+.m-done .nearer-fix button.link { margin-left: 0; }
 .m-picker .scanner .row input { min-height: 52px; font-size: 18px; }
 
 /* メニューに戻るボタン（言葉つき・枠つき。左上で押しやすい大きさ） */

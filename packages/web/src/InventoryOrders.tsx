@@ -145,7 +145,7 @@ export function OrderPanel({ onOpenItem }: { onOpenItem: (id: string) => void })
           <ul className="plain">
             {expiring.flatMap((r) => r.expiring.map((e) => (
               <li key={`${r.itemId}:${e.lot ?? ''}`} className={e.days < 0 ? 'danger' : ''}>
-                {r.name}{e.lot ? `（${e.lot}）` : ''}: {amount(r, e.qty)}・{e.days < 0 ? `${-e.days} 日前に期限切れ` : e.days === 0 ? '今日が期限' : `あと ${e.days} 日（${e.expiresOn}）`}
+                {r.name}{e.lot ? `（${e.lot}）` : ''}: {amount(r, e.qty)}・{e.days < 0 ? `${-e.days} 日前に期限切れ` : e.days === 0 ? '今日が期限' : `あと ${e.days} 日（${e.expiresOn}）`}{e.newerFirst ? '・後から入った分を先に使っています' : ''}
               </li>
             )))}
           </ul>

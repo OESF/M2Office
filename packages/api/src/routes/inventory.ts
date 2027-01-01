@@ -440,7 +440,10 @@ export function inventoryRoute(deps: AppDeps) {
     return c.json({ ok: true });
   });
 
-  /** 入出庫を記録する（第29.9節）。 */
+  /**
+   * 入出庫を記録する（第29.9節）。`lotScanned` はバーコードから読んだロット（出庫。第29.25.2節）。
+   * 答えの `nearer` は、先に使うはずで残っているロット（文は `warnings` にも入る）。
+   */
   app.post('/moves', async (c) => {
     const { tenant, user } = c.get('ctx');
     const b = await c.req.json().catch(() => ({})) as Record<string, unknown>;
@@ -451,7 +454,7 @@ export function inventoryRoute(deps: AppDeps) {
       unit: b['unit'] === 'pack' ? 'pack' : 'unit',
       ...(str(b['locationId']) ? { locationId: str(b['locationId'])! } : {}),
       ...(str(b['toLocationId']) ? { toLocationId: str(b['toLocationId'])! } : {}),
-      ...(str(b['lot']) ? { lot: str(b['lot'])! } : {}),
+      ...(str(b['lot']) ? { lot: str(b['lot'])!, ...(b['lotScanned'] === true ? { lotScanned: true } : {}) } : {}),
       ...(str(b['expiresOn']) ? { expiresOn: str(b['expiresOn'])! } : {}),
       ...(str(b['reason']) ? { reason: str(b['reason'])! } : {}),
       // 出庫の用途（第29.9.1節）。省けばその品目の既定

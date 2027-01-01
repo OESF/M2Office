@@ -78,11 +78,12 @@ export type PlanStep =
  * @param nowIso いまの日時
  * @param opts.locationId 場所を決めていればその場所だけ
  * @param opts.lotId ロットを選んでいれば、開封品はそのロットから開けたものだけ、開けるのもそのロットだけ
+ * @param opts.preferLotId バーコードで読んだロット（第29.25.2節）。そのロット（開封品も）を使いきってから、ほかを使う順で使う
  * @returns 割り当ての歩みと、割り当てられなかった残り
  */
 export function planOpenedOut(
   rows: (PlanStock & { parentLotId?: string | null })[], qty: number, packQty: number, nowIso: string,
-  opts: { locationId?: string | null; lotId?: string | null } = {},
+  opts: { locationId?: string | null; lotId?: string | null; preferLotId?: string | null } = {},
 ): { steps: PlanStep[]; left: number } {
   const r3 = (n: number) => Math.round(n * 1000) / 1000;
   const pool = rows
@@ -94,24 +95,28 @@ export function planOpenedOut(
     .sort((a, b) => (a.expiresOn ?? '9999').localeCompare(b.expiresOn ?? '9999'));
   const steps: PlanStep[] = [];
   let left = r3(qty);
-  for (const o of opened) {
-    if (left <= 0) break;
-    const take = r3(Math.min(o.qty, left));
-    steps.push({ type: 'take', locationId: o.locationId, lotId: o.lotId, qty: take });
-    left = r3(left - take);
-  }
   let ref = 0;
-  for (const s of sealed) {
-    while (left > 0 && s.qty > 0) {
-      const move = r3(Math.min(packQty, s.qty));
-      steps.push({ type: 'open', locationId: s.locationId, fromLotId: s.lotId, fromLot: s.lot, fromExpiresOn: s.expiresOn, qty: move, ref });
-      s.qty = r3(s.qty - move);
-      const take = r3(Math.min(move, left));
-      steps.push({ type: 'take', locationId: s.locationId, lotId: null, qty: take, openedRef: ref });
+  const read = (s: { lotId: string | null; parentLotId?: string | null }) => !!opts.preferLotId && (s.lotId === opts.preferLotId || s.parentLotId === opts.preferLotId);
+  // 読んだロットがあれば、そのロットの開封品と未開封を先に、ほかを後に
+  for (const mine of opts.preferLotId ? [true, false] : [false]) {
+    for (const o of opened.filter((s) => read(s) === mine)) {
+      if (left <= 0) break;
+      const take = r3(Math.min(o.qty, left));
+      steps.push({ type: 'take', locationId: o.locationId, lotId: o.lotId, qty: take });
       left = r3(left - take);
-      ref += 1;
     }
-    if (left <= 0) break;
+    for (const s of sealed.filter((x) => read(x) === mine)) {
+      while (left > 0 && s.qty > 0) {
+        const move = r3(Math.min(packQty, s.qty));
+        steps.push({ type: 'open', locationId: s.locationId, fromLotId: s.lotId, fromLot: s.lot, fromExpiresOn: s.expiresOn, qty: move, ref });
+        s.qty = r3(s.qty - move);
+        const take = r3(Math.min(move, left));
+        steps.push({ type: 'take', locationId: s.locationId, lotId: null, qty: take, openedRef: ref });
+        left = r3(left - take);
+        ref += 1;
+      }
+      if (left <= 0) break;
+    }
   }
   return { steps, left };
 }

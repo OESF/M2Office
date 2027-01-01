@@ -19,7 +19,7 @@ export const BUILDER_TOOL_CATALOG: readonly string[] = [
   'slides.template', 'sheet.read', 'file.compare', 'meet.transcript', 'forms.responses',
   // 読む（段 B1。業務の記録。その業務を使っていない会社では「行えなかった」を返す。仕様書 第54.4.4節）
   'contacts.search', 'contacts.get', 'contacts.changes', 'card.read',
-  'inventory.search', 'inventory.history', 'inventory.orders', 'inventory.forecast', 'inventory.market', 'inventory.check_market', 'inventory.read_slip',
+  'inventory.search', 'inventory.history', 'inventory.orders', 'inventory.forecast', 'inventory.use_order', 'inventory.market', 'inventory.check_market', 'inventory.read_slip',
   'inquiries.list', 'inquiries.review', 'inquiries.faq', 'contracts.find', 'members.find',
   'sales.documents', 'sales.orders', 'quote.search', 'library.search', 'library.read', 'subsidies.find', 'subsidies.search',
   'announcements.list', 'announcements.closures', 'print.find',

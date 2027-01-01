@@ -21,6 +21,7 @@ import { dateIn } from '../cards/service.js';
 import { weekStartJst, type InventoryStore, type ItemRecord, type NewMove, type StockRecord } from './store.js';
 import { parseCode, type ParsedCode } from './gs1.js';
 import { shelfKeyOf } from './labels.js';
+import { nearerLot, nearerLotText, type NearerLot } from './use-order.js';
 import { daysBetween, effectiveLow, forecastItem, sortForecast, USAGE_DAYS, weekdayNote, type ForecastCalendar, type ForecastRow } from './forecast.js';
 import { closedReason } from '../scheduler/business-days.js';
 import { matchLine, readSlip, type SlipLine } from './slip.js';
@@ -86,6 +87,8 @@ export interface MoveInput {
   toLocationId?: string;
   /** ロット（ロットと使用期限を入れた会社）。使用では省けば使用期限の近いものから減らす。 */
   lot?: string;
+  /** バーコードから読んだロットか（出庫）。手に取った物なので、そのロットから減らす。帳簿に無ければ、期限の近いロットから減らして伝える（第29.25.2節）。 */
+  lotScanned?: boolean;
   /** 使用期限（YYYY-MM-DD）。入庫のときに記録する。 */
   expiresOn?: string;
   reason?: string;
@@ -116,7 +119,11 @@ export type CreateItemResult =
 
 /** 入出庫の記録の結果。 */
 export type MoveResult =
-  | { ok: true; moves: InventoryMove[]; item: InventoryItemView; warnings: string[] }
+  | {
+    ok: true; moves: InventoryMove[]; item: InventoryItemView; warnings: string[];
+    /** 先に使うはずで残っているロット（第29.25.2節）。文は `warnings` にも入る。画面が「数を直す」を出すのに使う */
+    nearer?: NearerLot;
+  }
   | { ok: false; error: string };
 
 /** 品目の詳しい姿（場所とロットごとの数・最近の記録）。 */
@@ -282,7 +289,12 @@ export function formatQty(item: Pick<InventoryItem, 'unit' | 'packUnit' | 'packS
   return base;
 }
 
-/** 記録の種類の呼び方。 */
+/** 場所の呼び方（「倉庫 棚」）。 */
+export const placeName = (l: InventoryLocation | undefined): string => (l ? (l.shelf ? `${l.warehouse} ${l.shelf}` : l.warehouse) : '不明な場所');
+
+/** 終わりを決めない数え方で使う、十分に先の時刻。 */
+const FAR_FUTURE = '9999-12-31T00:00:00.000Z';
+
 /** 記録の種類の呼び方。`out` は「出庫」と呼ぶ（第 0.406.0 版。画面・秘書の答え・書き出しでそろえる。第29.11.1節）。 */
 export const MOVE_KIND_LABELS: Record<InventoryMoveKind, string> = { in: '入庫', out: '出庫', transfer: '移動', adjust: '調整', open: '開封' };
 
@@ -442,9 +454,7 @@ export class InventoryService {
    */
   async todayOutCount(tenantId: string, today?: string): Promise<number> {
     const day = today ?? dateIn('Asia/Tokyo');
-    const moves = await this.deps.store.listMoves(tenantId, { since: new Date(Date.parse(`${day}T00:00:00+09:00`)).toISOString(), limit: 2000 });
-    const reversed = new Set(moves.map((m) => m.reversalOf).filter(Boolean));
-    return moves.filter((m) => m.kind === 'out' && !m.reversalOf && !reversed.has(m.id)).length;
+    return this.deps.store.countOuts(tenantId, new Date(Date.parse(`${day}T00:00:00+09:00`)).toISOString());
   }
 
   /**
@@ -900,18 +910,37 @@ export class InventoryService {
         if (!input.toLocationId) return { ok: false, error: '移動の先を選んでください' };
         if (input.locationId && input.locationId === input.toLocationId) return { ok: false, error: '移動の元と先が同じです' };
       }
-      const lotId = input.lot ? await this.deps.store.findLot(tenantId, item.id, trimTo(input.lot, 100)).then((l) => l?.id ?? undefined) : null;
-      if (input.lot && lotId === undefined) return { ok: false, error: `ロット「${input.lot}」が見つかりません` };
+      // 読んだロットは、ロットを使う会社の出庫でだけ見る（第29.25.2節）
+      const lotName = input.lotScanned && (input.kind !== 'out' || !settings.features.lots) ? '' : trimTo(input.lot, 100);
+      let lotId = lotName ? await this.deps.store.findLot(tenantId, item.id, lotName).then((l) => l?.id ?? undefined) : null;
+      let preferLotId: string | null = null;
+      if (lotName && input.lotScanned) {
+        const mine = lotId ? (await this.deps.store.listStock(tenantId, [item.id])).filter((s) => s.qty > 0
+          && (s.lotId === lotId || s.parentLotId === lotId) && (!input.locationId || s.locationId === input.locationId)) : [];
+        const have = round3(mine.reduce((n, s) => n + s.qty, 0));
+        if (have < qty) {
+          const where = input.locationId ? 'この場所の' : '';
+          warnings.push(have > 0
+            ? `読んだロット ${lotName} は${where}帳簿に ${formatQty(item, have)} しかありません。残りは使用期限の近いロットから減らしました`
+            : `読んだロット ${lotName} は${where}帳簿にありません。使用期限の近いロットから減らしました`);
+        }
+        // 読んだロットを先に使い、足りない分はほかのロットから使う。期限の切れた物を手に取ったときは、そのロットだけから減らす
+        if (!(have >= qty && mine.some((s) => isExpired(s, at)))) {
+          preferLotId = have > 0 ? lotId ?? null : null;
+          lotId = null;
+        }
+      }
+      if (lotName && lotId === undefined) return { ok: false, error: `ロット「${input.lot}」が見つかりません` };
       // 開封後の期限のある品目の使用は、開封品から使い、無ければ 1 つ開ける（確かめを挟まない。第29.8.1節、Q-391）。
       // 廃棄は開けない（未開封のまま捨てる・期限の切れた開封品を捨てる）
       const disposal = input.kind === 'out' && purpose === 'disposal';
       const openedPlan = input.kind === 'out' && !disposal && item.openLifeHours && settings.features.lots
-        ? await this.planOpened(tenantId, userId, item, qty, at, { locationId: input.locationId ?? null, lotId: lotId ?? null }, base)
+        ? await this.planOpened(tenantId, userId, item, qty, at, { locationId: input.locationId ?? null, lotId: lotId ?? null, preferLotId }, base)
         : null;
       if (openedPlan) moves.push(...openedPlan.moves);
       const taken = openedPlan
         ? (openedPlan.left > 0 ? await this.allocate(tenantId, item.id, input.locationId ?? null, openedPlan.left, lotId ?? null) : [])
-        : await this.allocate(tenantId, item.id, input.locationId ?? null, qty, lotId ?? null, input.kind === 'transfer' ? input.toLocationId : undefined, disposal);
+        : await this.allocate(tenantId, item.id, input.locationId ?? null, qty, lotId ?? null, input.kind === 'transfer' ? input.toLocationId : undefined, disposal, preferLotId);
       for (const t of taken) {
         moves.push(input.kind === 'out'
           ? { ...base, id: randomUUID(), kind: 'out', lotId: t.lotId, fromLocationId: t.locationId, toLocationId: null, delta: -t.qty }
@@ -923,6 +952,9 @@ export class InventoryService {
     }
     if (moves.length === 0) return { ok: false, error: '記録できませんでした' };
 
+    // 使う順の確かめ（第29.25.2節）に使う、減らす前の行
+    const checkOrder = input.kind === 'out' && purpose !== 'disposal' && settings.features.lots;
+    const before = checkOrder ? await this.deps.store.listStock(tenantId, [item.id]) : [];
     await this.deps.store.applyMoves(tenantId, moves);
     // 入庫なら、その品目の入荷待ちの発注を古い順に消し込む（確認を挟まない。第29.14.4節）
     if (input.kind === 'in' && qty > 0 && RECEIVING_SOURCES.includes(input.source ?? 'manual')) {
@@ -931,12 +963,20 @@ export class InventoryService {
     const [view] = await this.views(tenantId, [item], settings);
     const rows = await this.deps.store.listStock(tenantId, [item.id]);
     if (rows.some((r) => r.qty < 0)) warnings.push(`「${item.name}」の在庫がマイナスになりました。数え直して調整してください`);
+    // 先に使うはずのロットが同じ倉庫に残っていれば、使った本人に伝える（記録は止めない。第29.25.2節）
+    const warehouses = new Map(locs.map((l) => [l.id, l.warehouse]));
+    const nearer = checkOrder
+      ? nearerLot(before.filter((s) => moves.some((m) => m.delta < 0 && m.lotId === s.lotId && m.fromLocationId === s.locationId)),
+        // この記録で開けたものは、いま使っているものなので数えない
+        rows.filter((s) => !moves.some((m) => m.lotId === s.lotId)), (id) => warehouses.get(id), at)
+      : null;
+    if (nearer) warnings.push(nearerLotText(nearer, formatQty(item, nearer.qty)));
     if (input.kind === 'adjust') {
       await this.audit(tenantId, userId, 'inventory.adjust', 'inventory_item', item.id, { name: item.name, delta: qty, reason });
     }
     const recorded = await Promise.all(moves.map((m) => this.deps.store.getMove(tenantId, m.id)));
     this.changed(tenantId, [item.id]);
-    return { ok: true, moves: recorded.filter((m): m is InventoryMove => !!m), item: view!, warnings };
+    return { ok: true, moves: recorded.filter((m): m is InventoryMove => !!m), item: view!, warnings, ...(nearer ? { nearer } : {}) };
   }
 
   /**
@@ -947,7 +987,7 @@ export class InventoryService {
    */
   private async planOpened(
     tenantId: string, userId: string, item: InventoryItem, qty: number, at: string,
-    opts: { locationId: string | null; lotId: string | null }, base: Omit<NewMove, 'id' | 'kind' | 'lotId' | 'fromLocationId' | 'toLocationId' | 'delta'>,
+    opts: { locationId: string | null; lotId: string | null; preferLotId?: string | null }, base: Omit<NewMove, 'id' | 'kind' | 'lotId' | 'fromLocationId' | 'toLocationId' | 'delta'>,
   ): Promise<{ moves: NewMove[]; left: number }> {
     const settings = await this.settings(tenantId);
     const pack = settings.features.units && item.packSize ? item.packSize : 1;
@@ -1081,10 +1121,11 @@ export class InventoryService {
   /**
    * 減らす量を、場所とロットに割り当てる。使用期限の近いロットから（切れていないものを先に）。
    *
+   * @param preferLotId 先に使うロット（バーコードで読んだもの。第29.25.2節）
    * @returns 足りなければ、残りを最初の候補（無ければ既定の場所）に載せる（在庫がマイナスになる）
    */
   private async allocate(
-    tenantId: string, itemId: string, locationId: string | null, qty: number, lotId: string | null, exceptLocation?: string, disposal = false,
+    tenantId: string, itemId: string, locationId: string | null, qty: number, lotId: string | null, exceptLocation?: string, disposal = false, preferLotId: string | null = null,
   ): Promise<{ locationId: string; lotId: string | null; qty: number }[]> {
     const at = now();
     // 期限の切れた開封品は、ロットを選んだときと廃棄のときだけ候補にする（第29.8.1節）。
@@ -1097,7 +1138,9 @@ export class InventoryService {
         const eb = isExpired(b, at) === !disposal ? 1 : 0;
         const oa = a.openedAt ? 0 : 1;
         const ob = b.openedAt ? 0 : 1;
-        return ea - eb || oa - ob || (a.expiresAt ?? a.expiresOn ?? '9999').localeCompare(b.expiresAt ?? b.expiresOn ?? '9999');
+        const pa = preferLotId && (a.lotId === preferLotId || a.parentLotId === preferLotId) ? 0 : 1;
+        const pb = preferLotId && (b.lotId === preferLotId || b.parentLotId === preferLotId) ? 0 : 1;
+        return pa - pb || ea - eb || oa - ob || (a.expiresAt ?? a.expiresOn ?? '9999').localeCompare(b.expiresAt ?? b.expiresOn ?? '9999');
       });
     const out: { locationId: string; lotId: string | null; qty: number }[] = [];
     let left = qty;
@@ -1211,21 +1254,49 @@ export class InventoryService {
       this.list(tenantId, { today: day }), this.settings(tenantId), this.deps.store.listSuppliers(tenantId), this.deps.store.listStock(tenantId),
     ]);
     const since = new Date(Date.parse(`${day}T00:00:00+09:00`) - USAGE_DAYS * 86_400_000).toISOString();
-    // 想定する会社（品目 数十〜数千。第29.1.1節）では、4 週の記録は上限の数に収まる
-    const moves = await this.deps.store.listMoves(tenantId, { since, limit: 2000 });
-    const used = new Map<string, number>();
+    // 4 週の記録の全部を、置き場の側で合計する（販売管理とつないだ店では数万件になるため、記録の一覧からは数えない。第29.25.5節）
     // 廃棄は使う速さに入れない（売れた・使った数ではないため。第29.9.1節）。ただし開封品を捨てた分は、開けるたびに出る無駄なので入れる（第29.8.1節）。
     // 予約で使った分も入れない（先の予約は取り置きとして使える数から引いているため。2 回見込まない。第29.14.2節）
-    for (const m of moves) if (m.kind === 'out' && (m.purpose !== 'disposal' || m.lotOpened) && m.source !== 'reservation') used.set(m.itemId, (used.get(m.itemId) ?? 0) - m.delta);
+    const [used, newerFirst] = await Promise.all([
+      this.deps.store.usageByItem(tenantId, since, FAR_FUTURE),
+      settings.features.lots ? this.newerFirst(tenantId, day) : Promise.resolve(new Set<string>()),
+    ]);
     const bySupplier = new Map(suppliers.map((s) => [s.id, s]));
     const calendar = await this.calendar(tenantId, day);
     const rows = items.map((i) => forecastItem(
       i, used.get(i.id) ?? 0,
-      settings.features.lots ? stock.filter((s) => s.itemId === i.id && s.qty > 0) : [],
+      settings.features.lots ? stock.filter((s) => s.itemId === i.id && s.qty > 0).map((s) => ({ ...s, newerFirst: newerFirst.has(`${s.locationId}:${s.lotId}`) })) : [],
       i.supplierId ? bySupplier.get(i.supplierId) ?? null : null, settings, day, calendar,
     ));
     return sortForecast(rows);
   }
+
+  /** 後から期限の来るロットが、直近 4 週に先に使われたロット（「場所:ロット」の組）。 */
+  private async newerFirst(tenantId: string, day: string): Promise<Set<string>> {
+    const since = new Date(Date.parse(`${day}T00:00:00+09:00`) - USAGE_DAYS * 86_400_000).toISOString();
+    return new Set((await this.deps.store.overtakenLots(tenantId, since)).map((x) => `${x.locationId}:${x.lotId}`));
+  }
+
+  /**
+   * 使う順が守れていないもの（第29.25.2節）。直近 4 週に、後から期限の来るロットが同じ倉庫で先に使われ、まだ残っているロット。
+   *
+   * @returns 使用期限の近い順。だれが使ったかは返さない
+   */
+  async useOrder(tenantId: string, today?: string): Promise<{ item: InventoryItem; place: string; lot: string; expiresOn: string | null; qty: number }[]> {
+    const settings = await this.settings(tenantId);
+    if (!settings.features.lots) return [];
+    const [keys, stock, items, locs] = await Promise.all([
+      this.newerFirst(tenantId, today ?? dateIn('Asia/Tokyo')), this.deps.store.listStock(tenantId), this.deps.store.listItems(tenantId), this.deps.store.listLocations(tenantId),
+    ]);
+    const byItem = new Map(items.map((i) => [i.id, i]));
+    const byLoc = new Map(locs.map((l) => [l.id, l]));
+    return stock.filter((s) => s.qty > 0 && keys.has(`${s.locationId}:${s.lotId}`) && byItem.has(s.itemId))
+      .map((s) => ({ item: byItem.get(s.itemId)!, place: placeName(byLoc.get(s.locationId)), lot: s.lot ?? '', expiresOn: s.expiresOn, qty: s.qty }))
+      .sort((a, b) => (a.expiresOn ?? '9999').localeCompare(b.expiresOn ?? '9999'));
+  }
+
+  /** `since` からの在庫の記録をした人（知らせる相手を探すため。第29.14節）。 */
+  recorders(tenantId: string, since: string): Promise<string[]> { return this.deps.store.recorders(tenantId, since); }
 
   // ---- 発注の記録（第29.14.4節） -------------------------------------------
 

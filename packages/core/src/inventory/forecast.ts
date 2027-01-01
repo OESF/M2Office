@@ -25,6 +25,8 @@ export interface ExpiringLot {
   /** 開封品なら、期限の時刻（第29.8.1節）。開封品は今日と明日のうちに切れるものを知らせる。 */
   expiresAt?: string | null;
   opened?: boolean;
+  /** 後から期限の来るロットが先に使われているか（第29.25.2節）。 */
+  newerFirst?: boolean;
 }
 
 /** 発注の案。 */
@@ -144,7 +146,7 @@ export function daysBetween(from: string, to: string): number {
  * @param today 今日（YYYY-MM-DD）
  */
 export function forecastItem(
-  item: InventoryItemView, used: number, lots: { lot: string | null; expiresOn: string | null; qty: number; openedAt?: string | null; expiresAt?: string | null }[],
+  item: InventoryItemView, used: number, lots: { lot: string | null; expiresOn: string | null; qty: number; openedAt?: string | null; expiresAt?: string | null; newerFirst?: boolean }[],
   supplier: InventorySupplier | null, settings: InventorySettings, today: string, calendar?: ForecastCalendar,
 ): ForecastRow {
   // 需要の予測の倍率（次の 4 週の見込み）。切っている会社と、予測の無い品目は 1
@@ -184,7 +186,7 @@ export function forecastItem(
     .filter((l) => l.qty > 0 && l.expiresOn)
     .map((l) => ({
       lot: l.lot, expiresOn: l.expiresOn!, qty: l.qty, days: daysBetween(today, l.expiresOn!),
-      ...(l.openedAt ? { opened: true, expiresAt: l.expiresAt ?? null } : {}),
+      ...(l.openedAt ? { opened: true, expiresAt: l.expiresAt ?? null } : {}), ...(l.newerFirst ? { newerFirst: true } : {}),
     }))
     .filter((l) => l.days <= EXPIRY_NOTICE_DAYS[0])
     .sort((a, b) => a.days - b.days);
