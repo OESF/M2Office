@@ -9,16 +9,17 @@ import { BK_LIMITS, bkEntryNumber, bkFiscalYear, type BkEntry, type BkTaxDefault
 import { api, describeError, type AccountingOverview } from './api.js';
 import { AccountSelect, EntryItem, monthText, TAX_CHOICES } from './AccountingEntry.js';
 import { Repeats } from './AccountingParties.js';
+import { UnitSelect } from './AccountingUnits.js';
 import { ExpenseNoteText, today, yen, type ExpenseNote } from './ExpenseForm.js';
 
 type Kind = 'in' | 'out' | 'transfer' | 'closing';
 type Side = 'debit' | 'credit';
 interface Cell { accountId: string; amount: string; tax: BkTaxDefault }
-interface Row { debit: Cell; credit: Cell }
+interface Row { debit: Cell; credit: Cell; /** 部門（どの行も空なら、覚えから決める） */ unit: string }
 
 const KINDS: [Kind, string][] = [['out', '出金伝票'], ['in', '入金伝票'], ['transfer', '振替伝票'], ['closing', '決算の仕訳']];
 const cell = (): Cell => ({ accountId: '', amount: '', tax: 'none' });
-const row = (): Row => ({ debit: cell(), credit: cell() });
+const row = (): Row => ({ debit: cell(), credit: cell(), unit: '' });
 const blank = (): Row[] => [row(), row(), row()];
 const amountOf = (s: string): number => { const t = s.normalize('NFKC').replace(/[,\s円]/g, ''); return /^\d+$/.test(t) ? Number(t) : 0; };
 /** 額が読めない欄か（空は読める）。 */
@@ -58,7 +59,7 @@ export function AccountingSlip({ o, changeKey, start = '', onChanged }: { o: Acc
   const fill = (lines: { side: Side; accountId: string; amount: number; tax: BkTaxDefault }[]) => {
     const of = (s: Side) => lines.filter((l) => l.side === s).map((l) => ({ accountId: l.accountId, amount: String(l.amount), tax: l.tax }));
     const [d, c] = [of('debit'), of('credit')];
-    setRows(Array.from({ length: Math.max(3, d.length, c.length) }, (_, n) => ({ debit: d[n] ?? cell(), credit: c[n] ?? cell() })));
+    setRows(Array.from({ length: Math.max(3, d.length, c.length) }, (_, n) => ({ debit: d[n] ?? cell(), credit: c[n] ?? cell(), unit: '' })));
   };
   const draft = async () => {
     setBusy('draft'); setNote(null);
@@ -72,8 +73,10 @@ export function AccountingSlip({ o, changeKey, start = '', onChanged }: { o: Acc
     setBusy('save');
     try {
       const lines = rows.flatMap((r) => sides.filter((s) => r[s].accountId && amountOf(r[s].amount) > 0).map((s) => ({ side: s, accountId: r[s].accountId, amount: amountOf(r[s].amount), tax: r[s].tax })));
+      // 部門は行と同じ並びで渡す。1 つも選んでいなければ渡さず、覚えから決めてもらう
+      const units = rows.flatMap((r) => sides.filter((s) => r[s].accountId && amountOf(r[s].amount) > 0).map(() => r.unit));
       const money = fixed ? [{ side: fixed, accountId: cash, amount: total[fixed], tax: 'none' as BkTaxDefault }] : [];
-      const { entry } = await api.accounting.addEntry({ ...head, adjusting: kind === 'closing', lines: fixed === 'debit' ? [...money, ...lines] : [...lines, ...money] });
+      const { entry } = await api.accounting.addEntry({ ...head, adjusting: kind === 'closing', ...(units.some(Boolean) ? { units: fixed === 'debit' ? ['', ...units] : fixed ? [...units, ''] : units } : {}), lines: fixed === 'debit' ? [...money, ...lines] : [...lines, ...money] });
       setNote({ kind: 'ok', text: `伝票 ${bkEntryNumber(entry.no)}（${entry.date}・${yen(total.debit)}）を入れました。` });
       // 続けて入れられるよう、日付と種類は残す
       setRows(blank()); setHead((h) => ({ ...h, party: '', memo: '' })); setWords(''); first.current?.focus();
@@ -103,7 +106,7 @@ export function AccountingSlip({ o, changeKey, start = '', onChanged }: { o: Acc
           <label>摘要<input value={head.memo} maxLength={BK_LIMITS.memoChars} onChange={(e) => setHead({ ...head, memo: e.target.value })} /></label>
         </div>
         <div className="table-scroll"><table className="table bk-table bk-slip">
-          <thead><tr>{sides.map((s) => <th key={s} colSpan={3}>{fixed ? `${s === 'debit' ? '借方' : '貸方'}（もう片方は現金）` : s === 'debit' ? '借方' : '貸方'}</th>)}<th /></tr></thead>
+          <thead><tr>{sides.map((s) => <th key={s} colSpan={3}>{fixed ? `${s === 'debit' ? '借方' : '貸方'}（もう片方は現金）` : s === 'debit' ? '借方' : '貸方'}</th>)}{o.units.length > 0 && <th>部門</th>}<th /></tr></thead>
           <tbody>
             {rows.map((r, n) => (
               <tr key={n}>
@@ -112,10 +115,11 @@ export function AccountingSlip({ o, changeKey, start = '', onChanged }: { o: Acc
                   <td key={`${s}n`}><input inputMode="numeric" className="num" value={r[s].amount} aria-label={`${s === 'debit' ? '借方' : '貸方'}の額 ${n + 1}`} aria-invalid={bad(r[s].amount)} onChange={(e) => set(n, s, { amount: e.target.value })} /></td>,
                   <td key={`${s}t`}><select value={r[s].tax} disabled={kind === 'closing'} aria-label={`${s === 'debit' ? '借方' : '貸方'}の消費税 ${n + 1}`} onChange={(e) => set(n, s, { tax: e.target.value as BkTaxDefault })}>{TAX_CHOICES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></td>,
                 ])}
+                {o.units.length > 0 && <td><UnitSelect units={o.units} value={r.unit} none="—" label={`部門 ${n + 1}`} onChange={(unit) => setRows(rows.map((x, k) => (k === n ? { ...x, unit } : x)))} /></td>}
                 <td>{rows.length > 1 && <button type="button" className="link small" aria-label={`${n + 1} 行目を削除`} onClick={() => setRows(rows.filter((_, k) => k !== n))}>削除</button>}</td>
               </tr>
             ))}
-            <tr className="is-strong">{sides.map((s) => [<td key={`${s}a`}>合計</td>, <td key={`${s}n`} className="num">{total[s].toLocaleString('ja-JP')}</td>, <td key={`${s}t`} />])}<td /></tr>
+            <tr className="is-strong">{sides.map((s) => [<td key={`${s}a`}>合計</td>, <td key={`${s}n`} className="num">{total[s].toLocaleString('ja-JP')}</td>, <td key={`${s}t`} />])}{o.units.length > 0 && <td />}<td /></tr>
           </tbody>
         </table></div>
         {gap !== 0 && <p className="small exp-warn">{gap > 0 ? '借方' : '貸方'}が {yen(Math.abs(gap))} 多くなっています。</p>}

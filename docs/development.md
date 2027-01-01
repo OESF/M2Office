@@ -133,6 +133,7 @@ npm run smoke   # 通しの確認を、起動してある npm run dev に向け�
 SMOKE_EXTERNAL=1 npm run smoke   # 外部の MCP サーバ（DeepWiki）への実際の問い合わせも確かめる
 npm run eval:contract-review     # 契約書チェックの評価（本物の推論。--yes で回す。費用がかかる。意味の点は別の AI の判定の役が GEMINI_API_KEY で判定し、--rejudge で答えを判定し直せる。仕様書 第28.15節・第55.7節）
 npm run eval:knowledge-search    # 知識の意味の検索の評価（本物の埋め込み。--yes で回す。仕様書 第11.7.6.5節）
+npm run eval:accounting-budget   # 予算と部門の頼み 26 問（本物の推論。--yes --tenant <会社> で回す。--stub なら仕組みだけ。仕様書 第58.31.17節）
 npm run eval:accounting-cash     # お金の予定の「もしも」の読み取り 25 問（本物の推論。--yes --tenant <会社> で回す。仕様書 第58.31.12節）
 npm run eval:accounting-parties  # 相手ごとの会計の頼みと、入金をたずねるメール 21 問（本物の推論。--yes --tenant <会社> で回す。--stub なら仕組みだけ。仕様書 第58.31.16節）
 npm run eval:tax-questions       # 税の質問の 40 問と、聞くべき 6 問と、断る 10 問（本物の推論。--yes --tenant <会社> で回す。--only S-01,H-04 で一部だけ。--sources は正解のもとのページを読めるかだけを見る。仕様書 第58.22.8節）

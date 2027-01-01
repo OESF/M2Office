@@ -72,6 +72,9 @@ const man = (n: number): string => (Math.abs(n) >= 10_000 ? `${Math.round(n / 10
 const dayText = (d: string): string => `${Number(d.slice(5, 7))} 月 ${Number(d.slice(8))} 日`;
 const list = (v: unknown, max: number): Record<string, unknown>[] => (Array.isArray(v) ? v.slice(0, max).map(obj) : []);
 
+/** 個人事業の予定（法人は年度の見込みの予定を使う）。 */
+export const solePlans = (cash: Map<string, unknown>): BkPlan[] => list(cash.get('plans'), BK_OUTLOOK_LIMITS.plans) as unknown as BkPlan[];
+
 /** 「もしも」を読める形だけ受け取る。`plan` は予定 1 件の読み方（AI の答えには {@link readSpokenPlan} を渡す）。 */
 export function readTry(v: unknown, plan: typeof readPlan = readPlan): BkCashTry {
   const o = obj(v);
@@ -107,7 +110,7 @@ export class AccountingCash {
   private async plansOf(c: ClosingBooks, months: number, cash: Map<string, unknown>): Promise<(BkPlan & { year: string })[]> {
     const now = this.today().slice(0, 7);
     const all = c.form === 'sole'
-      ? list(cash.get('plans'), BK_OUTLOOK_LIMITS.plans).map((p) => ({ ...(p as unknown as BkPlan), year: '' }))
+      ? solePlans(cash).map((p) => ({ ...p, year: '' }))
       : (await Promise.all(this.years(c, now, months).map(async (year) => (await this.deps.outlook.plansOf(c.tenantId, year)).map((p) => ({ ...p, year }))))).flat();
     return all.filter((p) => p.to >= now);
   }

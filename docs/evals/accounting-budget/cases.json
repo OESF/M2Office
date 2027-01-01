@@ -1,0 +1,259 @@
+{
+ "version": 1,
+ "title": "予算と部門の頼み",
+ "description": "見本の会社の帳簿に、部門「本店」「駅前店」を足して使う（scene が nounits なら足さない、draft なら直しが 1 つ入った予算の下書き、decided なら決めた予算を足す）。採点するのは、渡した文字ではなく、帳簿に登録された直し・部門・分け方。tool が null の問いは、何も書き込まずに聞き返すこと。fromMonth は今月からの月数。",
+ "cases": [
+  {
+   "id": "B-01",
+   "text": "今年度の予算を作って",
+   "tool": "accounting.budget_edit",
+   "edits": []
+  },
+  {
+   "id": "B-02",
+   "text": "予算の売上を 1 割増やして",
+   "tool": "accounting.budget_edit",
+   "edits": [
+    {
+     "target": "sales",
+     "change": "more",
+     "by": "percent",
+     "amount": 10
+    }
+   ]
+  },
+  {
+   "id": "B-03",
+   "text": "予算では、{m2}月から月 25 万円で 1 人雇うことにして",
+   "tool": "accounting.budget_edit",
+   "edits": [
+    {
+     "target": "pay",
+     "change": "more",
+     "by": "yen",
+     "amount": 250000,
+     "kind": "monthly",
+     "fromMonth": 2
+    }
+   ]
+  },
+  {
+   "id": "B-04",
+   "text": "予算の広告費は、年間で 60 万円にして",
+   "tool": "accounting.budget_edit",
+   "edits": [
+    {
+     "target": "account",
+     "change": "set",
+     "by": "yen",
+     "amount": 600000,
+     "kind": "whole",
+     "account": "advertising"
+    }
+   ]
+  },
+  {
+   "id": "B-05",
+   "text": "費用を全体で 5% 減らす予算にしたい",
+   "tool": "accounting.budget_edit",
+   "edits": [
+    {
+     "target": "cost",
+     "change": "less",
+     "by": "percent",
+     "amount": 5
+    }
+   ]
+  },
+  {
+   "id": "B-06",
+   "text": "予算の売上、値上げだけで 3% 増やすつもりで入れて。売る数は変わらない",
+   "tool": "accounting.budget_edit",
+   "edits": [
+    {
+     "target": "sales",
+     "change": "more",
+     "by": "percent",
+     "amount": 3,
+     "follow": false
+    }
+   ]
+  },
+  {
+   "id": "B-07",
+   "text": "予算の通信費は、毎月 2 万円までに抑えたい",
+   "tool": "accounting.budget_edit",
+   "edits": [
+    {
+     "target": "account",
+     "change": "set",
+     "by": "yen",
+     "amount": 20000,
+     "kind": "monthly",
+     "account": "communication"
+    }
+   ]
+  },
+  {
+   "id": "B-08",
+   "text": "予算を直して。売上は 5% 増、広告費は毎月 1 万円減らす",
+   "tool": "accounting.budget_edit",
+   "edits": [
+    {
+     "target": "sales",
+     "change": "more",
+     "by": "percent",
+     "amount": 5
+    },
+    {
+     "target": "account",
+     "change": "less",
+     "by": "yen",
+     "amount": 10000,
+     "kind": "monthly",
+     "account": "advertising"
+    }
+   ]
+  },
+  {
+   "id": "B-09",
+   "text": "予算の交際費を半分にして",
+   "tool": "accounting.budget_edit",
+   "edits": [
+    {
+     "target": "account",
+     "change": "less",
+     "by": "percent",
+     "amount": 50,
+     "account": "entertainment"
+    }
+   ]
+  },
+  {
+   "id": "B-10",
+   "text": "さっきの予算の直しは無しにして",
+   "tool": "accounting.budget_edit",
+   "scene": "draft",
+   "undo": true
+  },
+  {
+   "id": "B-11",
+   "text": "この予算でいく。これで決める",
+   "tool": "accounting.budget_decide",
+   "scene": "draft"
+  },
+  {
+   "id": "B-12",
+   "text": "いまのところ、予算どおりに進んでる？",
+   "tool": "accounting.budget",
+   "scene": "decided"
+  },
+  {
+   "id": "B-13",
+   "text": "目標の売上まで、あといくら？",
+   "tool": "accounting.budget",
+   "scene": "decided"
+  },
+  {
+   "id": "B-14",
+   "text": "予算の売上、もう少し増やしたいな",
+   "tool": null
+  },
+  {
+   "id": "B-15",
+   "text": "来月から 1 人雇う予定。月 28 万円。お金の予定に入れておいて",
+   "tool": "accounting.plan"
+  },
+  {
+   "id": "B-16",
+   "text": "駅前店の予算だけ、売上を 1 割増やして",
+   "tool": "accounting.budget_edit",
+   "edits": [
+    {
+     "target": "sales",
+     "change": "more",
+     "by": "percent",
+     "amount": 10,
+     "unit": "駅前店"
+    }
+   ]
+  },
+  {
+   "id": "U-01",
+   "text": "本店と駅前店、どっちが利益が出てる？",
+   "tool": "accounting.units"
+  },
+  {
+   "id": "U-02",
+   "text": "これから店ごとに分けて見たい。本店と駅前店の 2 つ",
+   "tool": "accounting.set_unit",
+   "scene": "nounits",
+   "units": [
+    "本店",
+    "駅前店"
+   ]
+  },
+  {
+   "id": "U-03",
+   "text": "家賃は本店 6、駅前店 4 で分けて",
+   "tool": "accounting.mark_unit",
+   "rule": "地代家賃",
+   "shares": {
+    "本店": 6,
+    "駅前店": 4
+   }
+  },
+  {
+   "id": "U-04",
+   "text": "広告費は本店と駅前店で半分ずつにして",
+   "tool": "accounting.mark_unit",
+   "rule": "広告宣伝費",
+   "shares": {
+    "本店": 1,
+    "駅前店": 1
+   }
+  },
+  {
+   "id": "U-05",
+   "text": "見本運輸の支払いは、ぜんぶ駅前店の分だよ",
+   "tool": "accounting.mark_unit",
+   "rule": "見本運輸",
+   "shares": {
+    "駅前店": 1
+   }
+  },
+  {
+   "id": "U-06",
+   "text": "部門に「通販」を足して",
+   "tool": "accounting.set_unit",
+   "units": [
+    "本店",
+    "駅前店",
+    "通販"
+   ]
+  },
+  {
+   "id": "U-07",
+   "text": "駅前店は閉めたので、部門から外して",
+   "tool": "accounting.set_unit",
+   "units": [
+    "本店"
+   ]
+  },
+  {
+   "id": "U-08",
+   "text": "共通の費用を売上の割合で割り振って、本店と駅前店の本当の利益を出して",
+   "tool": "accounting.units"
+  },
+  {
+   "id": "U-09",
+   "text": "水道光熱費を本店と駅前店で分けて",
+   "tool": null
+  },
+  {
+   "id": "U-10",
+   "text": "今月の駅前店の売上は？",
+   "tool": "accounting.units"
+  }
+ ]
+}

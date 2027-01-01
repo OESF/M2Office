@@ -198,6 +198,26 @@ export function accountingRoute(deps: AppDeps) {
     const { runId } = await enqueueJob(deps.repo, { tenantId: tenant.id, requestedBy: user.id, def, input: { party: r.mail.key }, origin: 'menu', actor: { type: 'user', id: user.id } });
     return c.json({ runId }, 201);
   });
+  // ---- 部門と予算（第58.31.5節・第58.31.6節） ---------------------------------------------------------
+
+  app.get('/units', async (c) => send(c, await service.units.list(who(c))));
+  app.post('/units', async (c) => { const { name, departments, bankIds } = await body(c); return send(c, await service.units.save(who(c), { name, departments, bankIds }), 201); });
+  app.put('/units/:id', async (c) => send(c, ID.test(c.req.param('id')) ? await service.units.save(who(c), { ...(await body(c)), id: c.req.param('id') }) : { error: '部門が見つかりません' }));
+  app.delete('/units/:id', async (c) => send(c, ID.test(c.req.param('id')) ? await service.units.stop(who(c), c.req.param('id')) : { error: '部門が見つかりません' }));
+  /** 部門ごとの損益。部門を使っていなければ `result` は `null`。 */
+  app.get('/unit-result', async (c) => send(c, await service.units.result(who(c), c.req.query('from'), c.req.query('to'))));
+  app.get('/unit-loose', async (c) => send(c, await service.units.loose(who(c), c.req.query('from'), c.req.query('to'))));
+  app.delete('/unit-rules', async (c) => send(c, await service.units.forget(who(c), (c.req.query('key') ?? '').slice(0, 160))));
+  app.put('/entries/:id/unit', async (c) => send(c, ID.test(c.req.param('id')) ? await service.units.mark(who(c), c.req.param('id'), await body(c)) : { error: '仕訳が見つかりません' }));
+
+  app.get('/budget', async (c) => send(c, await service.budget.show(who(c), c.req.query('year'), c.req.query('version'))));
+  app.post('/budget/draft', async (c) => send(c, await service.budget.draft(who(c), (await body(c))['year'])));
+  app.delete('/budget/draft', async (c) => send(c, await service.budget.drop(who(c), c.req.query('year'))));
+  /** 言葉で直す（本文 `{ year, text }`）。 */
+  app.post('/budget/say', async (c) => { const b = await body(c); return send(c, await service.budget.say(who(c), b['year'], b['text'])); });
+  app.delete('/budget/changes/:id', async (c) => send(c, ID.test(c.req.param('id')) ? await service.budget.undo(who(c), c.req.query('year'), c.req.param('id')) : { error: '直しが見つかりません' }));
+  app.post('/budget/decide', async (c) => send(c, await service.budget.decide(who(c), (await body(c))['year'])));
+
   app.get('/repeats', async (c) => send(c, await service.parties.repeats(who(c))));
   app.post('/repeats', async (c) => send(c, await service.parties.addRepeat(who(c), await body(c)), 201));
   app.delete('/repeats/:id', async (c) => send(c, ID.test(c.req.param('id')) ? await service.parties.stopRepeat(who(c), c.req.param('id')) : { error: '毎月の仕訳が見つかりません' }));

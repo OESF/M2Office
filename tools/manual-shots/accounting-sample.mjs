@@ -66,3 +66,26 @@ export async function lateCompany() {
   ]) { const r = await c.service.parties.addRepeat(c.me, x); if ('error' in r) throw new Error(r.error); }
   return c;
 }
+
+/**
+ * 見本の会社（12 月）に、部門と予算を足す。「部門ごとの損益」「部門の設定」「予算」の図に使う。
+ *
+ * @param decided 予算を決めたところまで進めるか（`false` なら、直しの入った下書き）
+ */
+export async function unitCompany(decided) {
+  const c = await sampleCompany('december');
+  const ok = (r) => { if ('error' in r) throw new Error(r.error); return r; };
+  const id = {};
+  for (const name of ['本店', 'ネット店']) id[name] = ok(await c.service.units.save(c.me, { name })).unit.id;
+  const share = (...list) => list.map(([name, weight]) => ({ unit: id[name], weight }));
+  for (const [what, ...list] of [
+    [{ party: '見本ペイ' }, ['本店', 1]], [{ party: '見本家具株式会社' }, ['ネット店', 1]], [{ party: '見本文具卸' }, ['本店', 7], ['ネット店', 3]],
+    [{ account: '地代家賃' }, ['本店', 8], ['ネット店', 2]], [{ account: '広告宣伝費' }, ['ネット店', 1]], [{ account: '水道光熱費' }, ['本店', 1]], [{ account: '荷造運賃' }, ['ネット店', 1]],
+  ]) ok(await c.service.units.assign(c.me, { ...what, shares: share(...list) }));
+  ok(await c.service.budget.draft(c.me));
+  ok(await c.service.budget.edit(c.me, undefined, [
+    { target: 'sales', change: 'more', by: 'percent', amount: 10 }, { target: 'pay', change: 'more', by: 'yen', amount: 250_000, amount_kind: 'monthly', from: '2027-02', to: '2027-03' },
+  ]));
+  if (decided) ok(await c.service.budget.decide(c.me));
+  return c;
+}

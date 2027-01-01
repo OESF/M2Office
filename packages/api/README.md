@@ -443,6 +443,9 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `POST /v1/accounting/loans` ／ `GET`・`DELETE …/:id` | 借入の返済の予定表（仕様書 第58.31.8節。担当だけ）: 画像か PDF をそのまま送る（10 MB まで。元金の合計が合わなければ入れず、`loan: null` と読んだ結果を返す）／ 書類 ／ 削除 |
 | `GET /v1/accounting/late` ／ `POST …/late/mail` | 遅れている入金（仕様書 第58.31.9節。担当だけ）: 相手ごとの額・遅れた日数・様子 ／ 入金をたずねるメールを書く業務を始める（`key`。送るのは承認の後。書けない相手なら始めずに、わけを返す） |
 | `GET`・`POST /v1/accounting/repeats` ／ `DELETE …/:id` | 毎月の仕訳（仕様書 第58.31.8節。担当だけ）: 一覧 ／ 足す（`debit`・`credit`・`amount` か `total`・`from`・`to`・`day`・`party`・`memo`）／ やめる（入った仕訳は残る） |
+| `GET`・`POST /v1/accounting/units` ／ `PUT`・`DELETE …/:id` ／ `DELETE …/unit-rules?key=` | 部門（仕様書 第58.31.6節。担当だけ）: 一覧と覚え ／ 足す・直す（`name`・`departments`・`bankIds`）・やめる ／ 覚えの削除 |
+| `GET /v1/accounting/unit-result` ／ `unit-loose` ／ `PUT …/entries/:id/unit` | 部門ごとの損益（`from`・`to`。帳簿を見られる人。部門を使っていなければ `null`） ／ 部門の決まっていない仕訳 ／ 仕訳に部門を付ける（`shares` か `rows`。締めた月でもよい。担当だけ） |
+| `GET /v1/accounting/budget` ／ `POST`・`DELETE …/budget/draft` ／ `POST …/budget/say` ／ `DELETE …/budget/changes/:id` ／ `POST …/budget/decide` | 予算（仕様書 第58.31.5節。帳簿を見られる人）: 予算と実績の差と着地 ／ 下書きを作る・削除 ／ 言葉で直す（`text`） ／ 直しを 1 つ取り消す ／ 決める |
 | `GET /v1/accounting/breakdown` | 科目の内訳（仕様書 第58.31.7節。担当だけ）: `account`（科目の ID か `banks`）・`from`・`to`。合計は試算表のその科目と同じ |
 | `GET`・`PUT`・`DELETE /v1/accounting/party-names` ／ `GET`・`PUT …/opening-parts` ／ `POST …/opening-parts/read` | 相手の名前のまとめ（`from`・`to`。元に戻すときは `key`）／ 始めの残高の、相手ごとの内訳 ／ ほかの会計ソフトの補助科目の残高の表を読む（ファイルをそのまま送る。まだ入れない）（第58.31.7節。担当だけ） |
 | `GET` ／ `PUT /v1/accounting/outlook` ／ `POST …/outlook/draft` | 年度の見込みと特例の比べ（仕様書 第58.21節。担当と、見ることを許された人）: 見込み・特例ごとの効き目・予定（`year` は年度の終わりの月）。顧客管理も使える人には、商談の見込み `deals` を添える（計算には入れない）／ 予定・選んだ特例・条件への答えを残す（`answers`）／ 言葉から予定の案を作る（`text`。残さない） |

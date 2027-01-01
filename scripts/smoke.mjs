@@ -11293,7 +11293,7 @@ console.log('\n■ 167. お金の予定（手元のお金の見込み・予定�
     ng('お金の予定の確認が途中で止まった', String(err?.stack ?? err));
   } finally {
     if (used.length === 0) {
-      for (const t of ['bk_repeats', 'bk_party_names', 'bk_opening_parts', 'bk_loans', 'bk_cash_plans', 'bk_outlooks', 'bk_advice', 'bk_periods', 'bk_entries', 'bk_events']) await owner.query(`delete from ${t} where tenant_id = 't-alpha'`).catch(() => undefined);
+      for (const t of ['bk_budgets', 'bk_unit_rules', 'bk_unit_marks', 'bk_units', 'bk_repeats', 'bk_party_names', 'bk_opening_parts', 'bk_loans', 'bk_cash_plans', 'bk_outlooks', 'bk_advice', 'bk_periods', 'bk_entries', 'bk_events']) await owner.query(`delete from ${t} where tenant_id = 't-alpha'`).catch(() => undefined);
       const json = (v) => (v ? JSON.stringify(v) : null);
       await owner.query(`update tenant_settings set accounting = $1, company = $2, hr = $3 where tenant_id = 't-alpha'`, [json(saved[0]?.accounting), json(saved[0]?.company), json(saved[0]?.hr)]).catch(() => undefined);
     }
@@ -11355,7 +11355,77 @@ console.log('\n■ 168. 相手ごとの会計（遅れている入金・内訳�
     ng('相手ごとの会計の確認が途中で止まった', String(err?.stack ?? err));
   } finally {
     if (used.length === 0) {
-      for (const t of ['bk_repeats', 'bk_party_names', 'bk_opening_parts', 'bk_cash_plans', 'bk_outlooks', 'bk_advice', 'bk_periods', 'bk_entries', 'bk_events']) await owner.query(`delete from ${t} where tenant_id = 't-alpha'`).catch(() => undefined);
+      for (const t of ['bk_budgets', 'bk_unit_rules', 'bk_unit_marks', 'bk_units', 'bk_repeats', 'bk_party_names', 'bk_opening_parts', 'bk_cash_plans', 'bk_outlooks', 'bk_advice', 'bk_periods', 'bk_entries', 'bk_events']) await owner.query(`delete from ${t} where tenant_id = 't-alpha'`).catch(() => undefined);
+      const json = (v) => (v ? JSON.stringify(v) : null);
+      await owner.query(`update tenant_settings set accounting = $1, company = $2, hr = $3 where tenant_id = 't-alpha'`, [json(saved[0]?.accounting), json(saved[0]?.company), json(saved[0]?.hr)]).catch(() => undefined);
+    }
+    await owner.end();
+  }
+}
+
+console.log('\n■ 169. 部門と予算（部門ごとの損益・締めた月の部門・予算の下書きと決定・見られる人。第58.31.5節・第58.31.6節、ADR-0238）');
+{
+  const { default: pg } = await import('pg');
+  const owner = new pg.Client({ connectionString: process.env.MIGRATION_DATABASE_URL ?? 'postgres://m2office:m2office@localhost:3105/m2office' });
+  await owner.connect();
+  const { rows: saved } = await owner.query(`select accounting, company, hr from tenant_settings where tenant_id = 't-alpha'`);
+  const { rows: used } = await owner.query(`select 1 from bk_periods where tenant_id = 't-alpha' union all select 1 from bk_entries where tenant_id = 't-alpha' limit 1`);
+  const at = (path, method = 'GET', body = undefined, who = 'admin', tenant = 'a') => call(tenant, `/v1/accounting${path}`, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }, who);
+  const jst = new Date(Date.now() + 9 * 3_600_000);
+  const month = (n) => new Date(Date.UTC(jst.getUTCFullYear(), jst.getUTCMonth() + n, 1)).toISOString().slice(0, 7);
+  try {
+    if (used.length > 0) console.log('  －  会社 a に帳簿があるため、部門と予算は確かめていない');
+    else {
+      await call('a', '/v1/admin/extensions/accounting/enabled', { method: 'PUT', body: JSON.stringify({ enabled: true }) });
+      await at('/settings', 'PUT', { startMonth: month(-2), taxpayer: 'exempt' });
+      await at('/opening', 'PUT', { rows: [{ accountId: 'cash', amount: 1_000_000 }, { accountId: 'capital', amount: 1_000_000 }] });
+      const slip = (n, party, debit, credit, amount, more = {}) => at('/entries', 'POST', { date: `${month(n)}-10`, party, memo: '', lines: [{ side: 'debit', accountId: debit, amount, tax: 'none' }, { side: 'credit', accountId: credit, amount, tax: 'none' }], ...more });
+      for (const n of [-2, -1]) { await slip(n, '確認用の客', 'cash', 'sales', 300_001); await slip(n, '確認用の大家', 'rent', 'cash', 100_001); await slip(n, '確認用の広告', 'advertising', 'cash', 50_000); }
+      const none = await at(`/unit-result?from=${month(-2)}&to=${month(-1)}`);
+      const main = await at('/units', 'POST', { name: '確認用本店' });
+      const shop = await at('/units', 'POST', { name: '確認用支店' });
+      const same = await at('/units', 'POST', { name: '確認用支店' });
+      const ids = [main.body?.unit?.id, shop.body?.unit?.id];
+      none.body?.result === null && main.status === 201 && shop.status === 201 && same.status === 400
+        ? ok('部門を足すまでは部門の数字を出さず、同じ名前の部門は足せない') : ng('部門を足せない', JSON.stringify({ none: none.body, main, shop, same: same.status }).slice(0, 700));
+
+      const closed = await at('/close', 'POST', { month: month(-2) });
+      const list = (await at(`/entries?month=${month(-2)}`)).body?.entries ?? [];
+      const of = (party) => list.find((e) => e.party === party);
+      const totals = async () => JSON.stringify((await at(`/trial?from=${month(-2)}&to=${month(-1)}`)).body?.trial);
+      const before = await totals();
+      const sold = await at(`/entries/${of('確認用の客')?.id}/unit`, 'PUT', { shares: [{ unit: ids[1], weight: 1 }] });
+      const rent = await at(`/entries/${of('確認用の大家')?.id}/unit`, 'PUT', { shares: [{ unit: ids[0], weight: 6 }, { unit: ids[1], weight: 4 }] });
+      const r = (await at(`/unit-result?from=${month(-2)}&to=${month(-1)}`)).body?.result;
+      const line = (id) => r?.rows?.find((x) => x.accountId === id)?.amounts;
+      closed.status === 200 && sold.status === 200 && sold.body.more === 1 && rent.body?.more === 1 && before === (await totals())
+        ? ok('締めた月の仕訳にも部門を付けられ、同じ相手のほかの月にも付き、帳簿の額は変わらない') : ng('締めた月に部門を付けられない', JSON.stringify({ closed, sold, rent }).slice(0, 700));
+      r && JSON.stringify(line('sales')) === '[0,600002,0]' && line('rent')?.reduce((n, x) => n + x, 0) === 200_002 && JSON.stringify(line('advertising')) === '[0,0,100000]' && r.profit.reduce((n, x) => n + x, 0) === r.total.profit && r.total.profit === 300_000
+        ? ok('部門の利益と共通の合計が、会社の利益と 1 円まで同じ') : ng('部門の合計が会社と合わない', JSON.stringify(r).slice(0, 900));
+
+      const draft = (await at('/budget/draft', 'POST', {})).body?.budget;
+      const sum = (k) => draft?.budget?.monthly?.reduce((n, m) => n + m[k], 0);
+      draft?.budget?.version === 0 && draft.budget.year.sales > 0 && sum('sales') === draft.budget.year.sales && sum('operating') === draft.budget.year.operating
+        && draft.budget.rows.filter((x) => x.name === '売上高').reduce((n, x) => n + x.year, 0) === draft.budget.year.sales ? ok('締めた月から予算の下書きを作り、部門と月の合計が年度の額と同じ') : ng('予算の下書きが合わない', JSON.stringify(draft).slice(0, 900));
+      const decided = (await at('/budget/decide', 'POST', {})).body?.budget;
+      const shown = (await at('/budget')).body?.budget;
+      const gone = await at('/budget/draft', 'DELETE');
+      decided?.budget?.version === 1 && shown?.budget?.version === 1 && !shown.drafting && (shown.compare === null || shown.compare.month === month(-2)) && gone.status === 400
+        ? ok('決めた予算が残り、締めた月までの実績と比べ、決めた予算は下書きの口から消せない') : ng('決めた予算が合わない', JSON.stringify({ decided: decided?.budget?.version, shown, gone: gone.status }).slice(0, 900));
+
+      const reads = ['/units', `/unit-result?from=${month(-2)}&to=${month(-1)}`, `/unit-loose?from=${month(-2)}&to=${month(-1)}`, '/budget'];
+      const tries = [['/units', 'POST', { name: '確認用の侵入' }], [`/units/${ids[0]}`, 'DELETE'], [`/entries/${of('確認用の客')?.id}/unit`, 'PUT', { shares: [] }], ['/budget/draft', 'POST', {}], ['/budget/say', 'POST', { text: '売上を 1 割増やす' }], ['/budget/decide', 'POST', {}], ['/payroll', 'PUT', { units: true }]];
+      const outsider = await Promise.all([...reads.map((p) => at(p, 'GET', undefined, 'member')), ...tries.map(([p, m, x]) => at(p, m, x, 'member'))]);
+      const other = await Promise.all([...reads.map((p) => at(p, 'GET', undefined, 'admin', 'b')), at(`/units/${ids[0]}`, 'DELETE', undefined, 'admin', 'b')]);
+      const still = (await at('/units')).body?.units?.filter((u) => u.active).length;
+      outsider.every((x) => x.status >= 400) && other.at(-1).status >= 400 && still === 2 && [...outsider, ...other].every((x) => !/確認用/.test(JSON.stringify(x.body ?? '')))
+        ? ok('帳簿を見られない人と、ほかの会社の人は、部門と予算を見ることも変えることもできない') : ng('部門と予算が、見られない人に開いている', JSON.stringify({ outsider: outsider.map((x) => x.status), other: other.map((x) => x.status), still }));
+    }
+  } catch (err) {
+    ng('部門と予算の確認が途中で止まった', String(err?.stack ?? err));
+  } finally {
+    if (used.length === 0) {
+      for (const t of ['bk_budgets', 'bk_unit_rules', 'bk_unit_marks', 'bk_units', 'bk_repeats', 'bk_party_names', 'bk_opening_parts', 'bk_cash_plans', 'bk_outlooks', 'bk_advice', 'bk_periods', 'bk_entries', 'bk_events']) await owner.query(`delete from ${t} where tenant_id = 't-alpha'`).catch(() => undefined);
       const json = (v) => (v ? JSON.stringify(v) : null);
       await owner.query(`update tenant_settings set accounting = $1, company = $2, hr = $3 where tenant_id = 't-alpha'`, [json(saved[0]?.accounting), json(saved[0]?.company), json(saved[0]?.hr)]).catch(() => undefined);
     }

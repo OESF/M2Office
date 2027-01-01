@@ -9,7 +9,7 @@ import JSZip from 'jszip';
 import { PDFDocument, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
 import {
   ACCOUNTING_BETA_MARK, ACCOUNTING_BETA_NOTE, BK_ACTION_LABELS, BK_DECIDED_LABELS, BK_DEP_LABELS, BK_LIMITS, BK_SECTION_LABELS, BK_SOURCE_LABELS, bkEntryNumber, bkIsBalance, bkIsDebit,
-  type BkAccount, type BkAsset, type BkBankAccount, type BkBankRow, type BkBreakdown, type BkOpeningPart, type BkPartyName, type BkRepeat, type BkClosingAnswers, type BkClosingView, type BkCorpAnswers, type BkCtAnswers, type BkFiler, type BkEntry, type BkExportFormat, type BkLine, type BkLoan, type BkMonthResult, type BkOutlookSaved, type BkDeadlineSaved, type BkTaxRecord, type BkPeriod, type BkRule, type BkStatementLine, type BkStatements, type BkTrial, type BkVoucher,
+  type BkAccount, type BkAsset, type BkBudget, type BkUnit, type BkUnitMark, type BkUnitResult, type BkUnitRule, type BkBankAccount, type BkBankRow, type BkBreakdown, type BkOpeningPart, type BkPartyName, type BkRepeat, type BkClosingAnswers, type BkClosingView, type BkCorpAnswers, type BkCtAnswers, type BkFiler, type BkEntry, type BkExportFormat, type BkLine, type BkLoan, type BkMonthResult, type BkOutlookSaved, type BkDeadlineSaved, type BkTaxRecord, type BkPeriod, type BkRule, type BkStatementLine, type BkStatements, type BkTrial, type BkVoucher,
 } from '@m2office/shared';
 import { encodeShiftJis } from '../expenses/export.js';
 import { renderDocx } from '../files/docx.js';
@@ -36,6 +36,8 @@ export interface ExportInput {
   bankRows: BkBankRow[];
   /** 相手（口座・借入）ごとの内訳と、会計ソフトの「補助科目」に入れる名前（第58.31.7節） */
   parties?: { breakdowns: BkBreakdown[]; subs: SubNames };
+  /** 部門ごとの損益と、仕訳の行の分け方（第58.31.6節）。部門を使っていなければ `null` */
+  units?: { result: BkUnitResult; split: (e: BkEntry) => { line: BkLine; unit: string }[]; names: Map<string, string> } | null;
   results: BkMonthResult[];
   statements: BkStatements;
   vouchers: BkVoucher[];
@@ -63,7 +65,7 @@ export interface ExportInput {
   loans?: { loan: BkLoan; file: Uint8Array | null }[];
   cash?: Record<string, unknown>;
   /** 毎月の仕訳・相手の名前のまとめ・始めの残高の内訳（第58.31.7節・第58.31.8節） */
-  more?: { repeats: BkRepeat[]; names: BkPartyName[]; openingParts: BkOpeningPart[] };
+  more?: { repeats: BkRepeat[]; names: BkPartyName[]; openingParts: BkOpeningPart[]; units: BkUnit[]; unitMarks: BkUnitMark[]; unitRules: BkUnitRule[]; budgets: BkBudget[] };
   returns?: { consumption: { to: string; answers: Partial<BkCtAnswers> }[]; corporate: { to: string; answers: Partial<BkCorpAnswers> }[] };
   now: Date;
 }
@@ -121,10 +123,34 @@ const plainNames = (books: Books): SubNames => { const names = new Map(books.acc
 /** 補助科目の名前（会計ソフトの取り込みを壊す記号と、長すぎる分を除く）。 */
 const subText = (v: string, max: number): string => v.replace(/[,"\s]+/g, ' ').trim().slice(0, max);
 
+/** 会計ソフトの「部門」の欄の名前。上限は、弥生会計が半角 24 桁（全角 12 字）、マネーフォワードが 20 字。短くして同じになる名前には、番号を付ける。 */
+export function unitNames(names: ReadonlyMap<string, string>, width: number): Map<string, string> {
+  const size = (s: string) => [...s].reduce((n, ch) => n + (/[\u0020-\u007e\uff61-\uff9f]/.test(ch) ? 1 : 2), 0);
+  const cut = (s: string, max: number) => { let t = s; while (size(t) > max) t = [...t].slice(0, -1).join(''); return t; };
+  const used = new Set<string>();
+  return new Map([...names].map(([id, name]) => {
+    const clean = name.replace(/[,"\s]+/g, ' ').trim();
+    let out = cut(clean, width);
+    for (let n = 2; used.has(out); n += 1) out = `${cut(clean, width - String(n).length)}${n}`;
+    used.add(out);
+    return [id, out];
+  }));
+}
+
+/** 部門ごとに行を分けた仕訳と、行から部門の名前を引く関数。 */
+function withUnits(entries: BkEntry[], units: NonNullable<ExportInput['units']>, width: number): { entries: BkEntry[]; unitOf: (l: BkLine) => string } {
+  const names = unitNames(units.names, width);
+  const of = new Map<BkLine, string>();
+  return {
+    entries: entries.map((e) => ({ ...e, lines: units.split(e).map(({ line, unit }) => { if (unit) of.set(line, names.get(unit) ?? ''); return line; }) })),
+    unitOf: (l) => of.get(l) ?? '',
+  };
+}
+
 /** 弥生インポート形式（25 項目・見出しなし）。複合の仕訳は、借方と貸方の同じ額の行に分ける。 */
-export function yayoiJournal(entries: BkEntry[], books: Books, subs: SubNames = plainNames(books)): string {
+export function yayoiJournal(entries: BkEntry[], books: Books, subs: SubNames = plainNames(books), unitOf: (l: BkLine) => string = () => ''): string {
   const [excluded, exempt] = [isExcluded(books.settings), books.settings.taxpayer === 'exempt'];
-  const side = (e: BkEntry, l: BkLine, amount: number, tax: number): Row => { const n = subs(e, l); return [n.account.slice(0, 24), subText(n.sub, 24), '', yayoiTaxName(l, excluded, exempt), amount,
+  const side = (e: BkEntry, l: BkLine, amount: number, tax: number): Row => { const n = subs(e, l); return [n.account.slice(0, 24), subText(n.sub, 24), unitOf(l), yayoiTaxName(l, excluded, exempt), amount,
     excluded && (l.tax.kind === 'sales' || (l.tax.kind === 'purchase' && l.tax.deduct === 100)) ? tax : '']; };
   return toCsv(entries.flatMap((e) => pairLines(e.lines).map((p): Row => ['2000', '', '', e.date.replace(/-/g, '/'), ...side(e, p.debit, p.amount, p.debitTax), ...side(e, p.credit, p.amount, p.creditTax), text(e, 64), '', '', '0', '', '', '', '', 'no'])));
 }
@@ -134,10 +160,10 @@ const MF_HEAD = ['取引No', '取引日', '借方勘定科目', '借方補助科
   '摘要', '仕訳メモ', 'タグ', 'MF仕訳タイプ', '決算整理仕訳', '作成日時', '作成者', '最終更新日時', '最終更新者'];
 
 /** マネーフォワード クラウド会計の仕訳帳のインポートの形。同じ仕訳の行は、同じ取引 No にする。売上の税区分は書かず、マネーフォワードの科目の既定に任せる。 */
-export function moneyForwardJournal(entries: BkEntry[], books: Books, subs: SubNames = plainNames(books)): string {
+export function moneyForwardJournal(entries: BkEntry[], books: Books, subs: SubNames = plainNames(books), unitOf: (l: BkLine) => string = () => ''): string {
   const exempt = books.settings.taxpayer === 'exempt';
   // 「取引先」の欄は、マネーフォワードに無い名前を足せないので空けておき、名前は補助科目に入れる
-  const side = (e: BkEntry, l: BkLine, amount: number): Row => { const n = subs(e, l); return [n.account, subText(n.sub, 40), '', '', exempt || l.tax.kind === 'none' ? '対象外' : l.tax.kind === 'purchase' ? MF_RATES[l.tax.rate]! : '',
+  const side = (e: BkEntry, l: BkLine, amount: number): Row => { const n = subs(e, l); return [n.account, subText(n.sub, 40), unitOf(l), '', exempt || l.tax.kind === 'none' ? '対象外' : l.tax.kind === 'purchase' ? MF_RATES[l.tax.rate]! : '',
     exempt || l.tax.kind !== 'purchase' || !l.tax.verified ? '' : l.tax.deduct === 100 ? '適格' : l.tax.deduct === 0 ? '控除なし' : `${l.tax.deduct}％控除`, amount, '']; };
   return toCsv([MF_HEAD, ...entries.flatMap((e, n) => pairLines(e.lines).map((p): Row => [n + 1, e.date.replace(/-/g, '/'), ...side(e, p.debit, p.amount), ...side(e, p.credit, p.amount), text(e, 200), '', '', '', '', '', '', '', '']))]);
 }
@@ -166,6 +192,11 @@ export const RESULT_LINES: [keyof BkMonthResult, string][] = [['sales', '売上�
   ['cash', '月末の現金と預金'], ['receivable', '月末の売掛'], ['payable', '月末の買掛と未払']];
 const resultRows = (list: BkMonthResult[]): Row[] => RESULT_LINES.map(([k, label], i) => [label, ...list.map((r) => r[k] as number), i < 7 ? list.reduce((n, r) => n + (r[k] as number), 0) : '']);
 
+/** 部門ごとの損益の行。 */
+const unitRows = (r: BkUnitResult): Row[] => [
+  ...r.rows.map((x): Row => [x.name, ...x.amounts, x.total]), ['売上の合計', ...r.sales, r.total.sales], ['費用の合計', ...r.costs, r.total.costs], ['部門の利益', ...r.profit, r.total.profit],
+];
+
 async function workbook(i: ExportInput, files: Map<string, string>): Promise<Uint8Array> {
   const { accounts } = i.books;
   const live = i.entries.filter((e) => !e.voidedAt && e.source !== 'opening');
@@ -186,6 +217,7 @@ async function workbook(i: ExportInput, files: Map<string, string>): Promise<Uin
     { title: 'キャッシュフロー計算書', columns: ['', '額'], rows: statementRows(s.cashflow) },
     { title: '試算表', columns: TRIAL_COLUMNS, rows: trialRows(trial) },
     ...(i.parties ? [{ title: '相手ごとの内訳', columns: ['科目', '相手・口座・借入', '始めの残り', '借方', '貸方', '終わりの残り'], rows: breakdownRows(i.parties.breakdowns) }] : []),
+    ...(i.units ? [{ title: '部門ごと', columns: ['科目', ...i.units.result.units.map((u) => u.name), '会社'], rows: unitRows(i.units.result) }] : []),
     { title: '月の推移', columns: ['', ...i.results.map((r) => `${r.month}${r.closed ? '' : '（締め前）'}`), '合計'], rows: resultRows(i.results) },
     { title: '仕訳帳', columns: JOURNAL_COLUMNS.slice(0, -1), rows: journalRows(live, accounts, files).map((r) => r.slice(0, -1)) },
     { title: '総勘定元帳', columns: LEDGER, rows: ledger(accounts.filter((a) => used.has(a.id))) },
@@ -370,12 +402,14 @@ export async function buildExport(i: ExportInput): Promise<Out | { error: string
     const notes = [
       ...(held.length > 0 ? [`${format === 'yayoi' ? '弥生会計' : 'マネーフォワード'}の仕訳に入れていないものが ${held.length} 件あります（${held.slice(0, 5).map((e) => bkEntryNumber(e.no)).join('・')}${held.length > 5 ? ' ほか' : ''}）。会計ソフトの税区分の名前が発表されていない税率のためです。会計ソフトに手で入れてください`] : []),
     ];
-    return { bytes: encodeShiftJis(format === 'yayoi' ? yayoiJournal(list, i.books, i.parties?.subs) : moneyForwardJournal(list, i.books, i.parties?.subs)), notes };
+    const u = i.units ? withUnits(list, i.units, format === 'yayoi' ? 24 : 40) : { entries: list, unitOf: undefined };
+    return { bytes: encodeShiftJis((format === 'yayoi' ? yayoiJournal : moneyForwardJournal)(u.entries, i.books, i.parties?.subs, u.unitOf)), notes };
   };
   const common = ['科目の名前が会計ソフトと違うと取り込めません。会計ソフトの科目の名前に、そろえてください', '補助科目の欄に、相手と口座の名前が入っています。会計ソフトに無い名前は、取り込むときの画面で、作るか、いまの補助科目に合わせるかを選んでください', ...(i.closed ? [] : ['まだ締めていない月が入っています。数字は変わることがあります'])];
+  const unitNote = i.units ? ['部門の欄に、M2Office の部門の名前が入っています。会計ソフトに無い部門は、取り込むときの画面で作ってください。弥生会計のスタンダードと、やよいの青色申告では、部門は取り込めません'] : [];
   if (i.format === 'yayoi' || i.format === 'moneyforward') {
     const j = journal(i.format);
-    return { name: `仕訳_${i.format === 'yayoi' ? '弥生' : 'マネーフォワード'}_${period}.csv`, mime: 'text/csv; charset=Shift_JIS', bytes: j.bytes, notes: [...j.notes, ...common] };
+    return { name: `仕訳_${i.format === 'yayoi' ? '弥生' : 'マネーフォワード'}_${period}.csv`, mime: 'text/csv; charset=Shift_JIS', bytes: j.bytes, notes: [...j.notes, ...unitNote, ...common] };
   }
   if (i.format === 'xlsx') return { name: `帳簿_${period}.xlsx`, mime: XLSX, bytes: await workbook(i, new Map()), notes: common.slice(2) };
   if (i.format === 'statements') return { name: `決算書_${period}.pdf`, mime: 'application/pdf', bytes: await statementsPdf(i.statements, isExcluded(settings), i.now), notes: [...i.statements.problems, ...common.slice(2)] };
@@ -412,7 +446,7 @@ export async function buildExport(i: ExportInput): Promise<Out | { error: string
   const banks = new Map(i.banks.map((b) => [b.id, b.name]));
   const entryNo = new Map(i.entries.map((e) => [e.id, bkEntryNumber(e.no)]));
   zip.file(`明細_${period}.csv`, await renderSheet('明細', ['口座', '日付', '摘要', '増減', '残高', '仕訳の番号'], i.bankRows.map((r) => [banks.get(r.bankAccountId) ?? '', r.date, r.description, r.amount, r.balance ?? '', r.entryId ? entryNo.get(r.entryId) ?? '' : '']), 'csv'));
-  const notes = [...y.notes, ...m.notes, ...common];
+  const notes = [...y.notes, ...m.notes, ...unitNote, ...common];
   if (i.format === 'zip') {
     zip.file('見直しておくこと.txt', `\ufeff${questionsText(i)}${notes.length > 0 ? `\r\n\r\n■ ファイルについて\r\n${notes.map((n) => `- ${n}`).join('\r\n')}` : ''}`);
     return { name: `帳簿のまとめ_${period}.zip`, mime: 'application/zip', bytes: await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' }), notes };
@@ -431,7 +465,8 @@ export async function buildExport(i: ExportInput): Promise<Out | { error: string
   zip.file('期限の記録.json', JSON.stringify(i.deadlines ?? [], null, 2));
   zip.file('年度の見込み.json', JSON.stringify(i.outlooks ?? [], null, 2));
   zip.file('お金の予定.json', JSON.stringify(i.cash ?? {}, null, 2));
-  if (i.more) { zip.file('毎月の仕訳.json', JSON.stringify(i.more.repeats, null, 2)); zip.file('相手の名前のまとめ.json', JSON.stringify(i.more.names, null, 2)); zip.file('始めの残高の内訳.json', JSON.stringify(i.more.openingParts, null, 2)); }
+  if (i.more) { zip.file('毎月の仕訳.json', JSON.stringify(i.more.repeats, null, 2)); zip.file('相手の名前のまとめ.json', JSON.stringify(i.more.names, null, 2)); zip.file('始めの残高の内訳.json', JSON.stringify(i.more.openingParts, null, 2));
+    zip.file('部門.json', JSON.stringify({ units: i.more.units, rules: i.more.unitRules, marks: i.more.unitMarks }, null, 2)); zip.file('予算.json', JSON.stringify(i.more.budgets, null, 2)); }
   for (const [n, { loan, file }] of (i.loans ?? []).entries()) {
     const head = `借入/${String(n + 1).padStart(2, '0')}_${loan.lender.replace(/[\\/:*?"<>|\s]/g, '_')}`;
     zip.file(`${head}.csv`, await renderSheet('返済の予定', ['返す日', '元金', '利息', '残り'], loan.rows.map((r) => [r.on, r.principal, r.interest, r.balance ?? '']), 'csv'));

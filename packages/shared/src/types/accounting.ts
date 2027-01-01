@@ -231,7 +231,11 @@ export interface AccountingSettings {
   /** 税込で記帳するか、税抜で記帳するか。`null` なら税込のまま出す */
   taxMethod: 'included' | 'excluded' | null;
   /** 給与の合計をつなぐか。人事の担当だけが入れられる（第58.5節、Q-545） */
-  payroll: { linked: boolean; by: string | null; at: string | null };
+  payroll: {
+    linked: boolean; by: string | null; at: string | null;
+    /** 3 人以上の部門の合計も受け取るか（第58.31.6節）。人事の担当だけが入れられる。前の版で保存した設定には無い */
+    units?: boolean;
+  };
   /** 個人事業会計だけで使う設定（第61章）。前の版で保存した設定には無いので、引くときは既定と重ねる */
   sole?: BkSoleSettings;
 }
@@ -643,6 +647,6 @@ export function bkFiscalYear(month: string, startMonth: number): { from: string;
 export const BK_ACTION_LABELS: Record<string, string> = {
   create: '入れた', update: '直した', void: '取り消した', review: '確かめた', attach: '証憑を付けた', close: '月を締めた', reopen: '月を開け直した', lock: '年度を閉じた',
   opening: '始めの残高を入れた', import: '明細を入れた', export: '書き出した', account: '科目を変えた', 'accounts-import': '科目の一覧を読み込んだ', 'accounts-undo': '科目の読み込みを元に戻した', bank: '口座を変えた', rule: '覚えを変えた', settings: '設定を変えた',
-  repeat_add: '毎月の仕訳を足した', repeat_stop: '毎月の仕訳をやめた', party_name: '相手の名前のまとめを変えた', opening_parts: '始めの残高の内訳を変えた', late_mail: '入金をたずねるメールを送った',
+  unit: '部門を変えた', unit_mark: '部門を付けた', unit_rule: '部門の覚えを変えた', budget_draft: '予算の下書きを作った', budget_edit: '予算の下書きを直した', budget_decide: '予算を決めた', repeat_add: '毎月の仕訳を足した', repeat_stop: '毎月の仕訳をやめた', party_name: '相手の名前のまとめを変えた', opening_parts: '始めの残高の内訳を変えた', late_mail: '入金をたずねるメールを送った',
   asset: '固定資産の台帳を変えた', closing: '決算の答えを変えた', return: '申告の答えを変えた', filer: '申告書に書く会社の情報を変えた', income: '確定申告の答えを変えた', 'income-owner': '確定申告を見られる人を変えた', loan_add: '借入を入れた', loan_replace: '返済の予定表を差し替えた', loan_delete: '借入を削除した',
 };

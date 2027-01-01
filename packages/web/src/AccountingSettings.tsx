@@ -6,11 +6,12 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import { BK_ROLE_LABELS, BK_SECTIONS, BK_SECTION_LABELS, BK_SOLE_LIMITS, bkIsBalance, bkIsDebit, bkSoleOf, bkTaxRuleAt, type BkAccount, type BkFamilyDeclared, type BkFiling, type BkRule, type BkSection, type BkTaxDefault, type AccountingSettings } from '@m2office/shared';
+import { BK_ROLE_LABELS, BK_SECTIONS, BK_SECTION_LABELS, BK_SOLE_LIMITS, BK_UNIT_LIMITS, bkIsBalance, bkIsDebit, bkSoleOf, bkTaxRuleAt, type BkAccount, type BkFamilyDeclared, type BkFiling, type BkRule, type BkSection, type BkTaxDefault, type AccountingSettings } from '@m2office/shared';
 import { api, describeError, type AccountingOverview } from './api.js';
 import { Accounts } from './AccountingAccounts.js';
 import { monthText } from './AccountingEntry.js';
 import { OpeningParts } from './AccountingParties.js';
+import { UnitSettings } from './AccountingUnits.js';
 import { ExpenseNoteText, today, yen, type ExpenseNote } from './ExpenseForm.js';
 import { SaveButton } from './save.js';
 
@@ -24,6 +25,7 @@ export function AccountingSettingsForm({ o, onSaved }: { o: AccountingOverview; 
       {officer && o.ready && <Accounts o={o} onSaved={onSaved} />}
       {officer && o.ready && <Opening o={o} onSaved={onSaved} />}
       {officer && o.ready && o.hasOpening && <OpeningParts o={o} />}
+      {officer && o.ready && <UnitSettings o={o} onSaved={onSaved} />}
       {(officer || admin) && <People o={o} onSaved={onSaved} />}
       {hr && <Payroll o={o} onSaved={onSaved} />}
       {!hr && officer && <p className="muted small">給与: {o.settings.payroll.linked ? '会社の合計をつないでいます' : 'つないでいません（つなげるのは人事の担当だけです）'}</p>}
@@ -46,7 +48,7 @@ function Basics({ o, onSaved }: { o: AccountingOverview; onSaved: () => void }) 
       <h3>始め方</h3>
       {!o.ready && <p className="small">{o.form === 'sole'
         ? '個人事業主のための会計です。年は 1 月から 12 月です。はじめの 3 か月は、いまの帳簿と並べて付けて、数字が合うことを確かめてください。'
-        : '中小の法人のための会計です。外貨・工事の原価・部門ごとの計算には、まだ対応していません。はじめの 3 か月は、いまの会計と並べて付けて、数字が合うことを確かめてください。'}</p>}
+        : '中小の法人のための会計です。外貨・工事の原価の計算には、まだ対応していません。はじめの 3 か月は、いまの会計と並べて付けて、数字が合うことを確かめてください。'}</p>}
       <div className="exp-grid">
         <label>付け始める月<input type="month" value={v.startMonth} max={today().slice(0, 7)} disabled={o.periods.length > 0} onChange={set('startMonth')} /><span className="muted small">年度の始めの月（{o.fiscalStartMonth} 月）からがおすすめです</span></label>
         <label>消費税<select value={v.taxpayer} onChange={set('taxpayer')}><option value="">分からない</option><option value="taxable">納めている（課税事業者）</option><option value="exempt">納めていない（免税事業者）</option></select></label>
@@ -196,10 +198,12 @@ function Payroll({ o, onSaved }: { o: AccountingOverview; onSaved: () => void })
       setAsk(''); setNote({ kind: 'ok', text: linked ? 'つなぎました。確定した給与の合計が、帳簿に入ります。' : '外しました。これからの給与は、帳簿に入りません。' }); onSaved();
     } catch (e) { setNote({ kind: 'error', text: describeError(e, '変えられませんでした') }); }
   };
+  const units = async (on: boolean) => { try { await api.accounting.setPayrollUnits(on); setNote(null); onSaved(); } catch (e) { setNote({ kind: 'error', text: describeError(e, '変えられませんでした') }); } };
   return (
     <section className="card exp-form">
       <h3>給与をつなぐ</h3>
       <p className="small">{o.settings.payroll.linked ? '給与の会社の合計を、帳簿につないでいます。' : 'つないでいません。'}</p>
+      {o.settings.payroll.linked && o.units.length > 0 && <label className="exp-check"><input type="checkbox" checked={o.settings.payroll.units === true} onChange={(e) => void units(e.target.checked)} />{BK_UNIT_LIMITS.people} 人以上の部門の給与は、部門の合計も渡す</label>}
       {ask && <p className="exp-warn small">{ask}</p>}
       <ExpenseNoteText note={note} />
       <div className="row">

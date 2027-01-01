@@ -31,7 +31,10 @@ export function setup(o: { guess?: (text: string) => Guess; start?: string | nul
   const audits: string[] = [];
   const files = new Map<string, Uint8Array>();
   const docs: StoredDoc[] = [];
-  const data = { runs: [] as unknown[], slips: [] as unknown[], expenses: [] as unknown[], read: {} as object, answer: {} as object };
+  const data = {
+    runs: [] as unknown[], slips: [] as unknown[], expenses: [] as unknown[], orders: [] as unknown[], read: {} as object, answer: {} as object,
+    people: [{ id: 'e0', category: 'officer', status: 'active' }, { id: 'e1', category: 'regular', status: 'active' }] as unknown[],
+  };
   const prompts: string[] = [];
   const repo = {
     listUsers: async () => users, findUserById: async (_t: string, id: string) => users.find((u) => u.id === id) ?? null, getTenantSettings: async () => settings,
@@ -51,8 +54,8 @@ export function setup(o: { guess?: (text: string) => Guess; start?: string | nul
   const llm = o.ai === false ? { name: 'unconfigured' } : { name: 'test', complete, extractFromImage: async () => ({ text: JSON.stringify(data.read), tokensUsed: 1 }) };
   const service = new AccountingService({
     store, repo, now: () => clock, files: { put: async (t: string, k: string, b: Uint8Array) => { files.set(`${t}/${k}`, b); }, get: async (t: string, k: string) => files.get(`${t}/${k}`) ?? null, remove: async () => undefined },
-    expenses: { listItems: async () => data.expenses } as never, payroll: { listRuns: async () => data.runs, listSlips: async () => data.slips } as never, employees: { listEmployees: async () => [{ id: 'e0', category: 'officer', status: 'active' }, { id: 'e1', category: 'regular', status: 'active' }] } as never,
-    sales: { listDocs: async () => docs, listOrders: async () => [] }, llmFor: async () => llm as never,
+    expenses: { listItems: async () => data.expenses } as never, payroll: { listRuns: async () => data.runs, listSlips: async (_t: string, id: string) => (data.slips as { runId?: string }[]).filter((x) => !x.runId || !data.runs.some((r) => (r as { id: string }).id === x.runId) || x.runId === id) } as never, employees: { listEmployees: async () => data.people } as never,
+    sales: { listDocs: async () => docs, listOrders: async () => data.orders as never }, llmFor: async () => llm as never,
   });
   return { service, store, notes, audits, docs, data, prompts, files, setClock: (s: string) => { clock = new Date(s); }, settings: () => settings };
 }

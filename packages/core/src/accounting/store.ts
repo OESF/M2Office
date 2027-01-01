@@ -8,7 +8,7 @@
 import type { TaxPage, TaxPageStore } from './tax-pages.js';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
-import type { BkLoan, BkOpeningPart, BkPartyName, BkRepeat, BkSampleMark, BkDeadlineSaved, BkAccount, BkAdvice, BkAsset, BkBankAccount, BkClosingAnswers, BkCorpAnswers, BkCtAnswers, BkIncomeAnswers, BkIncomeFiled, BkSoleAnswers, BkFiler, BkBankRow, BkCsvLayout, BkEntry, BkLine, BkNote, BkOutlookSaved, BkPeriod, BkRule, BkShare, BkSource, BkTax, BkTaxRecord, BkTaxWork, BkVoucher } from '@m2office/shared';
+import type { BkBudget, BkUnit, BkUnitMark, BkUnitRule, BkLoan, BkOpeningPart, BkPartyName, BkRepeat, BkSampleMark, BkDeadlineSaved, BkAccount, BkAdvice, BkAsset, BkBankAccount, BkClosingAnswers, BkCorpAnswers, BkCtAnswers, BkIncomeAnswers, BkIncomeFiled, BkSoleAnswers, BkFiler, BkBankRow, BkCsvLayout, BkEntry, BkLine, BkNote, BkOutlookSaved, BkPeriod, BkRule, BkShare, BkSource, BkTax, BkTaxRecord, BkTaxWork, BkVoucher } from '@m2office/shared';
 import { insertSampleBooks, type SampleBefore } from './sample-store.js';
 import { createPool } from '../repository/pool.js';
 import { incomeKeptUntil } from './returns/income-keep.js';
@@ -223,6 +223,30 @@ export interface AccountingStore extends TaxPageStore {
   /** 始めの残高の、相手ごとの内訳。保存は丸ごと入れ替える */
   listOpeningParts(tenantId: string): Promise<BkOpeningPart[]>;
   saveOpeningParts(tenantId: string, parts: BkOpeningPart[]): Promise<void>;
+  /** 部門（第58.31.6節）。やめたものも返す。並び順 */
+  listUnits(tenantId: string): Promise<BkUnit[]>;
+  /** 足すか直す。同じ名前の部門がほかにあれば `false` */
+  saveUnit(tenantId: string, u: BkUnit): Promise<boolean>;
+  deleteUnit(tenantId: string, id: string): Promise<boolean>;
+  /** 仕訳に付けた部門。`from`・`to` は仕訳の日付 */
+  listUnitMarks(tenantId: string, q?: { from?: string; to?: string; entryId?: string }): Promise<BkUnitMark[]>;
+  /** 部門を付ける。**自動で決めたもの（`by` が `user` でないもの）は、人が決めたものを上書きしない** */
+  saveUnitMarks(tenantId: string, marks: Omit<BkUnitMark, 'updatedAt'>[]): Promise<void>;
+  /** 自動で付けたものを外す（人が決めたものは残す）。`by` を渡せば、その決め方のものだけ */
+  deleteUnitMarks(tenantId: string, q: { entryIds: string[] } | { by: BkUnitMark['by'] }): Promise<void>;
+  listUnitRules(tenantId: string): Promise<BkUnitRule[]>;
+  saveUnitRule(tenantId: string, r: BkUnitRule, by: string): Promise<void>;
+  deleteUnitRule(tenantId: string, key: string): Promise<boolean>;
+  /** 予算（第58.31.5節）。年度・版の順 */
+  listBudgets(tenantId: string, yearTo?: string): Promise<BkBudget[]>;
+  /** 下書きを足す。その年度の下書きがもうあれば `false` */
+  addBudget(tenantId: string, b: BkBudget): Promise<boolean>;
+  /** 下書きを書き換える。読んだ後にほかの人が直していれば（`rev` が違えば）`false` */
+  updateBudget(tenantId: string, b: BkBudget): Promise<boolean>;
+  /** 下書きを、次の番号の予算として決める。`rev` が違えば `null` */
+  decideBudget(tenantId: string, b: Pick<BkBudget, 'id' | 'yearTo' | 'rev'>, by: string, at: string): Promise<number | null>;
+  /** 下書きを削除する。決めた予算は消せない */
+  deleteBudget(tenantId: string, id: string): Promise<boolean>;
   /** 期限に残したこと（第58.23.7節）と、知らせた段。日は残さない */
   listDeadlines(tenantId: string): Promise<StoredDeadline[]>;
   saveDeadline(tenantId: string, key: string, data: BkDeadlineSaved, by: string): Promise<void>;
@@ -851,6 +875,80 @@ export class PostgresAccountingStore implements AccountingStore {
     });
   }
 
+  async listUnits(tenantId: string): Promise<BkUnit[]> {
+    return this.q<BkUnit & pg.QueryResultRow>(tenantId, 'select id, name, departments, bank_ids as "bankIds", active, sort from bk_units where tenant_id = $1 order by sort, created_at, id', [tenantId]);
+  }
+
+  async saveUnit(tenantId: string, u: BkUnit): Promise<boolean> {
+    return (await this.q(tenantId, `insert into bk_units (tenant_id, id, name, departments, bank_ids, active, sort)
+      select $1, $2, $3, $4::jsonb, $5::jsonb, $6, $7 where not exists (select 1 from bk_units where tenant_id = $1 and name = $3 and id <> $2)
+      on conflict (tenant_id, id) do update set name = $3, departments = $4::jsonb, bank_ids = $5::jsonb, active = $6, sort = $7 returning id`,
+    [tenantId, u.id, u.name, JSON.stringify(u.departments), JSON.stringify(u.bankIds), u.active, u.sort])).length > 0;
+  }
+
+  async deleteUnit(tenantId: string, id: string): Promise<boolean> {
+    return (await this.q(tenantId, 'delete from bk_units where tenant_id = $1 and id = $2 returning id', [tenantId, id])).length > 0;
+  }
+
+  async listUnitMarks(tenantId: string, q: { from?: string; to?: string; entryId?: string } = {}): Promise<BkUnitMark[]> {
+    return (await this.q<{ entry_id: string; decided: BkUnitMark['by']; data: Pick<BkUnitMark, 'shares' | 'rows' | 'parts' | 'shape'>; updated_by: string; updated_at: Date }>(tenantId,
+      `select m.entry_id, m.decided, m.data, m.updated_by, m.updated_at from bk_unit_marks m join bk_entries e on e.tenant_id = m.tenant_id and e.id = m.entry_id
+       where m.tenant_id = $1 and ($2::date is null or e.entry_on >= $2::date) and ($3::date is null or e.entry_on <= $3::date) and ($4::text is null or m.entry_id = $4)`,
+      [tenantId, q.from ?? null, q.to ?? null, q.entryId ?? null])).map((r) => ({ entryId: r.entry_id, by: r.decided, ...r.data, updatedBy: r.updated_by, updatedAt: iso(r.updated_at)! }));
+  }
+
+  async saveUnitMarks(tenantId: string, marks: Omit<BkUnitMark, 'updatedAt'>[]): Promise<void> {
+    if (marks.length === 0) return;
+    await this.q(tenantId, `insert into bk_unit_marks (tenant_id, entry_id, decided, data, updated_by)
+      select $1, x.id, x.by, x.data, x.who from jsonb_to_recordset($2::jsonb) as x(id text, by text, data jsonb, who text)
+      on conflict (tenant_id, entry_id) do update set decided = excluded.decided, data = excluded.data, updated_by = excluded.updated_by, updated_at = now()
+      where bk_unit_marks.decided <> 'user' or excluded.decided = 'user'`,
+    [tenantId, JSON.stringify(marks.map((m) => ({ id: m.entryId, by: m.by, data: { shares: m.shares, rows: m.rows, parts: m.parts, shape: m.shape }, who: m.updatedBy })))]);
+  }
+
+  async deleteUnitMarks(tenantId: string, q: { entryIds: string[] } | { by: BkUnitMark['by'] }): Promise<void> {
+    if ('by' in q) await this.q(tenantId, 'delete from bk_unit_marks where tenant_id = $1 and decided = $2', [tenantId, q.by]);
+    else await this.q(tenantId, `delete from bk_unit_marks where tenant_id = $1 and entry_id = any($2) and decided <> 'user'`, [tenantId, q.entryIds]);
+  }
+
+  async listUnitRules(tenantId: string): Promise<BkUnitRule[]> {
+    return this.q<BkUnitRule & pg.QueryResultRow>(tenantId, 'select key, name, shares from bk_unit_rules where tenant_id = $1 order by name, key', [tenantId]);
+  }
+
+  async saveUnitRule(tenantId: string, r: BkUnitRule, by: string): Promise<void> {
+    await this.q(tenantId, `insert into bk_unit_rules (tenant_id, key, name, shares, updated_by) values ($1, $2, $3, $4, $5)
+      on conflict (tenant_id, key) do update set name = $3, shares = $4, updated_by = $5, updated_at = now()`, [tenantId, r.key, r.name, JSON.stringify(r.shares), by]);
+  }
+
+  async deleteUnitRule(tenantId: string, key: string): Promise<boolean> {
+    return (await this.q(tenantId, 'delete from bk_unit_rules where tenant_id = $1 and key = $2 returning key', [tenantId, key])).length > 0;
+  }
+
+  async listBudgets(tenantId: string, yearTo?: string): Promise<BkBudget[]> {
+    return (await this.q<{ id: string; year_to: string; version: number; data: Pick<BkBudget, 'base' | 'changes' | 'notes'>; rev: number; created_by: string; created_at: Date; decided_by: string | null; decided_at: Date | null }>(tenantId,
+      'select * from bk_budgets where tenant_id = $1 and ($2::text is null or year_to = $2) order by year_to, version', [tenantId, yearTo ?? null]))
+      .map((r) => ({ id: r.id, yearTo: r.year_to, version: r.version, ...r.data, rev: r.rev, createdBy: r.created_by, createdAt: iso(r.created_at)!, decidedBy: r.decided_by, decidedAt: iso(r.decided_at) }));
+  }
+
+  async addBudget(tenantId: string, b: BkBudget): Promise<boolean> {
+    return (await this.q(tenantId, `insert into bk_budgets (tenant_id, id, year_to, version, data, created_by, created_at) values ($1, $2, $3, 0, $4, $5, $6) on conflict (tenant_id, year_to, version) do nothing returning id`,
+      [tenantId, b.id, b.yearTo, JSON.stringify({ base: b.base, changes: b.changes, notes: b.notes }), b.createdBy, b.createdAt])).length > 0;
+  }
+
+  async updateBudget(tenantId: string, b: BkBudget): Promise<boolean> {
+    return (await this.q(tenantId, 'update bk_budgets set data = $4, rev = rev + 1 where tenant_id = $1 and id = $2 and rev = $3 and version = 0 returning id',
+      [tenantId, b.id, b.rev, JSON.stringify({ base: b.base, changes: b.changes, notes: b.notes })])).length > 0;
+  }
+
+  async decideBudget(tenantId: string, b: Pick<BkBudget, 'id' | 'yearTo' | 'rev'>, by: string, at: string): Promise<number | null> {
+    return (await this.q<{ version: number }>(tenantId, `update bk_budgets set version = (select max(version) + 1 from bk_budgets where tenant_id = $1 and year_to = $4), rev = rev + 1, decided_by = $5, decided_at = $6
+      where tenant_id = $1 and id = $2 and rev = $3 and version = 0 returning version`, [tenantId, b.id, b.rev, b.yearTo, by, at]))[0]?.version ?? null;
+  }
+
+  async deleteBudget(tenantId: string, id: string): Promise<boolean> {
+    return (await this.q(tenantId, 'delete from bk_budgets where tenant_id = $1 and id = $2 and version = 0 returning id', [tenantId, id])).length > 0;
+  }
+
   async listDeadlines(tenantId: string): Promise<StoredDeadline[]> {
     return this.q<StoredDeadline>(tenantId, 'select key, data, notified from bk_deadlines where tenant_id = $1 order by key', [tenantId]);
   }
@@ -917,6 +1015,7 @@ export interface MemoryBooks {
   events: BkEvent[]; advice: Map<string, BkAdvice>; notes: BkNote[]; state: BkState; lastNo: number;
   assets: BkAsset[]; shares?: BkShare[]; closings: Map<string, BkClosingAnswers>; filer: BkFiler | null; returns: Map<string, Partial<ReturnAnswers[ReturnKind]>>; returnReminded: Map<string, number>; outlooks: Map<string, { answers: Partial<BkOutlookSaved>; notified: string[] }>; tax: StoredTax[]; deadlines: Map<string, { data: Partial<BkDeadlineSaved>; notified: string[] }>;
   loans: BkLoan[]; cash: Map<string, unknown>; repeats: BkRepeat[]; partyNames: BkPartyName[]; openingParts: BkOpeningPart[];
+  units: BkUnit[]; unitMarks: BkUnitMark[]; unitRules: BkUnitRule[]; budgets: BkBudget[];
 }
 
 /** テスト用の帳簿の置き場（メモリ）。締めた月を守る決まりも、データベースの引き金と同じに働く。 */
@@ -944,7 +1043,7 @@ export class MemoryAccountingStore implements AccountingStore {
   private of(t: string): MemoryBooks {
     const b = this.all.get(t) ?? {
       accounts: [], entries: [], banks: [], files: [], rows: [], vouchers: [], rules: [], periods: [], events: [], advice: new Map(), notes: [],
-      state: { syncedAt: null, syncError: '', archivedAt: null, reminded: '', sample: null }, lastNo: 0, assets: [], closings: new Map(), filer: null, returns: new Map(), returnReminded: new Map(), outlooks: new Map(), tax: [], deadlines: new Map(), loans: [], cash: new Map(), repeats: [], partyNames: [], openingParts: [],
+      state: { syncedAt: null, syncError: '', archivedAt: null, reminded: '', sample: null }, lastNo: 0, assets: [], closings: new Map(), filer: null, returns: new Map(), returnReminded: new Map(), outlooks: new Map(), tax: [], deadlines: new Map(), loans: [], cash: new Map(), repeats: [], partyNames: [], openingParts: [], units: [], unitMarks: [], unitRules: [], budgets: [],
     };
     this.all.set(t, b);
     return b;
@@ -1133,6 +1232,50 @@ export class MemoryAccountingStore implements AccountingStore {
   async deletePartyName(t: string, key: string) { const b = this.of(t); const n = b.partyNames.length; b.partyNames = b.partyNames.filter((x) => x.key !== key); return b.partyNames.length < n; }
   async listOpeningParts(t: string) { return structuredClone(this.of(t).openingParts); }
   async saveOpeningParts(t: string, parts: BkOpeningPart[]) { this.of(t).openingParts = structuredClone(parts); }
+  async listUnits(t: string) { return structuredClone(this.of(t).units).sort((a, b) => a.sort - b.sort); }
+  async saveUnit(t: string, u: BkUnit) {
+    const b = this.of(t);
+    if (b.units.some((x) => x.id !== u.id && x.name === u.name)) return false;
+    const n = b.units.findIndex((x) => x.id === u.id);
+    if (n < 0) b.units.push(structuredClone(u)); else b.units[n] = structuredClone(u);
+    return true;
+  }
+  async deleteUnit(t: string, id: string) { const b = this.of(t); const n = b.units.length; b.units = b.units.filter((x) => x.id !== id); return b.units.length < n; }
+  async listUnitMarks(t: string, q: { from?: string; to?: string; entryId?: string } = {}) {
+    const b = this.of(t);
+    const on = new Map(b.entries.map((e) => [e.id, e.date]));
+    return structuredClone(b.unitMarks.filter((m) => (!q.entryId || m.entryId === q.entryId) && (!q.from || on.get(m.entryId)! >= q.from) && (!q.to || on.get(m.entryId)! <= q.to)));
+  }
+  async saveUnitMarks(t: string, marks: Omit<BkUnitMark, 'updatedAt'>[]) {
+    const b = this.of(t);
+    for (const m of marks) {
+      const n = b.unitMarks.findIndex((x) => x.entryId === m.entryId);
+      if (n >= 0 && b.unitMarks[n]!.by === 'user' && m.by !== 'user') continue;
+      const next = { ...structuredClone(m), updatedAt: new Date().toISOString() };
+      if (n < 0) b.unitMarks.push(next); else b.unitMarks[n] = next;
+    }
+  }
+  async deleteUnitMarks(t: string, q: { entryIds: string[] } | { by: BkUnitMark['by'] }) {
+    const b = this.of(t);
+    b.unitMarks = b.unitMarks.filter((m) => ('by' in q ? m.by !== q.by : m.by === 'user' || !q.entryIds.includes(m.entryId)));
+  }
+  async listUnitRules(t: string) { return structuredClone(this.of(t).unitRules).sort((a, b) => a.name.localeCompare(b.name)); }
+  async saveUnitRule(t: string, r: BkUnitRule) { const b = this.of(t); b.unitRules = [...b.unitRules.filter((x) => x.key !== r.key), structuredClone(r)]; }
+  async deleteUnitRule(t: string, key: string) { const b = this.of(t); const n = b.unitRules.length; b.unitRules = b.unitRules.filter((x) => x.key !== key); return b.unitRules.length < n; }
+  async listBudgets(t: string, yearTo?: string) { return structuredClone(this.of(t).budgets.filter((b) => !yearTo || b.yearTo === yearTo)).sort((a, b) => a.yearTo.localeCompare(b.yearTo) || a.version - b.version); }
+  async addBudget(t: string, b: BkBudget) { const l = this.of(t).budgets; if (l.some((x) => x.yearTo === b.yearTo && x.version === 0)) return false; l.push(structuredClone({ ...b, version: 0, rev: 1 })); return true; }
+  async updateBudget(t: string, b: BkBudget) {
+    const cur = this.of(t).budgets.find((x) => x.id === b.id && x.rev === b.rev && x.version === 0);
+    if (cur) Object.assign(cur, structuredClone({ base: b.base, changes: b.changes, notes: b.notes }), { rev: cur.rev + 1 });
+    return !!cur;
+  }
+  async decideBudget(t: string, b: Pick<BkBudget, 'id' | 'yearTo' | 'rev'>, by: string, at: string) {
+    const l = this.of(t).budgets;
+    const cur = l.find((x) => x.id === b.id && x.rev === b.rev && x.version === 0);
+    if (!cur) return null;
+    return Object.assign(cur, { version: Math.max(...l.filter((x) => x.yearTo === b.yearTo).map((x) => x.version)) + 1, rev: cur.rev + 1, decidedBy: by, decidedAt: at }).version;
+  }
+  async deleteBudget(t: string, id: string) { const b = this.of(t); const n = b.budgets.length; b.budgets = b.budgets.filter((x) => x.id !== id || x.version !== 0); return b.budgets.length < n; }
   async getOutlook(t: string, yearTo: string) { return structuredClone(this.of(t).outlooks.get(yearTo) ?? null); }
   async saveOutlook(t: string, yearTo: string, answers: BkOutlookSaved) { const m = this.of(t).outlooks; m.set(yearTo, { answers: structuredClone(answers), notified: m.get(yearTo)?.notified ?? [] }); }
   async claimOutlook(t: string, yearTo: string, key: string) { const m = this.of(t).outlooks; const cur = m.get(yearTo) ?? { answers: {}, notified: [] }; if (cur.notified.includes(key)) return false; m.set(yearTo, { ...cur, notified: [...cur.notified, key] }); return true; }

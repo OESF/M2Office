@@ -3,6 +3,7 @@
  *
  * - 届出と申告の期限を調べる・届出を知らせに入れる・出したことにする（第58.23節）。**届出は出さない**
  * - 税の質問に答える（第58.22節）・年度の見込みと特例の比べを出す・これからの予定を見込みに入れる（第58.21節）
+ * - 部門ごとの損益・部門の分け方・予算（第58.31.5節・第58.31.6節）
  * - 遅れている入金・相手ごとの内訳・毎月の仕訳（第58.31.7節〜第58.31.9節）。入金をたずねるメールの材料と記録（**送るのは、承認の後の `gmail.send` だけ**）
  * - 数字を調べる・書類を入れる・現金の出し入れを入れる・経営の相談・「もしも」の計算・事情を覚える
  * - 個人事業の家事按分を、根拠と一緒に決める（第61.7節）
@@ -13,11 +14,12 @@
  * 明細と書類の言葉は社外の人の言葉なので、結果に `untrusted` を付ける（不変則 I-6）。
  */
 
-import { BK_INCOME_BILLS, BK_INCOME_DISABILITY, BK_INCOME_GIFTS, BK_INCOME_LIFE, BK_INCOME_QUAKE, BK_INCOME_SMALL, BK_INCOME_SPECIALS, BK_INCOME_WIDOW, BK_DEADLINE_KINDS, BK_OWNER_DEADLINES, BK_CASH_SURE, BK_DECIDED_LABELS, BK_MEASURES, BK_MEASURE_KINDS, BK_PLAN_KINDS, BK_SECTION_LABELS, bkEntryNumber, type BkEntry, type BkPlan, type BkIncomeView, type BkMeasureId, type BkRange, type BkVoucher, type BkAccount, type BkRepeatView } from '@m2office/shared';
+import { BK_BUDGET_LINES, BK_COMMON_NAME, BK_INCOME_BILLS, BK_INCOME_DISABILITY, BK_INCOME_GIFTS, BK_INCOME_LIFE, BK_INCOME_QUAKE, BK_INCOME_SMALL, BK_INCOME_SPECIALS, BK_INCOME_WIDOW, BK_DEADLINE_KINDS, BK_OWNER_DEADLINES, BK_CASH_SURE, BK_DECIDED_LABELS, BK_MEASURES, BK_MEASURE_KINDS, BK_PLAN_KINDS, BK_SECTION_LABELS, bkEntryNumber, type BkBudgetSums, type BkBudgetView, type BkEntry, type BkPlan, type BkIncomeView, type BkMeasureId, type BkRange, type BkVoucher, type BkAccount, type BkRepeatView } from '@m2office/shared';
 import { loadFile } from '../files/service.js';
 import type { Tool, ToolContext } from '../tools/registry.js';
 import { common, opt, rArr, rNum, rObj, rStr } from '../tools/returns.js';
 import { INCOME_TALK_ITEMS, incomeEntries } from './returns/income-talk.js';
+import { BUDGET_WORDS } from './budget-service.js';
 import { readSpokenPlan } from './outlook-service.js';
 import { sameParty } from './statement.js';
 import type { AccountingService } from './service.js';
@@ -970,6 +972,233 @@ export const accountingLateMailSent: Tool = {
   },
 };
 
+const UNIT_COLUMN = rObj({ name: rStr('部門（「共通」は、どの部門にも分けていない分）', { label: true }), sales: rNum('売上'), costs: rNum('その部門だけの費用'), profit: rNum('部門の利益') }, '部門 1 つ');
+
+/**
+ * 部門ごとの損益を返す（第58.31.6節）。帳簿を見られる人。
+ *
+ * @remarks 危険度 `read`。額はプログラムが計算する。給与は 3 人以上の部門の合計だけで、足りない部門の分は「共通」に入っている
+ */
+export const accountingUnits: Tool = {
+  name: 'accounting.units',
+  risk: 'read',
+  activityLabel: '部門ごとの数字を調べています',
+  helpText: '店や事業などの部門ごとに、売上・費用・利益を返します',
+  description: '店・事業・拠点などの部門ごとの売上・費用・利益を返す。「本店と支店、どっちが儲かっている？」「駅前店の先月の利益は？」はこれ。units が空なら、この会社はまだ部門に分けていない（分けたいかを聞く。勝手に分けない）。'
+    + '**「共通」の費用はどの部門にも割り振っていないと必ず添え、割り振った数字を作らない。** 給与が「共通」に入っているわけを聞かれたら、3 人に満たない部門の給与は個人の額が分かるので分けていないと伝え、額を推し量らない。loose は、部門がまだ決まっていない仕訳の数。account を渡すと、その科目の部門ごとの額が rows に付く',
+  args: { properties: { from: { type: 'string', description: '始まりの月（YYYY-MM）。省けば to と同じ' }, to: { type: 'string', description: '終わりの月（YYYY-MM）。省けば今月' }, account: { type: 'string', description: '科目の名前（1 つの科目を部門ごとに見るとき）' } } },
+  returns: { properties: {
+    ...common('available', 'reason'), from: opt(rStr('始まりの月')), to: opt(rStr('終わりの月')), closed: opt({ type: 'boolean', description: '終わりの月まで締めたか' }), units: opt(rArr(UNIT_COLUMN, '部門ごと。最後が「共通」')),
+    total: opt(UNIT_COLUMN), rows: opt(rArr(rObj({ account: rStr('科目'), unit: rStr('部門', { label: true }), amount: rNum('額') }, '科目と部門の額'), '科目の部門ごとの額')), loose: opt(rNum('部門が決まっていない仕訳の数')), path: opt(rStr('画面の場所')),
+  } },
+  async invoke(args, ctx) {
+    const service = ctx.accounting?.service;
+    if (!service) return UNAVAILABLE;
+    const to = str(args['to']) || new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 7);
+    const r = await service.units.result(who(ctx), str(args['from']) || to, to);
+    if ('error' in r) return { available: false, reason: r.error };
+    const v = r.result;
+    if (!v) return { available: true, units: [], path: `${ACCOUNTING_PATH}/settings` };
+    const words = norm(str(args['account']));
+    const rows = words ? v.rows.filter((x) => norm(x.name).includes(words)).flatMap((x) => v.units.map((u, k) => ({ account: x.name, unit: u.name, amount: x.amounts[k]! }))) : undefined;
+    return {
+      available: true, from: v.from, to: v.to, closed: v.closed, units: v.units.map((u, k) => ({ name: u.name, sales: v.sales[k]!, costs: v.costs[k]!, profit: v.profit[k]! })), total: { name: '会社', ...v.total }, ...(rows ? { rows } : {}), loose: v.loose, path: `${ACCOUNTING_PATH}/books`,
+    };
+  },
+};
+
+/**
+ * 部門を足す・やめる（第58.31.6節）。経理の担当だけ。
+ *
+ * @remarks 危険度 `write-internal`。仕訳の額と科目は変えない。やめても、付けた部門は前の月に残る
+ */
+export const accountingSetUnit: Tool = {
+  name: 'accounting.set_unit',
+  risk: 'write-internal',
+  activityLabel: '部門を決めています',
+  helpText: '「本店と駅前店に分けて見たい」のように、数字を分ける部門を足すか、やめます（経理の担当だけ）',
+  description: '数字を分けて見る部門（店・事業・拠点など）を足すか、やめる。「店ごとに分けて見たい。本店と駅前店」は action: add、names: ["本店", "駅前店"]。名前が言われていなければ、推測せず聞き返す。「厨房の所属は本店に入れて」は names: ["本店"]、departments: ["厨房"]。'
+    + '足すと、これまでの仕訳にも、担当した人の所属・口座・覚えから部門が付く（marked はその数）。付かなかったものは「共通」に残ると伝える',
+  args: { properties: {
+    action: { type: 'string', enum: ['add', 'stop'], description: 'add: 足すか直す、stop: やめる' }, names: { type: 'array', items: { type: 'string', description: '部門の名前' }, description: '部門の名前（1 つ 20 字まで）' },
+    departments: { type: 'array', items: { type: 'string', description: '所属の名前' }, description: 'その部門とみなす、従業員の所属の名前（言われたときだけ。部門が 1 つのとき）' },
+  }, required: ['action', 'names'] },
+  returns: { properties: { ...common('available', 'reason'), units: opt(rArr(rStr('部門', { label: true }), 'いまの部門')), marked: opt(rNum('部門が付いた仕訳の数')), path: opt(rStr('画面の場所')) } },
+  async invoke(args, ctx) {
+    const service = ctx.accounting?.service;
+    if (!service) return UNAVAILABLE;
+    const cur = await service.units.list(who(ctx));
+    if ('error' in cur) return { available: false, reason: cur.error };
+    const names = (Array.isArray(args['names']) ? args['names'] : []).map(str).filter(Boolean).slice(0, 30);
+    if (names.length === 0) return { available: false, reason: '部門の名前を聞いてください' };
+    const departments = names.length === 1 && Array.isArray(args['departments']) ? args['departments'].map(str).filter(Boolean) : [];
+    let marked = 0;
+    for (const name of names) {
+      const had = cur.units.find((u) => u.active && norm(u.name) === norm(name));
+      if (args['action'] === 'stop') {
+        if (!had) return { available: false, reason: `「${name}」という部門はありません。いまの部門: ${cur.units.filter((u) => u.active).map((u) => u.name).join('、') || 'なし'}` };
+        const r = await service.units.stop(who(ctx), had.id);
+        if ('error' in r) return { available: false, reason: r.error };
+        continue;
+      }
+      if (had && departments.length === 0) continue;
+      const r = await service.units.save(who(ctx), had ? { id: had.id, departments: [...had.departments, ...departments] } : { name, ...(departments.length > 0 ? { departments } : {}) });
+      if ('error' in r) return { available: false, reason: r.error };
+      marked += r.marked;
+    }
+    const now = await service.units.list(who(ctx));
+    return { available: true, units: 'error' in now ? [] : now.units.filter((u) => u.active).map((u) => u.name), marked, path: `${ACCOUNTING_PATH}/books` };
+  },
+};
+
+/**
+ * 相手か科目を、どの部門に入れるかを決める（第58.31.6節）。次からも同じ分け方にする。経理の担当だけ。
+ *
+ * @remarks 危険度 `write-internal`。仕訳の額と科目は変えない。割り算はプログラムが行う
+ */
+export const accountingMarkUnit: Tool = {
+  name: 'accounting.mark_unit',
+  risk: 'write-internal',
+  activityLabel: '部門の分け方を決めています',
+  helpText: '「家賃は本店 6・支店 4 で」のように、相手か科目の部門と割合を決めます。次からも同じ割合で分けます（経理の担当だけ）',
+  description: '相手か科目の額を、どの部門に入れるかを決めて覚える。次からも同じ分け方になる。「家賃は本店 6・支店 4 で」は account: 地代家賃、shares: [{unit: "本店", weight: 6}, {unit: "支店", weight: 4}]。「見本印刷の支払いは駅前店」は party: 見本印刷、shares: [{unit: "駅前店", weight: 1}]。'
+    + 'weight は言われた数をそのまま渡し、計算しない。どの部門でもないものは unit を「共通」にする。相手の名前を言われたら party、家賃・広告費のように用途を言われたら account。割合が言われていなければ、推測せず聞き返す。candidates が返ったら、その中から選び直すか聞き返す',
+  args: { properties: {
+    party: { type: 'string', description: '相手の名前' }, account: { type: 'string', description: '科目の名前（地代家賃・広告宣伝費など）' },
+    shares: { type: 'array', items: { type: 'object', description: '{"unit": 部門の名前（どの部門でもなければ「共通」）, "weight": 割合の数（言われたまま）}' }, description: '部門と割合' },
+  }, required: ['shares'] },
+  returns: { properties: { ...common('available', 'reason', 'candidates'), what: opt(rStr('決めた相手か科目', { external: true })), shares: opt(rStr('分け方')), marked: opt(rNum('部門が新しく付いた仕訳の数')), path: opt(rStr('画面の場所')) } },
+  async invoke(args, ctx) {
+    const service = ctx.accounting?.service;
+    if (!service) return UNAVAILABLE;
+    const cur = await service.units.list(who(ctx));
+    if ('error' in cur) return { available: false, reason: cur.error };
+    const active = cur.units.filter((u) => u.active);
+    const shares: { unit: string; weight: unknown }[] = [];
+    for (const x of Array.isArray(args['shares']) ? args['shares'] as { unit?: unknown; weight?: unknown }[] : []) {
+      const name = norm(str(x?.unit));
+      const unit = name === BK_COMMON_NAME ? '' : active.find((u) => norm(u.name) === name)?.id;
+      if (unit === undefined) return { available: false, reason: active.length > 0 ? `「${str(x?.unit)}」という部門はありません。いまの部門: ${active.map((u) => u.name).join('、')}。足すなら accounting.set_unit` : '部門がまだありません。どう分けるかを聞き、accounting.set_unit で足してください' };
+      shares.push({ unit, weight: x?.weight });
+    }
+    const r = await service.units.assign(who(ctx), { party: args['party'], account: args['account'], shares });
+    if ('error' in r) return { available: false, reason: r.error, ...('candidates' in r ? { candidates: r.candidates.map((label) => ({ id: label, label })) } : {}) };
+    return { available: true, what: r.what, shares: r.text, marked: r.marked, path: `${ACCOUNTING_PATH}/books` };
+  },
+};
+
+const BUDGET_SUMS = (d: string) => opt(rObj({ sales: rNum('売上'), gross: rNum('粗利'), costs: rNum('販売費と管理費'), operating: rNum('営業の利益') }, d));
+const budgetSums = (s: BkBudgetSums) => ({ sales: s.sales, gross: s.gross, costs: s.sga, operating: s.operating });
+const against = (n: number): string => (n === 0 ? '予算と同じ' : `予算より ${Math.abs(n).toLocaleString('ja-JP')} 円${n > 0 ? '多い' : '少ない'}`);
+const yearArg = { type: 'string', description: '年度の最後の月（YYYY-MM）。省けば今の年度' } as const;
+const BUDGET_PATH = `${ACCOUNTING_PATH}/advice`;
+
+/**
+ * 年度の予算と、実績との差を返す（第58.31.5節）。帳簿を見られる人。
+ *
+ * @remarks 危険度 `read`。額と差はプログラムが計算する
+ */
+export const accountingBudget: Tool = {
+  name: 'accounting.budget',
+  risk: 'read',
+  activityLabel: '予算と実績を比べています',
+  helpText: '年度の予算と、締めた月までの実績との差、年度の終わりの着地の見込みを返します',
+  description: '年度の予算（売上・粗利・費用・営業の利益）と、締めた月の実績との差を返す。「予算どおり？」「目標まであといくら？」「今年の予算は？」「このままだと着地は？」はこれ。state が none なら予算がまだ無い（作るかを聞き、accounting.budget_edit で下書きを作れる）。draft は決める前の下書き、decided は決めた予算。'
+    + 'month はいちばん新しい締めた月、sofar は年度の始めからの合計で、差は diff の言葉をそのまま伝える。gaps は差の大きい科目とわけ。landing は年度の終わりの見込み。**足し算も引き算もしない。** 手元のお金は accounting.cash、税金の見込みは accounting.outlook',
+  args: { properties: { year: yearArg } },
+  returns: { properties: {
+    ...common('available', 'reason', 'untrusted'), state: opt(rStr('none・draft・decided')), from: opt(rStr('年度の最初の月')), to: opt(rStr('年度の最後の月')), budget: BUDGET_SUMS('年度の予算'), draft: BUDGET_SUMS('決めた予算を直している途中の、下書きの額'), previous: BUDGET_SUMS('前の年度の実績'), changes: opt(rArr(rStr('入れた直し'), '下書きに入れた直し')), notes: opt(rArr(rStr('確かめること'), '下書きで確かめること')),
+    month: opt(rObj({ month: rStr('月'), actual: BUDGET_SUMS('実績'), diff: rStr('予算との差') }, '締めた月')), sofar: opt(rObj({ actual: BUDGET_SUMS('実績'), diff: rStr('予算との差') }, '年度の始めから')),
+    gaps: opt(rArr(rObj({ account: rStr('科目'), actual: rNum('実績'), diff: rStr('予算との差'), why: rArr(rStr('わけ', { external: true }), 'わけ') }, '差の大きい科目'), '差の大きい科目')),
+    landing: opt(rObj({ amounts: BUDGET_SUMS('年度の終わりの見込み'), diff: rStr('予算との差') }, '着地の見込み')), units: opt(rArr(rObj({ name: rStr('部門', { label: true }), sales: rStr('売上の差'), profit: rStr('利益の差') }, '部門 1 つ'), '部門ごとの、年度の始めからの予算との差')), path: opt(rStr('画面の場所')),
+  } },
+  async invoke(args, ctx) {
+    const service = ctx.accounting?.service;
+    if (!service) return UNAVAILABLE;
+    const r = await service.budget.show(who(ctx), str(args['year']) || undefined);
+    if ('error' in r) return { available: false, reason: r.error };
+    // 決めた予算を直している途中なら、比べるのは決めた予算。下書きは額だけを添える
+    const latest = r.budget.drafting ? r.budget.versions[0]?.version : undefined;
+    const decided = latest === undefined ? r : await service.budget.show(who(ctx), str(args['year']) || undefined, latest);
+    const v = 'error' in decided ? r.budget : decided.budget;
+    const diff = (a: BkBudgetSums, b: BkBudgetSums) => (['sales', 'gross', 'operating'] as const).map((k) => `${BK_BUDGET_LINES[k]}は${against(a[k] - b[k])}`).join('、');
+    return {
+      available: true, untrusted: true, state: !v.budget ? 'none' : v.budget.version > 0 ? 'decided' : 'draft', from: v.from, to: v.to, ...(v.stop ? { reason: v.stop } : {}), ...(v.previous ? { previous: budgetSums(v.previous) } : {}),
+      ...(v.budget ? { budget: budgetSums(v.budget.year), changes: v.budget.changes.map((x) => x.text), notes: v.budget.notes } : {}),
+      ...(v !== r.budget && r.budget.budget ? { draft: budgetSums(r.budget.budget.year) } : {}),
+      ...(v.compare ? {
+        month: { month: v.compare.month, actual: budgetSums(v.compare.now.actual), diff: diff(v.compare.now.actual, v.compare.now.budget) }, sofar: { actual: budgetSums(v.compare.sofar.actual), diff: diff(v.compare.sofar.actual, v.compare.sofar.budget) },
+        gaps: v.compare.gaps.map((g) => ({ account: g.name, actual: g.actual, diff: against(g.actual - g.budget), why: g.why })),
+      } : {}),
+      ...(v.landing ? { landing: { amounts: budgetSums(v.landing), diff: v.budget ? diff(v.landing, v.budget.year) : '' } } : {}),
+      ...(v.units.length > 0 ? { units: v.units.map((u) => ({ name: u.name, sales: against(u.actual.sales - u.budget.sales), profit: against(u.actual.profit - u.budget.profit) })) } : {}), path: BUDGET_PATH,
+    };
+  },
+};
+
+/**
+ * 予算の下書きを作り、1 つ直す（第58.31.5節）。帳簿を見られる人。**決めるのは `accounting.budget_decide` だけ。**
+ *
+ * @remarks 危険度 `write-internal`。帳簿は変えない。直しは 1 つずつ取り消せる。増減の符号と、期間での割り算はプログラムが行う
+ */
+export const accountingBudgetEdit: Tool = {
+  name: 'accounting.budget_edit',
+  risk: 'write-internal',
+  activityLabel: '予算の下書きを直しています',
+  helpText: '「売上は 1 割増やしたい」「2 月に 1 人雇う」のように、予算の下書きを直します。無ければ前の年度の実績から作ります',
+  description: `年度の予算の下書きを 1 つ直す。下書きが無ければ、前の年度の実績と会社の予定から作ってから直す。「予算を作って」だけなら target を省く。直しが 2 つ以上あれば、1 つずつ呼ぶ。${BUDGET_WORDS}`
+    + '「さっきの直しは無しにして」は undo: true だけを渡す（最後の直しを取り消す）。額か割合が言われていなければ、推測せず聞き返す。before と after は年度の合計で、直しでどう変わったかをそのまま伝え、よければ「これで決める」と言ってもらう',
+  args: { properties: {
+    target: { type: 'string', enum: ['sales', 'cost', 'pay', 'account'], description: '変えるもの。省けば下書きを作るだけ' }, account: { type: 'string', description: '科目の名前（target が account のとき）' }, unit: { type: 'string', description: '部門の名前（部門を言われたときだけ）' },
+    change: { type: 'string', enum: ['more', 'less', 'set'], description: '増やす・減らす・その額にする' }, by: { type: 'string', enum: ['percent', 'yen'], description: '割合か円か。target があれば必ず渡す' }, amount: { type: 'number', description: '言われたとおりの数（プラス）。target があれば必ず渡す' },
+    amount_kind: { type: 'string', enum: ['monthly', 'whole'], description: '円のとき、毎月の額か、期間の全体の額か' }, from: { type: 'string', description: '最初の月（YYYY-MM）' }, to: { type: 'string', description: '最後の月（YYYY-MM）' },
+    price_only: { type: 'boolean', description: '売上を、値段だけを変えて増減するとき true' }, undo: { type: 'boolean', description: '最後の直しを取り消すとき true' }, year: yearArg,
+  } },
+  returns: { properties: { ...common('available', 'reason'), done: opt(rStr('入れた直し')), before: BUDGET_SUMS('直す前の年度の合計'), after: BUDGET_SUMS('直した後の年度の合計'), changes: opt(rArr(rStr('直し'), 'いま入っている直し')), notes: opt(rArr(rStr('確かめること'), '下書きで確かめること')), path: opt(rStr('画面の場所')) } },
+  async invoke(args, ctx) {
+    const service = ctx.accounting?.service;
+    if (!service) return UNAVAILABLE;
+    const year = str(args['year']) || undefined;
+    const out = (v: BkBudgetView, more: object = {}) => ({ available: true, ...more, after: budgetSums(v.budget!.year), changes: v.budget!.changes.map((x) => x.text), notes: v.budget!.notes, path: BUDGET_PATH });
+    if (args['undo'] === true) {
+      const cur = await service.budget.show(who(ctx), year);
+      const last = 'error' in cur || cur.budget.budget?.version !== 0 ? undefined : cur.budget.budget.changes.at(-1);
+      if (!last) return { available: false, reason: 'error' in cur ? cur.error : '取り消せる直しがありません' };
+      const r = await service.budget.undo(who(ctx), year, last.id);
+      return 'error' in r ? { available: false, reason: r.error } : out(r.budget, { done: `取り消した: ${last.text}` });
+    }
+    if (!args['target']) { const r = await service.budget.draft(who(ctx), year); return 'error' in r ? { available: false, reason: r.error } : out(r.budget); }
+    // 「その額にする」は円しか無いので、割合か円かが空でも円とする
+    const edit = { ...args, by: str(args['by']) || (args['change'] === 'set' ? 'yen' : '') };
+    const missing = [...(edit.by ? [] : ['by（percent か yen）']), ...((args['amount'] ?? '') !== '' ? [] : ['amount'])];
+    if (missing.length > 0) return { available: false, reason: `${missing.join('と ')}が渡されていません。利用者がもう言っていれば（「5%」「2 万円」など）、それを付けてすぐに呼び直してください。言っていなければ、どれだけ変えるかを聞き返してください` };
+    if (edit.by === 'yen' && args['amount_kind'] !== 'monthly' && args['amount_kind'] !== 'whole') return { available: false, reason: '毎月の額（monthly）か、期間の全体の額（whole）かを、amount_kind で渡してください' };
+    const r = await service.budget.edit(who(ctx), year, [edit]);
+    return 'error' in r ? { available: false, reason: r.error } : out(r.view, { done: r.done[0], before: budgetSums(r.before) });
+  },
+};
+
+/**
+ * 予算の下書きを、年度の予算として決める（第58.31.5節）。帳簿を見られる人。
+ *
+ * @remarks 危険度 `write-internal`。お金は動かない。前に決めた予算も残り、後から直せる
+ */
+export const accountingBudgetDecide: Tool = {
+  name: 'accounting.budget_decide',
+  risk: 'write-internal',
+  activityLabel: '予算を決めています',
+  helpText: '予算の下書きを、年度の予算として決めます。前に決めた予算も残ります',
+  description: '予算の下書きを、その年度の予算として決める。利用者が「これで決める」「この予算でいく」とはっきり言ったときだけ呼ぶ。直しただけでは呼ばない。前に決めた予算も残り、後から直せると伝える',
+  args: { properties: { year: yearArg } },
+  returns: { properties: { ...common('available', 'reason'), version: opt(rNum('何回目に決めた予算か')), budget: BUDGET_SUMS('決めた予算'), path: opt(rStr('画面の場所')) } },
+  async invoke(args, ctx) {
+    const service = ctx.accounting?.service;
+    if (!service) return UNAVAILABLE;
+    const r = await service.budget.decide(who(ctx), str(args['year']) || undefined);
+    return 'error' in r ? { available: false, reason: r.error } : { available: true, version: r.budget.budget!.version, budget: budgetSums(r.budget.budget!.year), path: BUDGET_PATH };
+  },
+};
+
 function withSample(t: Tool): Tool {
   return {
     ...t, returns: { ...t.returns, properties: { ...t.returns?.properties, sample: opt(rStr('見本の帳簿（架空の会社の数字）のときの知らせ。必ず答えに添える')) } },
@@ -985,4 +1214,4 @@ function withSample(t: Tool): Tool {
 }
 
 /** 会計のツール。 */
-export const ACCOUNTING_TOOLS: Tool[] = [accountingNumbers, accountingAddVoucher, accountingAddCash, accountingAdvise, accountingWhatIf, accountingOutlook, accountingTax, accountingDeadlines, accountingFiled, accountingPlan, accountingCash, accountingCashLine, accountingAddLoan, accountingLate, accountingBreakdown, accountingRepeats, accountingAddRepeat, accountingStopRepeat, accountingLateMailContext, accountingLateMailDraft, accountingLateMailSent, accountingRemember, accountingShare, accountingSoleChecks, accountingSoleSettings, accountingIncome, accountingIncomeAnswer, accountingIncomeProof].map(withSample);
+export const ACCOUNTING_TOOLS: Tool[] = [accountingNumbers, accountingAddVoucher, accountingAddCash, accountingAdvise, accountingWhatIf, accountingOutlook, accountingTax, accountingDeadlines, accountingFiled, accountingPlan, accountingCash, accountingCashLine, accountingAddLoan, accountingLate, accountingBreakdown, accountingRepeats, accountingAddRepeat, accountingStopRepeat, accountingUnits, accountingSetUnit, accountingMarkUnit, accountingBudget, accountingBudgetEdit, accountingBudgetDecide, accountingLateMailContext, accountingLateMailDraft, accountingLateMailSent, accountingRemember, accountingShare, accountingSoleChecks, accountingSoleSettings, accountingIncome, accountingIncomeAnswer, accountingIncomeProof].map(withSample);

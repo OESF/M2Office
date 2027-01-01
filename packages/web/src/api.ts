@@ -8,7 +8,7 @@
  */
 
 import type { CompanyDesignView, LawGap, MailOverview, OnsiteLawWatchView, MailThreadDetail, SiteEditView, SlideDesign,
-  BkAccount, BkAccountFile, BkAccountItem, BkAccountPlan, BkListRow, BkAdvice, BkAsset, BkAssetGuess, BkAssetOption, BkBankAccount, BkBankRow, BkCashTried, BkCashView, BkPlan, BkLoanView, BkLoanReading, BkCheck, BkClosingAnswers, BkClosingKind, BkClosingView, BkCorpAnswers, BkCorpFormat, BkCorpView, BkIncomeAnswers, BkIncomeClosed, BkIncomeFormat, BkIncomeRead, BkIncomeView, BkCtAnswers, BkDeadlineView, BkOutlookDeals, BkOutlookView, BkPlanDraft, BkFiler, BkReturnFormat, BkReturnView, BkEntry, BkExportFormat, BkMonthResult, BkNote, BkPeriod, BkRule, BkLateView, BkRepeatView, BkBreakdown, BkPartyName, BkOpeningPart, BkShare, BkSlipDraft, BkStatements, BkSection, BkTaxRecord, BkTrial, BkVoucher, BkWhatIf, BkWhatIfResult, AccountingSettings, BkSampleMark,
+  BkAccount, BkAccountFile, BkAccountItem, BkAccountPlan, BkListRow, BkAdvice, BkAsset, BkAssetGuess, BkAssetOption, BkBankAccount, BkBankRow, BkCashTried, BkCashView, BkPlan, BkLoanView, BkLoanReading, BkCheck, BkClosingAnswers, BkClosingKind, BkClosingView, BkCorpAnswers, BkCorpFormat, BkCorpView, BkIncomeAnswers, BkIncomeClosed, BkIncomeFormat, BkIncomeRead, BkIncomeView, BkCtAnswers, BkDeadlineView, BkOutlookDeals, BkOutlookView, BkPlanDraft, BkFiler, BkReturnFormat, BkReturnView, BkEntry, BkExportFormat, BkMonthResult, BkNote, BkPeriod, BkRule, BkLateView, BkRepeatView, BkBudgetSums, BkBudgetView, BkBreakdown, BkPartyName, BkOpeningPart, BkShare, BkSlipDraft, BkStatements, BkSection, BkTaxRecord, BkTrial, BkUnit, BkUnitResult, BkUnitRule, BkUnitShare, BkVoucher, BkWhatIf, BkWhatIfResult, AccountingSettings, BkSampleMark,
 } from '@m2office/shared';
 import type { SiteChatAiField, SiteChatConfig, SiteChatQa, SiteChatState } from '@m2office/shared';
 import type { ReceptionCheckinView, ReceptionDevice, ReceptionDeviceRole, ReceptionPurpose, ReceptionResponseKind, ReceptionLanguage, ReceptionSettings, ReceptionSummary, ReceptionVisitView } from '@m2office/shared';
@@ -624,6 +624,8 @@ export interface AccountingOverview {
   sample: BkSampleMark | null;
   fiscalStartMonth: number;
   ready: boolean;
+  /** 使っている部門（第58.31.6節）。無ければ、部門の欄を出さない */
+  units: { id: string; name: string }[];
   hasOpening: boolean;
   /** 次に締める月 */
   open: string | null;
@@ -645,6 +647,8 @@ export interface AccountingEntryDetail {
   rows: BkBankRow[];
   voucher: BkVoucher | null;
   events: { label: string; by: string; at: string }[];
+  /** 部門（使っていないか、売上と費用の行が無ければ `null`） */
+  units: { units: { id: string; name: string }[]; mark: { shares: BkUnitShare[]; rows: string[] | null } | null; text: string; by: string; rule: boolean } | null;
   /** つなげる相手（請求書・書類・立替え・給与） */
   open: { ref: string; accountId: string; amount: number; party: string; date: string }[];
   /** 同じ支払いかもしれない明細の仕訳 */
@@ -3029,6 +3033,23 @@ export const api = {
     late: () => call<{ late: BkLateView }>('/accounting/late'),
     /** 入金をたずねるメールを書く業務を始める（送るのは承認の後）。 */
     lateMail: (key: string) => call<{ runId: string }>('/accounting/late/mail', { method: 'POST', body: JSON.stringify({ key }) }),
+    units: () => call<{ units: BkUnit[]; rules: (BkUnitRule & { text: string })[]; departments: string[] }>('/accounting/units'),
+    addUnit: (name: string) => call<{ unit: BkUnit; marked: number }>('/accounting/units', { method: 'POST', body: JSON.stringify({ name }) }),
+    saveUnit: ({ id, ...input }: Partial<BkUnit> & { id: string }) => call<{ unit: BkUnit; marked: number }>(`/accounting/units/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(input) }),
+    stopUnit: (id: string) => call<{ ok: true }>(`/accounting/units/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    forgetUnit: (key: string) => call<{ ok: true }>(`/accounting/unit-rules?key=${encodeURIComponent(key)}`, { method: 'DELETE' }),
+    unitResult: (from: string, to: string) => call<{ result: BkUnitResult | null }>(`/accounting/unit-result?from=${from}&to=${to}`),
+    unitLoose: (from: string, to: string) => call<{ entries: BkEntry[] }>(`/accounting/unit-loose?from=${from}&to=${to}`),
+    /** 仕訳 1 つに部門を付ける（締めた月でもよい）。 */
+    markUnit: (id: string, input: { shares?: BkUnitShare[]; rows?: string[]; remember?: boolean }) => call<{ text: string; more: number }>(`/accounting/entries/${encodeURIComponent(id)}/unit`, { method: 'PUT', body: JSON.stringify(input) }),
+    setPayrollUnits: (units: boolean) => call<{ linked: boolean }>('/accounting/payroll', { method: 'PUT', body: JSON.stringify({ units }) }),
+    budget: (year?: string, version?: number) => call<{ budget: BkBudgetView }>(`/accounting/budget?${new URLSearchParams({ ...(year ? { year } : {}), ...(version === undefined ? {} : { version: String(version) }) })}`),
+    draftBudget: (year: string) => call<{ budget: BkBudgetView }>('/accounting/budget/draft', { method: 'POST', body: JSON.stringify({ year }) }),
+    dropBudget: (year: string) => call<{ budget: BkBudgetView }>(`/accounting/budget/draft?year=${year}`, { method: 'DELETE' }),
+    /** 予算を言葉で直す。直しは下書きに入る。 */
+    sayBudget: (year: string, text: string) => call<{ view: BkBudgetView; done: string[]; before: BkBudgetSums; after: BkBudgetSums }>('/accounting/budget/say', { method: 'POST', body: JSON.stringify({ year, text }) }),
+    undoBudget: (year: string, id: string) => call<{ budget: BkBudgetView }>(`/accounting/budget/changes/${encodeURIComponent(id)}?year=${year}`, { method: 'DELETE' }),
+    decideBudget: (year: string) => call<{ budget: BkBudgetView }>('/accounting/budget/decide', { method: 'POST', body: JSON.stringify({ year }) }),
     repeats: () => call<{ repeats: BkRepeatView[] }>('/accounting/repeats'),
     addRepeat: (input: Record<string, unknown>) => call<{ repeat: BkRepeatView }>('/accounting/repeats', { method: 'POST', body: JSON.stringify(input) }),
     stopRepeat: (id: string) => call<{ ok: true }>(`/accounting/repeats/${encodeURIComponent(id)}`, { method: 'DELETE' }),
