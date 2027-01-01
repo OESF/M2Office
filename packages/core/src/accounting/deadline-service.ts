@@ -13,9 +13,10 @@ import {
 import type { Logger } from '../log/logger.js';
 import type { AccountingClosing, ClosingBooks } from './closing-service.js';
 import { FOOD_CUT } from './law/deadlines.js';
-import { NO_DEADLINE, PRIOR_SOURCES, bonusDue, buildDeadlines, isFoodYear, markOf, noticeOf, soleWords, sortDeadlines, stageOf, type DeadlineFacts, type DeadlineNotice, type DeadlineRow, type PriorTax } from './deadlines.js';
+import { NO_DEADLINE, PRIOR_SOURCES, bonusDue, buildDeadlines, consumptionInterims, corporateInterim, isFoodYear, markOf, noticeOf, soleWords, sortDeadlines, stageOf, type DeadlineFacts, type DeadlineNotice, type DeadlineRow, type PriorTax } from './deadlines.js';
 import type { AccountingOutlook } from './outlook-service.js';
 import type { OwnerDeadlines } from './owner-deadline-service.js';
+import { nextOpenDay } from './returns/books.js';
 import { isDay, obj } from './returns/common.js';
 import type { CorporateReturns } from './returns/corporate-service.js';
 import type { AccountingReturns } from './returns/service.js';
@@ -125,6 +126,19 @@ export class AccountingDeadlines {
     const tax = (kind: keyof BkPriorTax) => ({ tax: kind, value: facts.prior[kind].value, source: PRIOR_SOURCES[facts.prior[kind].source], entered: entered?.[kind] ?? null });
     const used = facts.firstYear ? null : { year: before, taxes: [...(sole ? [] : [tax('corporate')]), ...(settings.taxpayer === 'taxable' ? [tax('consumption')] : [])] };
     return { rows: buildDeadlines(facts), facts, questions, prior: used, notified: new Map(list.map((x) => [x.key, x.notified])) };
+  }
+
+  /** いまの年度の、中間に納める税の日と額の目安（お金の予定に使う。第58.31.3節）。前の年度の税額が分からなければ空。 */
+  async interims(c: ClosingBooks): Promise<{ label: string; on: string; amount: number; to: string; tax: 'corporate' | 'consumption' }[]> {
+    const { facts: f } = await this.make(c);
+    if (f.firstYear) return [];
+    const year = bkFiscalYear(f.today.slice(0, 7), c.fiscalStartMonth);
+    const { months, corporate, consumption } = f.prior;
+    const one = !f.sole && corporate.value !== null ? corporateInterim(corporate.value, months, year.from) : null;
+    return [
+      ...(one ? [{ label: '法人税の中間の納税', on: nextOpenDay(one.on), amount: one.amount, to: year.to, tax: 'corporate' as const }] : []),
+      ...(f.settings.taxpayer === 'taxable' && consumption.value !== null ? consumptionInterims(consumption.value, months, year.from, f.sole) : []).map((i) => ({ label: `消費税の中間の納税${i.label ? `（${i.label}）` : ''}`, on: nextOpenDay(i.on), amount: i.amount, to: year.to, tax: 'consumption' as const })),
+    ];
   }
 
   /** 画面と秘書に出すもの。見るだけの人には、経営の判断が要るものだけ。 */

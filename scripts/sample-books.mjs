@@ -19,7 +19,7 @@ import { createInterface } from 'node:readline/promises';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { BK_SAMPLE_SCENES, BK_SAMPLE_VERSION, bkSampleNote } from '../packages/shared/src/index.ts';
-import { LocalFileStore, PostgresRepository, accountingVoucherKey, buildSampleBooks, insertSampleBooks, removeSampleBooks, sampleFiles, sampleStatus } from '../packages/core/src/index.ts';
+import { LocalFileStore, PostgresRepository, accountingLoanKey, accountingVoucherKey, buildSampleBooks, insertSampleBooks, removeSampleBooks, sampleFiles, sampleStatus } from '../packages/core/src/index.ts';
 
 const stop = (message) => { console.error(message); process.exit(1); };
 if (process.env.NODE_ENV === 'production') stop('見本の帳簿は、開発の環境だけで使えます。お客様や仲間に試してもらうときは、体験版を作成してください。');
@@ -94,6 +94,7 @@ async function main() {
   // ファイルの置き場は、API と同じ決まり（`FILE_STORAGE_DIR`。無ければ .data/files）
   const files = new LocalFileStore(process.env.FILE_STORAGE_DIR ?? join(import.meta.dirname, '..', '.data', 'files'));
   for (const id of status.voucherIds) await files.remove(tenant.id, accountingVoucherKey(id));
+  for (const id of status.loanIds) await files.remove(tenant.id, accountingLoanKey(id));
   await audit(tenant.id, status.mark.by, 'remove', { version: status.mark.version, scene: status.mark.scene, date: status.mark.date, entries: n });
   console.log(`見本の帳簿（仕訳 ${n} 件）を消し、会計の設定を入れる前に戻しました`);
   return '';

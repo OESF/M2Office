@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { bkShiftMonth, type BkMeasureId, type BkOutlookView } from '@m2office/shared';
 import { wageCredit, wageGap, wageStop, type WageInput } from '../src/accounting/wage-credit.js';
 import { mergeOutlook, readPlan } from '../src/accounting/outlook-service.js';
-import { usual } from '../src/accounting/outlook.js';
+import { usual } from '../src/accounting/month-shape.js';
 import { company, ok } from './accounting-company.js';
 
 const wage = (o: Partial<WageInput> = {}): WageInput => ({ from: '2026-04-01', to: '2027-03-31', months: 12, founded: false, use: true, now: { total: 25_200_000, filled: 0, kept: 0 }, before: { total: 24_000_000, filled: 0, kept: 0, months: 12 }, certified: false, carried: [], ...o });

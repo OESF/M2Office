@@ -6,23 +6,14 @@
  * - 減価償却などの決算の処理は、決算の画面と同じ計算（`closing-service.ts`）。税額は `tax-estimate.ts`。**すべての月を締めて決算を入れれば、決算の税額と 1 円まで同じになる**
  */
 
-import { bkActsAs, bkIs, bkIsBalance, bkIsDebit, bkNamed, bkShiftMonth, taxRateOn, type BkAccount, type BkClosingKind, type BkOutlookTotals, type BkPlan, type BkRange, type BkTaxEstimate } from '@m2office/shared';
-import { bookLines, costShape, isExcluded, monthsBetween, resultByAccount, trialBalance } from './calc.js';
+import { bkIs, bkIsBalance, bkIsDebit, bkNamed, bkShiftMonth, taxRateOn, type BkAccount, type BkClosingKind, type BkOutlookTotals, type BkPlan, type BkRange, type BkTaxEstimate } from '@m2office/shared';
+import { bookLines, isExcluded, monthsBetween, resultByAccount, trialBalance } from './calc.js';
 import type { ClosingBuilt } from './closing-service.js';
+import { isBonusAccount, isCostAccount, isDepreciation, isResultAccount, isVariableAccount, shapeMonths } from './month-shape.js';
 import { entertainmentOver, estimateTax, officerExcess } from './tax-estimate.js';
 import { isWage, usableWages, wageCredit, wageInput, type WageInput } from './wage-credit.js';
 
 const sum = (l: number[]): number => l.reduce((n, x) => n + x, 0);
-const ONE_OFF = 100_000;
-
-/** 直近の月のふつうの額。1 か月だけ飛び抜けて大きい額は、一度だけの支払いとみなして除く。 */
-export function usual(xs: number[]): number {
-  if (xs.length === 0) return 0;
-  const s = [...xs].sort((a, b) => a - b);
-  const mid = s[Math.floor((s.length - 1) / 2)]!;
-  const max = s.at(-1)!;
-  return Math.round(xs.length >= 3 && max - mid >= ONE_OFF && max > mid * 2 ? mid : sum(xs) / xs.length);
-}
 
 /** 見込みの条件の組。特例を入れるときは、この額を動かして計算し直す。 */
 export interface Scene {
@@ -87,47 +78,25 @@ export function project(b: ClosingBuilt, closedTo: string, plans: BkPlan[], cash
   const year = monthsBetween(b.began, view.to);
   const closed = year.filter((m) => m <= closedTo);
   const left = year.filter((m) => m > closedTo);
-  const known = monthsBetween(c.start, closedTo < view.to ? closedTo : view.to);
-  if (known.length === 0) return null;
+  const shape = shapeMonths({ ...ledger, accounts }, { start: c.start, closedTo, year });
+  if (!shape) return null;
+  const { known, pairs, before, growth, base, seasonal, salesOf, expected, variableRate, last3, fixedRows, welfareRate, amount } = shape;
   const cache = new Map<string, Map<string, number>>();
   const of = (m: string) => { const r = cache.get(m) ?? resultByAccount(ledger, m, m); cache.set(m, r); return r; };
-  const amount = (m: string, f: (a: BkAccount) => boolean) => sum(accounts.filter(f).map((a) => of(m).get(a.id) ?? 0));
-  const isSales = (a: BkAccount) => a.section === 'sales';
-  const isDep = (a: BkAccount) => bkNamed(a, /減価償却/);
-  const isBonus = (a: BkAccount) => bkActsAs(a, 'bonus');
-  const isCost = (a: BkAccount) => a.section === 'cogs' || a.section === 'sga';
-  const isVariable = (a: BkAccount) => isCost(a) && a.variable;
-  const isFixed = (a: BkAccount) => (isCost(a) && !a.variable && !isDep(a) && !isBonus(a)) || a.section === 'other-expense' || a.section === 'other-income';
   const signed = (a: BkAccount) => (bkIsDebit(a.section) ? -1 : 1);
-  const salesOf = (m: string) => amount(m, isSales);
-
-  // ---- 売上 ----
-  const last12 = known.slice(-12);
-  const pairs = closed.filter((m) => bkShiftMonth(m, -12) >= c.start);
-  const before = sum(pairs.map((m) => salesOf(bkShiftMonth(m, -12))));
-  const growth = pairs.length >= 3 && before > 0 ? sum(pairs.map(salesOf)) / before : 1;
-  const base = closed.length >= 3 ? closed : last12;
-  const average = sum(base.map(salesOf)) / base.length;
-  const seasonal = left.length > 0 && left.every((m) => bkShiftMonth(m, -12) >= c.start);
-  const expected = (m: string) => (seasonal ? salesOf(bkShiftMonth(m, -12)) * growth : average);
   if (left.length > 0) {
     notes.push(!seasonal ? `残り ${left.length} か月の売上は、締めた ${base.length} か月の平均で見積もりました（前の年度の同じ月の帳簿が無いため）`
       : pairs.length >= 3 && before > 0 ? `残り ${left.length} か月の売上は、前の年度の同じ月の ${Math.round(growth * 1000) / 10}% で見積もりました（締めた ${pairs.length} か月の比べから）` : `残り ${left.length} か月の売上は、前の年度の同じ月と同じと見積もりました`);
   }
   const leftSales = left.map((m) => Math.round(expected(m)));
   const salesSum = sum(base.map(salesOf));
-  const variableRate = salesSum > 0 ? sum(base.map((m) => amount(m, isVariable))) / salesSum : 0;
 
   // ---- 動かない費用と、賞与 ----
-  const last3 = known.slice(-3);
-  const fixedRows = accounts.filter(isFixed).map((a) => ({ a, n: signed(a) * usual(last3.map((m) => of(m).get(a.id) ?? 0)) }));
   const fixed = sum(fixedRows.map((x) => x.n));
-  const bonuses = left.map((m) => { const p = bkShiftMonth(m, -12); return p >= c.start ? amount(p, isBonus) : 0; });
+  const bonuses = left.map(shape.bonusOf);
   if (left.length > 0) notes.push(`毎月の固定の費用は、直近 ${last3.length} か月の平均です。一度だけの大きな支払いは除きました`);
   if (sum(bonuses) > 0) notes.push(`賞与は、前の年度の同じ月と同じ額（${sum(bonuses).toLocaleString('ja-JP')} 円）を入れました`);
-  else if (left.length > 0 && known.some((m) => amount(m, isBonus) > 0)) notes.push('残りの月の賞与は、入っていません。払う予定があれば、足してください');
-  const shape = costShape(ledger, last12[0]!, last12.at(-1)!);
-  const welfareRate = shape.welfareRate ?? 0;
+  else if (left.length > 0 && known.some((m) => amount(m, isBonusAccount) > 0)) notes.push('残りの月の賞与は、入っていません。払う予定があれば、足してください');
 
   // ---- 会社が足した予定 ----
   const planned = plans.flatMap((p) => left.filter((m) => m >= p.from && m <= p.to).map(() => p));
@@ -140,7 +109,7 @@ export function project(b: ClosingBuilt, closedTo: string, plans: BkPlan[], cash
 
   // ---- 利益 ----
   const profitOf = (f: (a: BkAccount) => boolean, m: string) => sum(accounts.filter(f).map((a) => signed(a) * (of(m).get(a.id) ?? 0)));
-  const isResult = (a: BkAccount) => !bkIsBalance(a.section) && a.section !== 'corporate-tax';
+  const isResult = isResultAccount;
   const actual = sum(closed.map((m) => profitOf(isResult, m)));
   const adjusted = trialBalance({ ...ledger, totals: ledger.totals.filter((t) => t.adjusting && t.month >= b.began && t.month <= view.to) }, b.began, view.to, true).rows.filter((r) => isResult(accounts.find((a) => a.id === r.accountId)!)).reduce((n, r) => n + r.credit - r.debit, 0);
   const rest = leftSales.reduce((n, s) => n + s - Math.round(s * variableRate), 0) + fixed * left.length - Math.round(sum(bonuses) * (1 + welfareRate)) + Math.round(planEffect);
@@ -155,10 +124,10 @@ export function project(b: ClosingBuilt, closedTo: string, plans: BkPlan[], cash
   const excluded = isExcluded(settings);
   const result = new Set(accounts.filter((a) => !bkIsBalance(a.section)).map((a) => a.id));
   const taxOf = (months: string[], k: 'taxReceived' | 'taxPaid', only: boolean) => sum(ledger.totals.filter((t) => !t.adjusting && months.includes(t.month) && (!only || result.has(t.accountId))).map((t) => ((t.side === 'credit') === (k === 'taxReceived') ? t[k] : -t[k])));
-  const costSum = sum(base.map((m) => amount(m, (a) => isCost(a) && !isDep(a))));
+  const costSum = sum(base.map((m) => amount(m, (a) => isCostAccount(a) && !isDepreciation(a))));
   const receivedRate = salesSum > 0 ? taxOf(base, 'taxReceived', true) / salesSum : 0;
   const paidRate = costSum > 0 ? taxOf(base, 'taxPaid', true) / costSum : 0;
-  const leftCost = sum(leftSales.map((s) => s * variableRate)) + left.length * -sum(fixedRows.filter((x) => isCost(x.a)).map((x) => x.n));
+  const leftCost = sum(leftSales.map((s) => s * variableRate)) + left.length * -sum(fixedRows.filter((x) => isCostAccount(x.a)).map((x) => x.n));
   const buying = plan('cost') + plan('asset');
   // 食料品の税率が変わる月をまたぐときは、食料品の分だけを、その月の税率に直す。その月の食料品の税率と同じ 8% か 1% の行を、食料品とみなす（変わった後も 8% のままの新聞などは直さない）
   const foodRate = (m: string) => taxRateOn('food', `${m}-01`, c.table);
@@ -174,7 +143,7 @@ export function project(b: ClosingBuilt, closedTo: string, plans: BkPlan[], cash
   /** 残りの月 `m` に、元の月と同じ割合で売り買いしたときの、食料品の消費税の差。 */
   const shift = (m: string, k: 'received' | 'paid', amount: number, total: number) => (total > 0 ? (amount / total) * (foodUnit(base, k, true) * foodRate(m) - foodTax(k)) : 0);
   const monthSales = left.map((m, i) => leftSales[i]! + sum(plans.filter((p) => p.kind === 'sales' && m >= p.from && m <= p.to).map((p) => p.amount)));
-  const monthFixed = -sum(fixedRows.filter((x) => isCost(x.a)).map((x) => x.n));
+  const monthFixed = -sum(fixedRows.filter((x) => isCostAccount(x.a)).map((x) => x.n));
   const movedReceived = Math.round(sum(left.map((m, i) => shift(m, 'received', monthSales[i]!, salesSum))));
   const movedPaid = Math.round(sum(left.map((m, i) => shift(m, 'paid', monthSales[i]! * variableRate + monthFixed, costSum))));
   const leftReceived = Math.round((sum(leftSales) + planSales) * receivedRate) + movedReceived;
@@ -200,8 +169,7 @@ export function project(b: ClosingBuilt, closedTo: string, plans: BkPlan[], cash
   // ---- 手元のお金 ----
   const trial = trialBalance(ledger, b.began, closedTo < view.to ? closedTo : view.to, false);
   const balance = (f: (name: string, id: string) => boolean) => sum(trial.rows.filter((r) => f(r.name, r.accountId)).map((r) => r.closing));
-  const loans = accounts.filter((a) => bkNamed(a, /借入/) && a.section.endsWith('liability')).map((a) => a.id);
-  const repaid = usual(last3.map((m) => sum(ledger.totals.filter((t) => t.month === m && loans.includes(t.accountId) && t.side === 'debit').map((t) => t.amount))));
+  const repaid = shape.repaidAll;
   if (left.length > 0 && repaid > 0) notes.push(`借入の元金の返済は、毎月 ${repaid.toLocaleString('ja-JP')} 円を見込んでいます`);
   const owed = balance((n) => /未払法人税|未払消費税/.test(n));
   const cash = balance((_, id) => cashIds.has(id)) - owed + rest + repriced - plan('asset') - repaid * left.length + (excluded ? leftReceived - leftPaid : 0);
@@ -209,7 +177,7 @@ export function project(b: ClosingBuilt, closedTo: string, plans: BkPlan[], cash
 
   // ---- 賃上げ・交際費・役員の報酬 ----
   const payLeft = fixedRows.filter((x) => isWage(x.a)).reduce((n, x) => n - x.n, 0) * left.length + sum(bonuses);
-  const variablePay = leftSales.reduce((n, s) => n + (salesSum > 0 ? (s * sum(base.map((m) => amount(m, (a) => isVariable(a) && isWage(a))))) / salesSum : 0), 0);
+  const variablePay = leftSales.reduce((n, s) => n + (salesSum > 0 ? (s * sum(base.map((m) => amount(m, (a) => isVariableAccount(a) && isWage(a))))) / salesSum : 0), 0);
   const wagesActual = sum(closed.map((m) => amount(m, isWage))) + (b.wages.now - sum(year.map((m) => amount(m, isWage))));
   const wages = wagesActual + Math.round(payLeft + variablePay) + planPay;
   const isDining = (a: BkAccount) => bkIs(a, 'entertainment') || bkNamed(a, /交際|接待/);
@@ -246,15 +214,11 @@ export function project(b: ClosingBuilt, closedTo: string, plans: BkPlan[], cash
   };
 
   // ---- 幅 ----
-  const compare = seasonal && pairs.length >= 3 ? pairs : last12;
-  const gaps = compare.map((m) => { const e = seasonal && pairs.length >= 3 ? salesOf(bkShiftMonth(m, -12)) * growth : average; return e > 0 ? salesOf(m) / e - 1 : 0; });
-  const ratio = Math.min(0.5, Math.sqrt(sum(gaps.map((x) => x * x)) / Math.max(1, gaps.length - 1)));
+  const { ratio } = shape;
   const salesSpread = Math.round(ratio * Math.sqrt(sum(leftSales.map((x) => x * x))));
-  const costs = last12.map((m) => profitOf(isFixed, m)).sort((x, y) => x - y);
-  const middle = costs[Math.floor((costs.length - 1) / 2)]!;
-  const drift = costs.map((x) => Math.abs(x - middle)).sort((x, y) => x - y)[Math.floor((costs.length - 1) / 2)]! * 1.5 * Math.sqrt(left.length);
+  const drift = shape.drift * Math.sqrt(left.length);
   const pretaxSpread = Math.round(Math.sqrt((salesSpread * (1 - variableRate)) ** 2 + drift ** 2));
-  if (left.length > 0) notes.push(`低めと高めの幅は、締めた ${compare.length} か月の、月ごとのぶれから決めました`);
+  if (left.length > 0) notes.push(`低めと高めの幅は、締めた ${shape.compared} か月の、月ごとのぶれから決めました`);
   return {
     scene: { pretax: actual + adjusted + undone + rest + repriced, wages, cash, received, paid, food, wageCredit: told.use, equipment: 0 },
     sales: sum(closed.map(salesOf)) + sum(leftSales) + planSales + (excluded ? 0 : movedReceived), nextTax, spread: { sales: salesSpread, pretax: pretaxSpread, consumption: Math.round(salesSpread * (simple === null ? receivedRate * (1 - variableRate) : received > 0 ? (receivedRate * (received - food)) / received : receivedRate)) },

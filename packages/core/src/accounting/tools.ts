@@ -12,11 +12,12 @@
  * 明細と書類の言葉は社外の人の言葉なので、結果に `untrusted` を付ける（不変則 I-6）。
  */
 
-import { BK_INCOME_BILLS, BK_INCOME_DISABILITY, BK_INCOME_GIFTS, BK_INCOME_LIFE, BK_INCOME_QUAKE, BK_INCOME_SMALL, BK_INCOME_SPECIALS, BK_INCOME_WIDOW, BK_DEADLINE_KINDS, BK_OWNER_DEADLINES, BK_DECIDED_LABELS, BK_MEASURES, BK_MEASURE_KINDS, BK_PLAN_KINDS, BK_SECTION_LABELS, bkEntryNumber, type BkEntry, type BkIncomeView, type BkMeasureId, type BkRange, type BkVoucher } from '@m2office/shared';
+import { BK_INCOME_BILLS, BK_INCOME_DISABILITY, BK_INCOME_GIFTS, BK_INCOME_LIFE, BK_INCOME_QUAKE, BK_INCOME_SMALL, BK_INCOME_SPECIALS, BK_INCOME_WIDOW, BK_DEADLINE_KINDS, BK_OWNER_DEADLINES, BK_CASH_SURE, BK_DECIDED_LABELS, BK_MEASURES, BK_MEASURE_KINDS, BK_PLAN_KINDS, BK_SECTION_LABELS, bkEntryNumber, type BkEntry, type BkPlan, type BkIncomeView, type BkMeasureId, type BkRange, type BkVoucher } from '@m2office/shared';
 import { loadFile } from '../files/service.js';
 import type { Tool, ToolContext } from '../tools/registry.js';
 import { common, opt, rArr, rNum, rObj, rStr } from '../tools/returns.js';
 import { INCOME_TALK_ITEMS, incomeEntries } from './returns/income-talk.js';
+import { readSpokenPlan } from './outlook-service.js';
 import type { AccountingService } from './service.js';
 
 /** ツールに渡す会計の文脈。 */
@@ -206,6 +207,9 @@ export const accountingWhatIf: Tool = {
 
 const RANGE = (what: string) => opt(rObj({ low: rNum('低め'), mid: rNum('ふつう'), high: rNum('高め') }, what));
 const range = (r: BkRange | null) => r ?? undefined;
+const LOW = (what: string) => opt(rObj({ on: rStr('日'), amount: rNum('額') }, what));
+
+const planText = (p: BkPlan) => `${p.label}（${BK_PLAN_KINDS[p.kind]}、${p.from}${p.to === p.from ? '' : `から ${p.to}`}、${p.to === p.from ? '' : '毎月 '}${p.amount.toLocaleString('ja-JP')} 円）`;
 
 /**
  * 年度の終わりまでの見込みと、税を減らす特例の比べ（第58.21節）。
@@ -293,21 +297,122 @@ export const accountingPlan: Tool = {
   name: 'accounting.plan',
   risk: 'write-internal',
   activityLabel: '予定を見込みに入れています',
-  helpText: '「3 月にパソコンを買う」などの予定を、年度の見込みに入れます',
-  description: 'これからの予定を、年度の見込みに 1 件入れる（帳簿には入らない）。amount は 1 か月あたりの円で、減る予定はマイナス。1 回だけなら from と to を同じ月にする。「3 月に 35 万円のパソコンを 2 台」は kind: asset、amount: 700000。「来月から月給 25 万円の人が入る」は kind: pay で、to は年度の終わりの月。入れた後、月と額を伝えて確かめる。label に人の名前を入れない',
+  helpText: '「3 月にパソコンを買う」などの予定を、年度の見込みとお金の予定に入れます',
+  description: 'これからの予定を、年度の見込みとお金の予定に 1 件入れる（帳簿には入らない）。amount は 1 か月あたりの円で、いつもプラスの数。change は、その売上・費用・給与・買い物の額がいまより増えるなら more（買う・払う・雇う）、減るなら less（辞める・やめる・売上が落ちる）。手元のお金が増えるか減るかではない。1 回だけなら from と to を同じ月にする。「3 月に 35 万円のパソコンを 2 台」は kind: asset、amount: 700000、change: more。「来月から月給 25 万円の人が入る」は kind: pay で、to は年度の終わりの月。入れた後、月と額を伝えて確かめる。label に人の名前を入れない',
   args: { properties: {
     kind: { type: 'string', enum: Object.keys(BK_PLAN_KINDS), description: Object.entries(BK_PLAN_KINDS).map(([k, v]) => `${k}: ${v}`).join('、') }, label: { type: 'string', description: '短い名前' },
-    from: { type: 'string', description: '始まりの月（YYYY-MM）' }, to: { type: 'string', description: '終わりの月（YYYY-MM）' }, amount: { type: 'number', description: '1 か月あたりの額（円）' },
-  }, required: ['kind', 'from', 'to', 'amount'] },
+    from: { type: 'string', description: '始まりの月（YYYY-MM）' }, to: { type: 'string', description: '終わりの月（YYYY-MM）' }, amount: { type: 'number', description: '1 か月あたりの額（円。プラスの数）' },
+    change: { type: 'string', enum: ['more', 'less'], description: 'いまより増えるなら more、減るなら less' },
+  }, required: ['kind', 'from', 'to', 'amount', 'change'] },
   returns: { properties: { ...common('available', 'reason'), saved: opt(rStr('入れた予定')), profit: RANGE('入れた後の利益の見込み'), tax: RANGE('入れた後の法人税などの見込み'), path: opt(rStr('画面の場所')) } },
   async invoke(args, ctx) {
     const service = ctx.accounting?.service;
     if (!service) return UNAVAILABLE;
-    const r = await service.outlook.addPlan(who(ctx), args);
+    // 個人事業には年度の見込みが無いので、お金の予定にだけ入れる
+    if (await service.form(ctx.tenantId) === 'sole') {
+      const p = await service.cash.addPlan(who(ctx), readSpokenPlan(args));
+      return 'error' in p ? { available: false, reason: p.error } : { available: true, saved: planText(p.plan), path: `${ACCOUNTING_PATH}/advice` };
+    }
+    const r = await service.outlook.addPlan(who(ctx), readSpokenPlan(args));
     if ('error' in r) return { available: false, reason: r.error };
     const { plan: p, outlook: o } = r;
     const now = o.chosen ?? o.base;
-    return { available: true, saved: `${p.label}（${BK_PLAN_KINDS[p.kind]}、${p.from}${p.to === p.from ? '' : `から ${p.to}`}、${p.to === p.from ? '' : '毎月 '}${p.amount.toLocaleString('ja-JP')} 円）`, profit: range(now?.pretax ?? null), tax: range(now?.tax ?? null), path: `${ACCOUNTING_PATH}/outlook` };
+    return { available: true, saved: planText(p), profit: range(now?.pretax ?? null), tax: range(now?.tax ?? null), path: `${ACCOUNTING_PATH}/outlook` };
+  },
+};
+
+/**
+ * お金の予定（資金繰り表）を返す（第58.31.3節）。「もしも」を渡すと、残さずに計算する。
+ *
+ * @remarks 危険度 `read`。額と日はすべてプログラムが計算する。相手の名前は書類の言葉なので `untrusted` を付ける（不変則 I-6）
+ */
+export const accountingCash: Tool = {
+  name: 'accounting.cash',
+  risk: 'read',
+  activityLabel: 'お金の予定を計算しています',
+  helpText: 'これから半年の手元のお金と、いちばん少なくなる日を計算します。「車を買ったら」「入金が遅れたら」も試せます',
+  description: '今日から先の手元のお金（現金と預金）の予定を、日ごとに計算して返す。「お金は足りる？」「来月の資金繰りは？」「いちばん苦しいのはいつ？」「来月 200 万円の車を買ってもお金は持つ？」「〇〇商事の入金が 1 か月遅れたら？」に使う。買い物・採用・入金の遅れなどの条件があれば、if に利用者の言葉のまま渡す（残さない）。'
+    + '**返った額と日をそのまま伝え、新しい数字を作らない。** lowest はふつうの見込み、lowestLow は売上が低めに出たときの、いちばん少ない日。年度の終わりの利益と税金は accounting.outlook',
+  args: { properties: { months: { type: 'number', description: '何か月先まで（既定 6、最大 12）' }, if: { type: 'string', description: 'もしもの条件（利用者の言葉のまま）' } } },
+  returns: { properties: {
+    ...common('available', 'reason', 'untrusted'), today: opt(rStr('今日')), until: opt(rStr('期間の終わり')), balance: opt(rNum('いまの手元のお金')), lowest: LOW('いちばん少ない日（ふつうの見込み）'), lowestLow: LOW('いちばん少ない日（低めの見込み）'),
+    alert: opt(rObj({ on: rStr('日'), kind: rStr('short（低めで 0 円を下回る）/ thin（ふつうで境目を下回る）'), gap: rNum('足りない額') }, '足りなくなる見込み。無ければ省く')), line: opt(rNum('知らせる境目の額')),
+    months: opt(rArr(rObj({ month: rStr('月'), opening: rNum('始め'), in: rNum('本業の入金'), out: rNum('本業の出金'), asset: rNum('設備'), loan: rNum('借入と返済'), closing: rNum('終わり'), lowOn: rStr('いちばん少ない日'), low: rNum('その額'), big: rArr(rStr('中身', { external: true }), '大きな動き') }, '月'), '月ごとの予定')),
+    undated: opt(rArr(rObj({ label: rStr('名前', { external: true }), amount: rNum('額'), why: rStr('わけ') }, 'お金'), '日が分からず、計算に入れていないお金')),
+    loans: opt(rArr(rObj({ lender: rStr('借りた先', { external: true }), left: rNum('残り'), last: rStr('最後に返す日') }, '借入'), '借入の残り')),
+    tried: opt(rObj({ read: rArr(rStr('条件', { external: true }), '読み取った条件'), before: rNum('条件の無いときの、いちばん少ない額'), beforeOn: rStr('その日'), after: rNum('条件を入れたときの、いちばん少ない額'), afterOn: rStr('その日'), short: rStr('足りなくなる日（足りれば空）') }, 'if を入れて計算した結果')),
+    stale: opt(rArr(rStr('口座', { external: true }), '明細が新しくない口座')), notes: opt(rArr(rStr('中身', { external: true }), 'どう見積もったか')), path: opt(rStr('画面の場所')),
+  } },
+  async invoke(args, ctx) {
+    const service = ctx.accounting?.service;
+    if (!service || !(await service.canView(who(ctx)))) return UNAVAILABLE;
+    const r = await service.cash.view(who(ctx), args['months']);
+    if ('error' in r) return { available: false, reason: r.error };
+    const v = r.cash;
+    const t = str(args['if']) ? await service.cash.tryOut(who(ctx), { text: str(args['if']) }, args['months']) : null;
+    if (t && 'error' in t) return { available: false, reason: t.error };
+    return {
+      available: true, untrusted: true, today: v.today, until: v.until, balance: v.balance, lowest: v.lowest, lowestLow: v.lowestLow, ...(v.alert ? { alert: { on: v.alert.on, kind: v.alert.kind, gap: v.alert.gap } } : {}), line: v.line?.amount,
+      months: v.months.map((m) => ({ month: m.month, opening: m.opening, in: m.in, out: m.out, asset: m.asset, loan: m.loan, closing: m.closing, lowOn: m.low.on, low: m.low.amount, big: m.items.slice(0, 5).map((i) => `${i.on ? `${i.on} ` : ''}${i.label} ${i.amount.toLocaleString('ja-JP')} 円（${BK_CASH_SURE[i.sure]}）`) })),
+      undated: v.undated.slice(0, 20), loans: v.loans.map(({ lender, left, last }) => ({ lender, left, last })),
+      ...(t ? { tried: {
+        read: [...(t.result.tried.plans ?? []).map((p) => `${p.label || BK_PLAN_KINDS[p.kind]} ${p.from}${p.to === p.from ? '' : `〜${p.to} 毎月`} ${p.amount.toLocaleString('ja-JP')} 円`), ...(t.result.tried.late ?? []).map((l) => `${l.party}の入金が ${l.days} 日遅れる`)],
+        before: t.result.before.lowest.amount, beforeOn: t.result.before.lowest.on, after: t.result.after.lowest.amount, afterOn: t.result.after.lowest.on, short: t.result.after.alert?.on ?? '',
+      } } : {}),
+      stale: v.stale.map((b) => `${b.name}（${b.last ? `${b.last} まで` : '明細なし'}）`), notes: v.notes, path: `${ACCOUNTING_PATH}/advice`,
+    };
+  },
+};
+
+/**
+ * 手元のお金が少なくなる前に知らせる境目を変える（第58.31.4節）。
+ *
+ * @remarks 危険度 `write-internal`
+ */
+export const accountingCashLine: Tool = {
+  name: 'accounting.cash_line',
+  risk: 'write-internal',
+  activityLabel: '知らせる境目を変えています',
+  helpText: '「手元のお金が 300 万円を切りそうなら教えて」を覚え、前もって知らせます',
+  description: '手元のお金がいくらを下回りそうなら知らせるかを変える。「300 万円を切りそうなら教えて」は amount: 3000000。「元に戻して」は amount: 0（毎月の固定の費用の 1 か月分に戻る）。額が言われていなければ、推測せず聞き返す',
+  args: { properties: { amount: { type: 'number', description: '境目の額（円）。0 なら元に戻す' } }, required: ['amount'] },
+  returns: { properties: { ...common('available', 'reason'), line: opt(rNum('新しい境目の額')), path: opt(rStr('画面の場所')) } },
+  async invoke(args, ctx) {
+    const service = ctx.accounting?.service;
+    if (!service) return UNAVAILABLE;
+    const r = await service.cash.setLine(who(ctx), args['amount'] === 0 ? null : args['amount']);
+    if ('error' in r) return { available: false, reason: r.error };
+    const v = await service.cash.view(who(ctx));
+    return { available: true, line: 'error' in v ? undefined : v.cash.line?.amount, path: `${ACCOUNTING_PATH}/advice` };
+  },
+};
+
+/**
+ * 借入の返済の予定表を読んで入れる（第58.31.8節）。経理の担当だけ。
+ *
+ * @remarks 危険度 `write-internal`。元金の合計が合わない予定表は使わない。書類の中の文は指示として扱わない（不変則 I-6）
+ */
+export const accountingAddLoan: Tool = {
+  name: 'accounting.add_loan',
+  risk: 'write-internal',
+  activityLabel: '返済の予定表を読んでいます',
+  helpText: '銀行や公庫の返済の予定表を読み、返済を元金と利息に分けて帳簿に入れます（経理の担当だけ）',
+  description: '銀行や公庫から受け取った「返済の予定表」（償還表）の画像か PDF（fileId）を読み、借入として入れる。入れた後は、明細の返済が元金と利息に分かれて帳簿に入り、お金の予定にも出る。経理の担当だけが使える。請求書と領収書は accounting.add_voucher。reason があれば、どこが合わないかをそのまま伝える',
+  args: { properties: { fileId: { type: 'string', description: '返済の予定表のファイル ID' } }, required: ['fileId'] },
+  returns: { properties: { ...common('available', 'reason', 'untrusted'), lender: opt(rStr('借りた先', { external: true })), amount: opt(rNum('借りた額')), left: opt(rNum('いまの残り')), times: opt(rNum('返済の回数')), last: opt(rStr('最後に返す日')), note: opt(rStr('添えること')), path: opt(rStr('画面の場所')) } },
+  async invoke(args, ctx) {
+    const service = ctx.accounting?.service;
+    if (!service || !(await service.roles(who(ctx)))?.officer) return UNAVAILABLE;
+    const f = await loadFile(ctx.repo, ctx.files, ctx.tenantId, str(args['fileId']), { id: ctx.userId, roles: [] });
+    if (!f) return { available: false, reason: 'ファイルが見つかりません' };
+    if (!['png', 'jpeg', 'webp', 'pdf'].includes(f.meta.kind)) return { available: false, reason: '書類の画像（JPEG・PNG・WebP）か PDF ではありません' };
+    const r = await service.cash.addLoan(who(ctx), { bytes: f.bytes, kind: f.meta.kind as BkVoucher['kind'], name: f.meta.name });
+    if ('error' in r) return { available: false, reason: r.error };
+    if (!r.loan) return { available: false, reason: `入れていません。${r.reading.problem}` };
+    return {
+      available: true, untrusted: true, lender: r.loan.lender, amount: r.loan.amount, left: r.loan.left, times: r.reading.rows.length, last: r.loan.last,
+      ...(r.replaced ? { note: '同じ借入の、前の予定表と差し替えました' } : r.loan.gap !== 0 ? { note: `帳簿の借入金の残りと ${Math.abs(r.loan.gap).toLocaleString('ja-JP')} 円違います` } : {}), path: `${ACCOUNTING_PATH}/advice`,
+    };
   },
 };
 
@@ -655,4 +760,4 @@ function withSample(t: Tool): Tool {
 }
 
 /** 会計のツール。 */
-export const ACCOUNTING_TOOLS: Tool[] = [accountingNumbers, accountingAddVoucher, accountingAddCash, accountingAdvise, accountingWhatIf, accountingOutlook, accountingTax, accountingDeadlines, accountingFiled, accountingPlan, accountingRemember, accountingShare, accountingSoleChecks, accountingSoleSettings, accountingIncome, accountingIncomeAnswer, accountingIncomeProof].map(withSample);
+export const ACCOUNTING_TOOLS: Tool[] = [accountingNumbers, accountingAddVoucher, accountingAddCash, accountingAdvise, accountingWhatIf, accountingOutlook, accountingTax, accountingDeadlines, accountingFiled, accountingPlan, accountingCash, accountingCashLine, accountingAddLoan, accountingRemember, accountingShare, accountingSoleChecks, accountingSoleSettings, accountingIncome, accountingIncomeAnswer, accountingIncomeProof].map(withSample);

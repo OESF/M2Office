@@ -8,7 +8,7 @@
  */
 
 import type { CompanyDesignView, LawGap, MailOverview, OnsiteLawWatchView, MailThreadDetail, SiteEditView, SlideDesign,
-  BkAccount, BkAccountFile, BkAccountItem, BkAccountPlan, BkListRow, BkAdvice, BkAsset, BkAssetGuess, BkAssetOption, BkBankAccount, BkBankRow, BkCheck, BkClosingAnswers, BkClosingKind, BkClosingView, BkCorpAnswers, BkCorpFormat, BkCorpView, BkIncomeAnswers, BkIncomeClosed, BkIncomeFormat, BkIncomeRead, BkIncomeView, BkCtAnswers, BkDeadlineView, BkOutlookDeals, BkOutlookView, BkPlanDraft, BkFiler, BkReturnFormat, BkReturnView, BkEntry, BkExportFormat, BkMonthResult, BkNote, BkPeriod, BkRule, BkShare, BkSlipDraft, BkStatements, BkSection, BkTaxRecord, BkTrial, BkVoucher, BkWhatIf, BkWhatIfResult, AccountingSettings, BkSampleMark,
+  BkAccount, BkAccountFile, BkAccountItem, BkAccountPlan, BkListRow, BkAdvice, BkAsset, BkAssetGuess, BkAssetOption, BkBankAccount, BkBankRow, BkCashTried, BkCashView, BkPlan, BkLoanView, BkLoanReading, BkCheck, BkClosingAnswers, BkClosingKind, BkClosingView, BkCorpAnswers, BkCorpFormat, BkCorpView, BkIncomeAnswers, BkIncomeClosed, BkIncomeFormat, BkIncomeRead, BkIncomeView, BkCtAnswers, BkDeadlineView, BkOutlookDeals, BkOutlookView, BkPlanDraft, BkFiler, BkReturnFormat, BkReturnView, BkEntry, BkExportFormat, BkMonthResult, BkNote, BkPeriod, BkRule, BkShare, BkSlipDraft, BkStatements, BkSection, BkTaxRecord, BkTrial, BkVoucher, BkWhatIf, BkWhatIfResult, AccountingSettings, BkSampleMark,
 } from '@m2office/shared';
 import type { SiteChatAiField, SiteChatConfig, SiteChatQa, SiteChatState } from '@m2office/shared';
 import type { ReceptionCheckinView, ReceptionDevice, ReceptionDeviceRole, ReceptionPurpose, ReceptionResponseKind, ReceptionLanguage, ReceptionSettings, ReceptionSummary, ReceptionVisitView } from '@m2office/shared';
@@ -3054,6 +3054,13 @@ export const api = {
     deadlines: () => call<{ deadlines: BkDeadlineView }>('/accounting/deadlines'),
     markDeadline: (key: string, action: 'done' | 'skip' | 'undo' | 'meeting' | 'prior' | 'kept', more: { on?: string | null; value?: number | null } = {}) => call<{ deadlines: BkDeadlineView }>('/accounting/deadlines', { method: 'PUT', body: JSON.stringify({ key, action, ...more }) }),
     unwatchDeadline: (key: string) => call<{ left: boolean }>('/accounting/deadlines/unwatch', { method: 'POST', body: JSON.stringify({ key }) }),
+    cash: (months?: number) => call<{ cash: BkCashView }>(`/accounting/cash${months ? `?months=${months}` : ''}`),
+    tryCash: (input: { text: string }, months?: number) => call<{ result: BkCashTried }>(`/accounting/cash/try${months ? `?months=${months}` : ''}`, { method: 'POST', body: JSON.stringify(input) }),
+    addCashPlan: (plan: BkPlanDraft) => call<{ plan: BkPlan }>('/accounting/cash/plans', { method: 'POST', body: JSON.stringify(plan) }),
+    deleteCashPlan: (id: string) => call<{ ok: true }>(`/accounting/cash/plans/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    setCashLine: (amount: number | null) => call<{ line: number | null }>('/accounting/cash/line', { method: 'PUT', body: JSON.stringify({ amount }) }),
+    addLoan: (file: File) => call<{ loan: BkLoanView | null; reading: BkLoanReading; replaced: boolean }>(`/accounting/loans?name=${encodeURIComponent(file.name)}`, { method: 'POST', body: file, headers: { 'content-type': file.type || 'application/octet-stream' } }),
+    deleteLoan: (id: string) => call<{ ok: true }>(`/accounting/loans/${encodeURIComponent(id)}`, { method: 'DELETE' }),
     draftPlans: (text: string) => call<{ plans: BkPlanDraft[] }>('/accounting/outlook/draft', { method: 'POST', body: JSON.stringify({ text }) }),
     closing: (year?: string) => call<{ closing: BkClosingView }>(`/accounting/closing${year ? `?year=${year}` : ''}`),
     answerClosing: (year: string, answers: Partial<BkClosingAnswers>) => call<{ closing: BkClosingView }>('/accounting/closing', { method: 'PUT', body: JSON.stringify({ year, answers }) }),

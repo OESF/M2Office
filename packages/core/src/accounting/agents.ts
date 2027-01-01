@@ -12,9 +12,9 @@ import type { Repository } from '../repository/types.js';
 import { purgeRunContentsOf } from '../retention/run-contents.js';
 
 /** 内蔵の拡張の版。付属の業務やツールが変わったら上げる。 */
-export const ACCOUNTING_EXTENSION_VERSION = '1.7.0';
+export const ACCOUNTING_EXTENSION_VERSION = '1.8.0';
 
-const DESK_TOOLS = ['accounting.numbers', 'accounting.advise', 'accounting.what_if', 'accounting.outlook', 'accounting.tax', 'accounting.deadlines', 'accounting.filed', 'accounting.plan', 'accounting.remember', 'accounting.add_voucher', 'accounting.add_cash'];
+const DESK_TOOLS = ['accounting.numbers', 'accounting.advise', 'accounting.what_if', 'accounting.outlook', 'accounting.tax', 'accounting.deadlines', 'accounting.filed', 'accounting.plan', 'accounting.cash', 'accounting.cash_line', 'accounting.add_loan', 'accounting.remember', 'accounting.add_voucher', 'accounting.add_cash'];
 
 /** 付属の業務「帳簿と経営の相談」（秘書から）。 */
 export const ACCOUNTING_DESK: AgentDefinition = {
@@ -24,7 +24,7 @@ export const ACCOUNTING_DESK: AgentDefinition = {
   name: '帳簿と経営の相談',
   category: 'sample',
   description: '会社の帳簿の数字を調べ、経営の相談に答えます',
-  routeHint: '会社の売上・粗利・利益・現金・経費の科目の額を帳簿で調べる（「先月の利益は」「通信費はいくら使った」）、数字をもとにした経営の相談（「人を 1 人増やせる？」「なぜ利益が減った」「単価を 5% 上げたら」）、今年の税金の見込みと節税（「今年の税金はいくらくらい」「共済に入ったらどうなる」）、会社の税の決まりの質問（「修理代は経費になる？」「契約書に印紙はいる？」「デザイン料から源泉徴収する？」「届出はいつまで？」）、税の申告と届出の期限（「税金の期限は？」「簡易課税の届出、忘れないようにして」「届出を出しておいたよ」）、'
+  routeHint: '会社の売上・粗利・利益・現金・経費の科目の額を帳簿で調べる（「先月の利益は」「通信費はいくら使った」）、数字をもとにした経営の相談（「人を 1 人増やせる？」「なぜ利益が減った」「単価を 5% 上げたら」）、これからの手元のお金（「お金は足りる？」「来月の資金繰りは」「いちばん苦しいのはいつ」「来月 200 万円の車を買ってもだいじょうぶ？」）と借入の返済の予定表、今年の税金の見込みと節税（「今年の税金はいくらくらい」「共済に入ったらどうなる」）、会社の税の決まりの質問（「修理代は経費になる？」「契約書に印紙はいる？」「デザイン料から源泉徴収する？」「届出はいつまで？」）、税の申告と届出の期限（「税金の期限は？」「簡易課税の届出、忘れないようにして」「届出を出しておいたよ」）、'
     + '会社が受け取った請求書・領収書を帳簿に入れる、現金の出し入れを入れる頼み。従業員の立替えの経費・取引先に出す請求書の作成は含めない',
   locale: 'ja-JP',
   compartment: null,
@@ -49,12 +49,14 @@ export const ACCOUNTING_DESK: AgentDefinition = {
       instruction: [
         '依頼（request）に合わせてツールを呼ぶ。日本時間の今日から「先月」「今期」を決めて YYYY-MM にする。',
         '額だけを知りたい頼みは accounting.numbers。理由・見通し・どうすればよいかを聞く頼みは accounting.advise に、言葉のまま question で渡す。',
-        '「もし〜したら」は accounting.what_if に、条件を言葉のまま渡す。',
+        '「もし〜したら」の利益は accounting.what_if に、条件を言葉のまま渡す。',
+        'これからの手元のお金（「お金は足りる？」「資金繰りは？」「いちばん苦しいのはいつ？」）は accounting.cash。「200 万円の車を買ってもお金は持つ？」「入金が遅れたら？」は、条件を if に言葉のまま渡す。「300 万円を切りそうなら教えて」は accounting.cash_line。',
+        '借入の返済の予定表（償還表）のファイルは accounting.add_loan。請求書と領収書とは分ける。',
         '年度の終わりまでの利益・税金・手元のお金の見込みと、税を減らす方法は accounting.outlook。「共済に入ったら」のように 1 つの特例を聞かれたら measure と、言われた額を amount に渡す。',
         '会社の税の決まり・処理・届出・収入印紙・源泉徴収の質問は accounting.tax に、言葉のまま question で渡す。額・日・相手が個人か会社かを落とさない。「いくら節税できる」「今年の税金はいくら」は accounting.outlook のまま。',
         '税の申告と届出の期限の一覧は accounting.deadlines。「忘れないようにして」「出しておいた」「今年は出さない」は accounting.filed。どの届出か分からなければ、1 度だけ聞き返す。',
         'これまでの会話で accounting.tax の質問に答えてもらったときは、前の返事の id が分かれば id と answers で続け、分からなければ、答えを足した 1 つの質問にして、もう一度 accounting.tax に渡す。',
-        'これからの予定（「3 月に 35 万円のパソコンを 2 台買う」「来月 1 人辞める」）を見込みに入れる頼みは accounting.plan。月か額が言われていなければ、推測せず 1 度だけ聞き返す。',
+        'これからの予定（「3 月に 35 万円のパソコンを 2 台買う」「来月 1 人辞める」）を見込みやお金の予定に入れる頼みは accounting.plan。月か額が言われていなければ、推測せず 1 度だけ聞き返す。',
         '書類のファイル（fileId）があれば accounting.add_voucher を 1 回呼ぶ。画像を自分で読んで入れ直さない。従業員の立替えの領収書なら、経費に入れるものだと伝える。',
         '現金の出し入れは accounting.add_cash。額か用件が言われていなければ、推測せず 1 度だけ聞き返す。',
         'これまでの会話で経営の相談の質問に答えてもらったときは、accounting.remember で 1 文にして覚える。',
@@ -71,6 +73,7 @@ export const ACCOUNTING_DESK: AgentDefinition = {
       instruction: [
         '額は、ツールが返したものをそのまま使う。足す・引く・割るなどの計算をして、新しい数字を作らない。',
         'まだ締めていない月（closed が false）の数字には、締める前で変わりうることを添える。',
+        'お金の予定は、いちばん少なくなる日と額（lowest）を先に書き、低めの見込み（lowestLow）と、月ごとの大きな動きを添える。alert があれば足りなくなる日と額を必ず伝える。undated（日の分からないお金）と stale（明細の古い口座）があれば、計算に入っていないことを添える。借りる・支払いを延ばすかは、会社が決める。',
         '経営の相談は、ひとことの読み・理由・打ち手の案（試算と確かめ方を添える）・質問の順に、短く伝える。決めるのは経営者なので「〜するべき」と言い切らない。',
         '税金の額は、accounting.outlook が返したものだけを使い、見込みであることと幅（低めと高め）を添える。自分で税額を計算しない。税が減る話には、手元のお金の増減と、後の年度のこと（later）を必ず添える。state が maybe のものは「使える」と言わず、asks の質問を伝える。法律になっていない予定（planned）は「予定」と言う。確かめる先は国税庁のページか税務署の電話相談にし、税理士に頼むことは勧めない。',
         '税の決まりは、accounting.tax が返した conclusion・cases・options・todo だけで伝え、自分の知識で足さない。結論を先に書き、根拠のページ（sources の題名と URL・いつ現在の法令か）を添える。state が ask なら asks を 1 度に聞き、unsure なら確かめきれなかったことと phone を伝え、refused と outside は conclusion をそのまま伝える。処理が 2 つ以上あれば、税と手元のお金の違いを並べる。',
@@ -89,8 +92,8 @@ export const ACCOUNTING_DESK: AgentDefinition = {
       '売上・利益・現金の動きや、科目ごとの額を答える',
       '数字の変わったところと、打ち手の案を伝える',
       '「単価を上げたら」「人を増やしたら」の利益と現金を計算する',
-      '今年の税金の見込みと、税を減らす方法を出す',
-      '「経費になる？」などの税の質問に、国税庁のページをもとに答える',
+      '今年の税金の見込みと税を減らす方法を出し、税の質問に答える',
+      'これから半年の手元のお金と、いちばん少なくなる日を計算する',
       '税金の申告と届出の期限を調べ、忘れないように覚えておく',
       '受け取った請求書や、現金の出し入れを帳簿に入れる（経理の担当だけ）',
     ],
@@ -99,6 +102,7 @@ export const ACCOUNTING_DESK: AgentDefinition = {
       { title: '経営の相談', input: { request: '人を 1 人増やしたいけど、だいじょうぶ？' } },
       { title: 'もしもの計算', input: { request: '単価を 5% 上げて、客が 1 割減ったら利益はどうなる？' } },
       { title: '今年の税金の見込み', input: { request: '今年の税金はいくらくらい？ 何か節税できる？' } },
+      { title: 'お金の予定', input: { request: 'これから半年、お金は足りる？ いちばん少なくなるのはいつ？' } },
       { title: '税の質問', input: { request: '店のエアコンを 45 万円で直した。経費になる？' } },
       { title: '受け取った請求書を入れる', input: { request: 'この請求書を帳簿に入れて' } },
     ],
@@ -132,7 +136,7 @@ export const ACCOUNTING_PACKAGE: ExtensionPackage = {
  * 個人事業会計の付属の業務の道具（第61章）。法人の決まりで計算する見込みと税の質問は、個人事業の分を作るまで渡さない（第61.18節）。
  * 家事按分を決める道具を足す。期限は、個人の決まりで計算したものが返る（第61.12節）。
  */
-const SOLE_DESK_TOOLS = ['accounting.numbers', 'accounting.advise', 'accounting.what_if', 'accounting.remember', 'accounting.add_voucher', 'accounting.add_cash', 'accounting.share', 'accounting.sole_checks', 'accounting.sole_settings', 'accounting.deadlines', 'accounting.filed'];
+const SOLE_DESK_TOOLS = ['accounting.numbers', 'accounting.advise', 'accounting.what_if', 'accounting.remember', 'accounting.add_voucher', 'accounting.add_cash', 'accounting.share', 'accounting.sole_checks', 'accounting.sole_settings', 'accounting.deadlines', 'accounting.filed', 'accounting.plan', 'accounting.cash', 'accounting.cash_line', 'accounting.add_loan'];
 
 /** 付属の業務「事業の帳簿と経営の相談」（個人事業。秘書から）。 */
 export const SOLE_ACCOUNTING_DESK: AgentDefinition = {
@@ -141,7 +145,7 @@ export const SOLE_ACCOUNTING_DESK: AgentDefinition = {
   name: '事業の帳簿と経営の相談',
   face: 68,
   description: '個人事業の帳簿の数字を調べ、按分と家族の給与の届出を確かめ、経営の相談に答えます',
-  routeHint: '個人事業の売上・利益・現金・経費の科目の額を帳簿で調べる（「先月の売上は」「通信費はいくら使った」）、数字をもとにした経営の相談（「アルバイトを 1 人増やせる？」「単価を 5% 上げたら」）、'
+  routeHint: '個人事業の売上・利益・現金・経費の科目の額を帳簿で調べる（「先月の売上は」「通信費はいくら使った」）、数字をもとにした経営の相談（「アルバイトを 1 人増やせる？」「単価を 5% 上げたら」）、これからの手元のお金（「お金は足りる？」「来月の資金繰りは」）と借入の返済の予定表、'
     + '家賃・電気・車・電話など事業と暮らしの両方に使うものの按分（「家の 2 割を仕事に使っている」「車は半分くらい仕事」）、帳簿で確かめること（「按分で決めることはある？」「支払調書の額は合ってる？」）、'
     + '青色申告か白色申告か・家族の従業員の給与の届出（「妻の専従者給与は月 10 万円で届けた」）、税の申告と届出の期限（「確定申告はいつまで？」「青色申告の申請は出したよ」）、受け取った請求書・領収書を帳簿に入れる、現金の出し入れを入れる頼み。確定申告の中身（家族・医療費・国民年金や生命保険の控除証明書・寄附・足りない答え・納める額や戻る額・予定納税）は含めない',
   tools: SOLE_DESK_TOOLS,
@@ -155,13 +159,16 @@ export const SOLE_ACCOUNTING_DESK: AgentDefinition = {
       instruction: [
         '依頼（request）に合わせてツールを呼ぶ。日本時間の今日から「先月」「今年」を決めて YYYY-MM にする。個人事業の年度は 1 月から 12 月。',
         '額だけを知りたい頼みは accounting.numbers。理由・見通し・どうすればよいかを聞く頼みは accounting.advise に、言葉のまま question で渡す。',
-        '「もし〜したら」は accounting.what_if に、条件を言葉のまま渡す。',
+        '「もし〜したら」の利益は accounting.what_if に、条件を言葉のまま渡す。',
+        'これからの手元のお金（「お金は足りる？」「資金繰りは？」「いちばん苦しいのはいつ？」）は accounting.cash。「200 万円の車を買ってもお金は持つ？」「入金が遅れたら？」は、条件を if に言葉のまま渡す。「300 万円を切りそうなら教えて」は accounting.cash_line。',
+        '借入の返済の予定表（償還表）のファイルは accounting.add_loan。請求書と領収書とは分ける。',
         '事業と暮らしの両方に使うもの（自宅の家賃・電気・ガス・水道・火災保険・固定資産税、自家用車のガソリン・保険・自動車税、携帯電話・インターネット）の話は accounting.share。根拠（面積・距離・時間）が言われていなければ、推測せず 1 度だけ聞き返す。店舗や事務所を自宅と別に借りているなら、その費用は按分しない。',
         '「確かめることはある？」「按分で決めることは？」や、決算の前の見直しの頼みは accounting.sole_checks。hints があれば、いちばん額の大きいものの question を 1 つだけ聞く（全部を並べない）。',
         '支払調書の額を見せられたら accounting.sole_checks の withholding と相手ごとに見比べ、違いを伝える。',
         '青色申告か白色申告か・家族の従業員の給与で届け出た額は accounting.sole_settings。額が言われていなければ、推測せず 1 度だけ聞き返す。',
         '書類のファイル（fileId）があれば accounting.add_voucher を 1 回呼ぶ。画像を自分で読んで入れ直さない。',
         '現金の出し入れは accounting.add_cash。額か用件が言われていなければ、推測せず 1 度だけ聞き返す。',
+        'これからの予定（「3 月に 35 万円の機械を買う」）をお金の予定に入れる頼みは accounting.plan。月か額が言われていなければ、推測せず 1 度だけ聞き返す。',
         'これまでの会話で経営の相談の質問に答えてもらったときは、accounting.remember で 1 文にして覚える。',
         '確定申告・消費税の申告・届出の期限を聞かれたら accounting.deadlines。「出しておいた」「今年は出さない」「簡易課税の届出を忘れないようにして」は accounting.filed。どの届出か分からなければ、1 度だけ聞き返す。',
         '所得税・住民税の額・確定申告書を作る・税金の見込みの頼みは、道具が無いので行わない。確定申告は、事業主本人と許した人だけが、画面の「確定申告」（/sole-accounting/income）か、秘書に「確定申告で足りないものは？」と聞いて進められることを伝える。税金の見込みは、これから作ることを伝える。',
@@ -177,6 +184,7 @@ export const SOLE_ACCOUNTING_DESK: AgentDefinition = {
       instruction: [
         '額は、ツールが返したものをそのまま使う。足す・引く・割るなどの計算をして、新しい数字を作らない。',
         'まだ締めていない月（closed が false）の数字には、締める前で変わりうることを添える。',
+        'お金の予定は、いちばん少なくなる日と額（lowest）を先に書き、低めの見込み（lowestLow）と、月ごとの大きな動きを添える。alert があれば足りなくなる日と額を必ず伝える。undated（日の分からないお金）と stale（明細の古い口座）があれば、計算に入っていないことを添える。借りる・支払いを延ばすかは、会社が決める。',
         '経営の相談は、ひとことの読み・理由・打ち手の案（試算と確かめ方を添える）・質問の順に、短く伝える。決めるのは事業主なので「〜するべき」と言い切らない。',
         '期限は、accounting.deadlines が返した by（この日までに）を先に書き、why と miss を添える。by と date が違えば、本当の期限も書く。過ぎているもの（late）を先頭に。hidden があれば添える。accounting.filed のあとは、出すのは事業主であることを短く添える。',
         '按分を決めたら、呼び方と事業に使う割合と、月の締めで事業でない分が事業主貸に移ることを短く伝える。',
@@ -191,7 +199,7 @@ export const SOLE_ACCOUNTING_DESK: AgentDefinition = {
     can: [
       '売上・利益・現金の動きや、科目ごとの額を答える',
       '数字の変わったところと、打ち手の案を伝える',
-      '「単価を上げたら」「人を増やしたら」の利益と現金を計算する',
+      '「単価を上げたら」などの計算と、これから半年の手元のお金を出す',
       '家賃・電気・車・電話などの按分を、根拠と一緒に決める',
       '青色申告と家族の給与の届出や、按分の要りそうな支払いを確かめる',
       '税金の申告と届出の期限を調べ、忘れないように覚えておく',

@@ -25,6 +25,8 @@ export interface SampleStatus {
   /** 見本を入れた後に人が足した仕訳 */
   added: number;
   voucherIds: string[];
+  /** 借入の返済の予定表（ファイルも一緒に消す） */
+  loanIds: string[];
 }
 
 /** 帳簿が空でないので、見本を入れられない。 */
@@ -113,6 +115,7 @@ export async function sampleStatus(c: Client, tenantId: string): Promise<SampleS
   return {
     mark: { version: mark.version, scene: mark.scene, date: mark.date, by: mark.by }, before: { accounting: before.accounting, fiscalYearStartMonth: before.fiscalYearStartMonth },
     entries: Number(n?.entries ?? 0), added: Number(n?.added ?? 0), voucherIds: (await c.query<{ id: string }>('select id from bk_vouchers where tenant_id = $1', [tenantId])).rows.map((r) => r.id),
+    loanIds: (await c.query<{ id: string }>('select id from bk_loans where tenant_id = $1', [tenantId])).rows.map((r) => r.id),
   };
 }
 

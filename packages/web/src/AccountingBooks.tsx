@@ -6,6 +6,7 @@
 
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import { BK_LIMITS, BK_SECTION_LABELS, BK_WHAT_IF_NONE, bkEntryNumber, bkFiscalYear, bkShiftMonth, type BkAdvice, type BkEntry, type BkMonthResult, type BkNote, type BkStatementLine, type BkStatements, type BkTaxRecord, type BkTrial, type BkWhatIf } from '@m2office/shared';
+import { AccountingCash } from './AccountingCash.js';
 import { api, describeError, type AccountingOverview } from './api.js';
 import { AccountSelect, EntryItem, monthText } from './AccountingEntry.js';
 import { TaxAnswer, type TaxSeed } from './AccountingTax.js';
@@ -208,7 +209,9 @@ function AdviceView({ a, onAnswer, onAsk }: { a: BkAdvice; onAnswer: (question: 
 }
 
 /** 経営の相談（今月の読み・相談・税の質問・もしも・会社の事情）。 */
-export function AccountingAdvice({ seed, onSeedEnd, onSlip, onDebate }: {
+export function AccountingAdvice({ officer, seed, onSeedEnd, onSlip, onDebate }: {
+  /** 経理の担当か（借入の書類は担当だけが扱う） */
+  officer: boolean;
   seed: TaxSeed | null; onSeedEnd: () => void; onSlip?: (words: string) => void;
   /** 意思決定支援を使えるときに、始めた相談を開く（第58.25.4節） */
   onDebate?: (id: string) => void;
@@ -240,6 +243,7 @@ export function AccountingAdvice({ seed, onSeedEnd, onSlip, onDebate }: {
   const remember = (text: string) => run('note', async () => { const r = await api.accounting.addNote(text); setNotes((l) => [r.note, ...l]); setMemo(''); });
   return (
     <div className="exp-review">
+      <AccountingCash officer={officer} />
       <form className="row wrap exp-bar" onSubmit={(e) => { e.preventDefault(); void ask({ question: q, ...(seed ? { entryId: seed.entryId } : {}) }); }}>
         <input type="search" value={q} maxLength={1000} placeholder="人を 1 人増やしてだいじょうぶ？／この修理代は経費になる？" aria-label="相談したいこと" onChange={(e) => setQ(e.target.value)} />
         <button className="btn" disabled={!!busy || !q.trim()}>{busy === 'ask' ? '考えています…' : '相談する'}</button>

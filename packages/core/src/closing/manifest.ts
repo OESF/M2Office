@@ -293,6 +293,8 @@ export const EXPORT_SHEETS: readonly ExportSheet[] = [
   books('bk_closings', '決算の答え'),
   books('bk_returns', '申告の答え'),
   books('bk_outlooks', '年度の見込み'),
+  books('bk_loans', '借入と返済の予定表', { stored: [{ key: (id) => `accounting-loan-${id}`, name: 'name' }] }),
+  books('bk_cash_plans', 'お金の予定'),
   books('bk_filers', '申告の会社の情報'),
   books('bk_deadlines', '申告と届出の期限'),
   books('bk_advice', '経営の相談'),

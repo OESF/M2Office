@@ -77,7 +77,7 @@ export function Accounting({ tab, onTab, changeKey, onDebate, sole }: {
       {current === 'income' && <AccountingIncome changeKey={key} onTab={work ? onTab : undefined} />}
       {current === 'books' && <AccountingBooks o={o} changeKey={key} onChanged={load} />}
       {current === 'outlook' && <AccountingOutlook changeKey={key} onTab={onTab} />}
-      {current === 'advice' && <AccountingAdvice key={seed?.entryId ?? ''} seed={isSole ? null : seed} onSeedEnd={() => setSeed(null)} onSlip={work ? (w) => { setWords(w); onTab('slip'); } : undefined} onDebate={onDebate} />}
+      {current === 'advice' && <AccountingAdvice officer={work} key={seed?.entryId ?? ''} seed={isSole ? null : seed} onSeedEnd={() => setSeed(null)} onSlip={work ? (w) => { setWords(w); onTab('slip'); } : undefined} onDebate={onDebate} />}
       {current === 'export' && <Export o={o} />}
       {current === 'settings' && <AccountingSettingsForm o={o} onSaved={load} />}
     </div>
@@ -210,7 +210,7 @@ function Review({ o, changeKey, onChanged, onTax }: { o: AccountingOverview; cha
 
 /** 読み取れなかった書類に、日付と額を入れる欄。 */
 function LooseVoucher({ voucher: d, accounts, onSaved }: { voucher: BkVoucher; accounts: BkAccount[]; onSaved: (text: string) => void }) {
-  const [v, setV] = useState({ date: d.date ?? '', amount: d.amount === null ? '' : String(d.amount), party: d.party, accountId: '', tax: 'standard' as BkTaxDefault, cash: false });
+  const [v, setV] = useState({ date: d.date ?? '', amount: d.amount === null ? '' : String(d.amount), party: d.party, dueOn: d.dueOn ?? '', accountId: '', tax: 'standard' as BkTaxDefault, cash: false });
   const [note, setNote] = useState<ExpenseNote>(null);
   const save = async () => {
     try { const r = await api.accounting.fillVoucher(d.id, { ...v, amount: Number(v.amount.replace(/[,，]/g, '')) }); onSaved(r.message || '書類を帳簿に入れました。'); } catch (e) { setNote({ kind: 'error', text: describeError(e, '入れられませんでした') }); }
@@ -220,6 +220,7 @@ function LooseVoucher({ voucher: d, accounts, onSaved }: { voucher: BkVoucher; a
       <p className="small"><a href={`/v1/accounting/vouchers/${encodeURIComponent(d.id)}`} target="_blank" rel="noreferrer">{d.name || '書類を開く'}</a> <span className="exp-warn">{d.note || 'まだ帳簿に入っていません'}</span></p>
       <div className="exp-grid">
         <label>日付<input type="date" value={v.date} max={today()} onChange={(e) => setV({ ...v, date: e.target.value })} /></label>
+        <label>支払期限<input type="date" value={v.dueOn} min={v.date || undefined} onChange={(e) => setV({ ...v, dueOn: e.target.value })} /></label>
         <label>額（税込の円）<input inputMode="numeric" value={v.amount} onChange={(e) => setV({ ...v, amount: e.target.value })} /></label>
         <label>相手<input value={v.party} maxLength={BK_LIMITS.partyChars} onChange={(e) => setV({ ...v, party: e.target.value })} /></label>
         <label>科目<AccountSelect accounts={accounts} value={v.accountId} onChange={(id) => setV({ ...v, accountId: id, tax: accounts.find((a) => a.id === id)?.tax ?? 'none' })} /></label>

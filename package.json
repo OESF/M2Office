@@ -88,6 +88,7 @@
     "eval:decision-stats": "node --env-file-if-exists=.env scripts/eval-decision-stats.mjs",
     "eval:inquiry-signals": "node --env-file-if-exists=.env scripts/eval-inquiry-signals.mjs",
     "eval:tax-questions": "node --env-file-if-exists=.env scripts/eval-tax-questions.mjs",
+    "eval:accounting-cash": "node --env-file-if-exists=.env scripts/eval-accounting-cash.mjs",
     "eval:law-triage": "node --env-file-if-exists=.env scripts/eval-law-triage.mjs",
     "eval:income-proofs": "node --env-file-if-exists=.env scripts/eval-income-proofs.mjs",
     "publish:check": "node scripts/check-publish.mjs",

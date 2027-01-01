@@ -8,7 +8,7 @@
 import type { TaxPage, TaxPageStore } from './tax-pages.js';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
-import type { BkSampleMark, BkDeadlineSaved, BkAccount, BkAdvice, BkAsset, BkBankAccount, BkClosingAnswers, BkCorpAnswers, BkCtAnswers, BkIncomeAnswers, BkIncomeFiled, BkSoleAnswers, BkFiler, BkBankRow, BkCsvLayout, BkEntry, BkLine, BkNote, BkOutlookSaved, BkPeriod, BkRule, BkShare, BkSource, BkTax, BkTaxRecord, BkTaxWork, BkVoucher } from '@m2office/shared';
+import type { BkLoan, BkSampleMark, BkDeadlineSaved, BkAccount, BkAdvice, BkAsset, BkBankAccount, BkClosingAnswers, BkCorpAnswers, BkCtAnswers, BkIncomeAnswers, BkIncomeFiled, BkSoleAnswers, BkFiler, BkBankRow, BkCsvLayout, BkEntry, BkLine, BkNote, BkOutlookSaved, BkPeriod, BkRule, BkShare, BkSource, BkTax, BkTaxRecord, BkTaxWork, BkVoucher } from '@m2office/shared';
 import { insertSampleBooks, type SampleBefore } from './sample-store.js';
 import { createPool } from '../repository/pool.js';
 import { incomeKeptUntil } from './returns/income-keep.js';
@@ -196,6 +196,21 @@ export interface AccountingStore extends TaxPageStore {
   saveOutlook(tenantId: string, yearTo: string, answers: BkOutlookSaved, by: string): Promise<void>;
   /** 見込みの知らせを、同じ年度と種類に 1 度だけにする */
   claimOutlook(tenantId: string, yearTo: string, key: string): Promise<boolean>;
+  /** 借入の契約と返済の予定表（第58.31.8節）。借りた日の順 */
+  listLoans(tenantId: string): Promise<BkLoan[]>;
+  addLoan(tenantId: string, l: BkLoan): Promise<void>;
+  deleteLoan(tenantId: string, id: string): Promise<boolean>;
+  /** お金の予定に残したこと（第58.31.12節）。鍵は移行 314 の説明のとおり */
+  listCash(tenantId: string): Promise<Map<string, unknown>>;
+  saveCash(tenantId: string, key: string, data: unknown, by: string): Promise<void>;
+  deleteCash(tenantId: string, key: string): Promise<void>;
+  /**
+   * 前の中身が `before` のままのときだけ書き換える（同じ知らせを 2 度出さないため）。
+   *
+   * @param before まだ無ければ `null`
+   * @returns 書き換えたか
+   */
+  swapCash(tenantId: string, key: string, before: unknown, after: unknown): Promise<boolean>;
   /** 期限に残したこと（第58.23.7節）と、知らせた段。日は残さない */
   listDeadlines(tenantId: string): Promise<StoredDeadline[]>;
   saveDeadline(tenantId: string, key: string, data: BkDeadlineSaved, by: string): Promise<void>;
@@ -269,12 +284,12 @@ function where(q: EntryQuery, p: unknown[]): string {
 type Q = <R extends pg.QueryResultRow>(text: string, params?: unknown[]) => Promise<R[]>;
 
 interface VoucherRow {
-  id: string; kind: BkVoucher['kind']; bytes: number; sha256: string; name: string; issued_on: string | null; party: string; amount: number | null; tax_lines: BkVoucher['taxLines']; invoice_number: string; note: string;
+  id: string; kind: BkVoucher['kind']; bytes: number; sha256: string; name: string; issued_on: string | null; due_on: string | null; party: string; amount: number | null; tax_lines: BkVoucher['taxLines']; invoice_number: string; note: string;
   uploaded_by: string; uploaded_at: Date;
 }
-const VOUCHER_SELECT = `select id, kind, bytes, sha256, name, to_char(issued_on, 'YYYY-MM-DD') as issued_on, party, amount::float8 as amount, tax_lines, invoice_number, note, uploaded_by, uploaded_at from bk_vouchers`;
+const VOUCHER_SELECT = `select id, kind, bytes, sha256, name, to_char(issued_on, 'YYYY-MM-DD') as issued_on, to_char(due_on, 'YYYY-MM-DD') as due_on, party, amount::float8 as amount, tax_lines, invoice_number, note, uploaded_by, uploaded_at from bk_vouchers`;
 const toVoucher = (r: VoucherRow): BkVoucher => ({
-  id: r.id, kind: r.kind, bytes: r.bytes, sha256: r.sha256, name: r.name, date: r.issued_on, party: r.party, amount: r.amount, taxLines: r.tax_lines ?? [], invoiceNumber: r.invoice_number, note: r.note,
+  id: r.id, kind: r.kind, bytes: r.bytes, sha256: r.sha256, name: r.name, date: r.issued_on, dueOn: r.due_on, party: r.party, amount: r.amount, taxLines: r.tax_lines ?? [], invoiceNumber: r.invoice_number, note: r.note,
   uploadedBy: r.uploaded_by, uploadedAt: iso(r.uploaded_at)!,
 });
 
@@ -480,9 +495,9 @@ export class PostgresAccountingStore implements AccountingStore {
   }
 
   async addVoucher(tenantId: string, v: BkVoucher): Promise<void> {
-    await this.q(tenantId, `insert into bk_vouchers (tenant_id, id, kind, bytes, sha256, name, issued_on, party, amount, tax_lines, invoice_number, note, uploaded_by, uploaded_at)
-      values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
-    [tenantId, v.id, v.kind, v.bytes, v.sha256, v.name, v.date, v.party, v.amount, JSON.stringify(v.taxLines), v.invoiceNumber, v.note, v.uploadedBy, v.uploadedAt]);
+    await this.q(tenantId, `insert into bk_vouchers (tenant_id, id, kind, bytes, sha256, name, issued_on, party, amount, tax_lines, invoice_number, note, uploaded_by, uploaded_at, due_on)
+      values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+    [tenantId, v.id, v.kind, v.bytes, v.sha256, v.name, v.date, v.party, v.amount, JSON.stringify(v.taxLines), v.invoiceNumber, v.note, v.uploadedBy, v.uploadedAt, v.dueOn]);
   }
 
   async getVoucher(tenantId: string, id: string): Promise<BkVoucher | null> {
@@ -505,8 +520,8 @@ export class PostgresAccountingStore implements AccountingStore {
   }
 
   async updateVoucher(tenantId: string, v: BkVoucher): Promise<void> {
-    await this.q(tenantId, 'update bk_vouchers set issued_on = $3, party = $4, amount = $5, tax_lines = $6, invoice_number = $7, note = $8 where tenant_id = $1 and id = $2',
-      [tenantId, v.id, v.date, v.party, v.amount, JSON.stringify(v.taxLines), v.invoiceNumber, v.note]);
+    await this.q(tenantId, 'update bk_vouchers set issued_on = $3, party = $4, amount = $5, tax_lines = $6, invoice_number = $7, note = $8, due_on = $9 where tenant_id = $1 and id = $2',
+      [tenantId, v.id, v.date, v.party, v.amount, JSON.stringify(v.taxLines), v.invoiceNumber, v.note, v.dueOn]);
   }
 
   async listRules(tenantId: string): Promise<BkRule[]> {
@@ -751,6 +766,40 @@ export class PostgresAccountingStore implements AccountingStore {
       on conflict (tenant_id, year_to) do update set notified = bk_outlooks.notified || $3::text where not ($3::text = any(bk_outlooks.notified)) returning tenant_id`, [tenantId, yearTo, key])).length > 0;
   }
 
+  async listLoans(tenantId: string): Promise<BkLoan[]> {
+    return this.q<BkLoan & Record<string, unknown>>(tenantId, `select id, lender, amount::float8 as amount, to_char(borrowed_on, 'YYYY-MM-DD') as "borrowedOn", account_id as "accountId", rows, kind, name,
+      created_by as "createdBy", to_char(created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as "createdAt" from bk_loans where tenant_id = $1 order by borrowed_on nulls last, created_at, id`, [tenantId]);
+  }
+
+  async addLoan(tenantId: string, l: BkLoan): Promise<void> {
+    await this.q(tenantId, 'insert into bk_loans (tenant_id, id, lender, amount, borrowed_on, account_id, rows, kind, name, created_by, created_at) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)',
+      [tenantId, l.id, l.lender, l.amount, l.borrowedOn, l.accountId, JSON.stringify(l.rows), l.kind, l.name, l.createdBy, l.createdAt]);
+  }
+
+  async deleteLoan(tenantId: string, id: string): Promise<boolean> {
+    return (await this.q(tenantId, 'delete from bk_loans where tenant_id = $1 and id = $2 returning id', [tenantId, id])).length > 0;
+  }
+
+  async listCash(tenantId: string): Promise<Map<string, unknown>> {
+    return new Map((await this.q<{ key: string; data: unknown }>(tenantId, 'select key, data from bk_cash_plans where tenant_id = $1', [tenantId])).map((r) => [r.key, r.data]));
+  }
+
+  async saveCash(tenantId: string, key: string, data: unknown, by: string): Promise<void> {
+    await this.q(tenantId, `insert into bk_cash_plans (tenant_id, key, data, updated_by) values ($1, $2, $3, $4)
+      on conflict (tenant_id, key) do update set data = $3, updated_by = $4, updated_at = now()`, [tenantId, key, JSON.stringify(data), by]);
+  }
+
+  async deleteCash(tenantId: string, key: string): Promise<void> {
+    await this.q(tenantId, 'delete from bk_cash_plans where tenant_id = $1 and key = $2', [tenantId, key]);
+  }
+
+  async swapCash(tenantId: string, key: string, before: unknown, after: unknown): Promise<boolean> {
+    const rows = before === null
+      ? await this.q(tenantId, 'insert into bk_cash_plans (tenant_id, key, data) values ($1, $2, $3) on conflict do nothing returning key', [tenantId, key, JSON.stringify(after)])
+      : await this.q(tenantId, 'update bk_cash_plans set data = $4, updated_at = now() where tenant_id = $1 and key = $2 and data = $3::jsonb returning key', [tenantId, key, JSON.stringify(before), JSON.stringify(after)]);
+    return rows.length > 0;
+  }
+
   async listDeadlines(tenantId: string): Promise<StoredDeadline[]> {
     return this.q<StoredDeadline>(tenantId, 'select key, data, notified from bk_deadlines where tenant_id = $1 order by key', [tenantId]);
   }
@@ -816,6 +865,7 @@ export interface MemoryBooks {
   accounts: BkAccount[]; entries: BkEntry[]; banks: BkBankAccount[]; files: BkBankFile[]; rows: (BkBankRow & { key: string })[]; vouchers: BkVoucher[]; rules: BkRule[]; periods: BkPeriod[];
   events: BkEvent[]; advice: Map<string, BkAdvice>; notes: BkNote[]; state: BkState; lastNo: number;
   assets: BkAsset[]; shares?: BkShare[]; closings: Map<string, BkClosingAnswers>; filer: BkFiler | null; returns: Map<string, Partial<ReturnAnswers[ReturnKind]>>; returnReminded: Map<string, number>; outlooks: Map<string, { answers: Partial<BkOutlookSaved>; notified: string[] }>; tax: StoredTax[]; deadlines: Map<string, { data: Partial<BkDeadlineSaved>; notified: string[] }>;
+  loans: BkLoan[]; cash: Map<string, unknown>;
 }
 
 /** テスト用の帳簿の置き場（メモリ）。締めた月を守る決まりも、データベースの引き金と同じに働く。 */
@@ -843,7 +893,7 @@ export class MemoryAccountingStore implements AccountingStore {
   private of(t: string): MemoryBooks {
     const b = this.all.get(t) ?? {
       accounts: [], entries: [], banks: [], files: [], rows: [], vouchers: [], rules: [], periods: [], events: [], advice: new Map(), notes: [],
-      state: { syncedAt: null, syncError: '', archivedAt: null, reminded: '', sample: null }, lastNo: 0, assets: [], closings: new Map(), filer: null, returns: new Map(), returnReminded: new Map(), outlooks: new Map(), tax: [], deadlines: new Map(),
+      state: { syncedAt: null, syncError: '', archivedAt: null, reminded: '', sample: null }, lastNo: 0, assets: [], closings: new Map(), filer: null, returns: new Map(), returnReminded: new Map(), outlooks: new Map(), tax: [], deadlines: new Map(), loans: [], cash: new Map(),
     };
     this.all.set(t, b);
     return b;
@@ -1012,6 +1062,18 @@ export class MemoryAccountingStore implements AccountingStore {
   async listIncomeDeadlines(t: string, viewer: string, ownerId: string) { return this.mayIncome(t, viewer, ownerId) ? structuredClone([...this.ofOwner(t, ownerId)].map(([key, x]) => ({ key, ...x }))) : []; }
   async saveIncomeDeadline(t: string, viewer: string, ownerId: string, key: string, data: BkDeadlineSaved) { if (!this.mayIncome(t, viewer, ownerId)) throw new Error('row-level security'); const m = this.ofOwner(t, ownerId); m.set(key, { data: structuredClone(data), notified: m.get(key)?.notified ?? [] }); }
   async claimIncomeDeadline(t: string, ownerId: string, key: string, stage: string) { const m = this.ofOwner(t, ownerId); const cur = m.get(key) ?? { data: {}, notified: [] }; if (cur.notified.some((x) => x >= stage)) return false; m.set(key, { ...cur, notified: [...cur.notified, stage] }); return true; }
+  async listLoans(t: string) { return structuredClone(this.of(t).loans).sort((a, b) => (a.borrowedOn ?? '9').localeCompare(b.borrowedOn ?? '9')); }
+  async addLoan(t: string, l: BkLoan) { this.of(t).loans.push(structuredClone(l)); }
+  async deleteLoan(t: string, id: string) { const b = this.of(t); const n = b.loans.length; b.loans = b.loans.filter((l) => l.id !== id); return b.loans.length < n; }
+  async listCash(t: string) { return structuredClone(this.of(t).cash); }
+  async saveCash(t: string, key: string, data: unknown) { this.of(t).cash.set(key, structuredClone(data)); }
+  async deleteCash(t: string, key: string) { this.of(t).cash.delete(key); }
+  async swapCash(t: string, key: string, before: unknown, after: unknown) {
+    const m = this.of(t).cash;
+    if (JSON.stringify(m.get(key) ?? null) !== JSON.stringify(before)) return false;
+    m.set(key, structuredClone(after));
+    return true;
+  }
   async getOutlook(t: string, yearTo: string) { return structuredClone(this.of(t).outlooks.get(yearTo) ?? null); }
   async saveOutlook(t: string, yearTo: string, answers: BkOutlookSaved) { const m = this.of(t).outlooks; m.set(yearTo, { answers: structuredClone(answers), notified: m.get(yearTo)?.notified ?? [] }); }
   async claimOutlook(t: string, yearTo: string, key: string) { const m = this.of(t).outlooks; const cur = m.get(yearTo) ?? { answers: {}, notified: [] }; if (cur.notified.includes(key)) return false; m.set(yearTo, { ...cur, notified: [...cur.notified, key] }); return true; }

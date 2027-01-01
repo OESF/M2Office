@@ -157,6 +157,29 @@ export function accountingRoute(deps: AppDeps) {
   app.post('/reopen', async (c) => { const b = await body(c); return send(c, await service.reopen(who(c), String(b['month'] ?? ''), b['reason'])); });
   app.post('/lock', async (c) => { const b = await body(c); return send(c, await service.lockYear(who(c), String(b['month'] ?? ''), b['matched'] === true)); });
 
+  // ---- お金の予定と、借入の返済（第58.31節） ---------------------------------------------------------
+
+  /** 日ごとの手元のお金と、いちばん少ない日（`months` は 12 まで）。担当と、見ることを許された人。 */
+  app.get('/cash', async (c) => send(c, await service.cash.view(who(c), c.req.query('months'))));
+  /** 残さずに計算する（本文 `{ text }` か `{ plans, late }`）。 */
+  app.post('/cash/try', async (c) => send(c, await service.cash.tryOut(who(c), await body(c), c.req.query('months'))));
+  app.post('/cash/plans', async (c) => send(c, await service.cash.addPlan(who(c), await body(c)), 201));
+  app.delete('/cash/plans/:id', async (c) => send(c, ID.test(c.req.param('id')) ? await service.cash.dropPlan(who(c), c.req.param('id')) : { error: '予定が見つかりません' }));
+  /** 知らせる境目（本文 `{ amount }`。`null` で元に戻す）。 */
+  app.put('/cash/line', async (c) => send(c, await service.cash.setLine(who(c), (await body(c))['amount'] ?? null)));
+  /** 返済の予定表の画像か PDF をそのまま送る。合わない予定表は入れず、読んだ結果とわけを返す。担当だけ。 */
+  app.post('/loans', fileLimit(BK_LIMITS.voucherBytes), async (c) => {
+    const bytes = await bytesOf(c);
+    const kind = receiptKind(bytes);
+    if (!kind) return c.json({ error: '画像（JPEG・PNG・WebP）か PDF を選んでください' }, 415);
+    return send(c, await service.cash.addLoan(who(c), { bytes, kind, name: nameOf(c.req.query('name')) }), 201);
+  });
+  app.get('/loans/:id', async (c) => {
+    const f = ID.test(c.req.param('id')) ? await service.cash.loanFile(who(c), c.req.param('id')) : null;
+    return f ? receiptResponse(f) : c.json({ error: '書類が見つかりません' }, 404);
+  });
+  app.delete('/loans/:id', async (c) => send(c, ID.test(c.req.param('id')) ? await service.cash.deleteLoan(who(c), c.req.param('id')) : { error: '借入が見つかりません' }));
+
   // ---- 年度の見込みと、特例の比べ（第58.21節） ------------------------------------------------------
 
   /**

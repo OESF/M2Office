@@ -9,7 +9,7 @@ import JSZip from 'jszip';
 import { PDFDocument, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
 import {
   ACCOUNTING_BETA_MARK, ACCOUNTING_BETA_NOTE, BK_ACTION_LABELS, BK_DECIDED_LABELS, BK_DEP_LABELS, BK_LIMITS, BK_SECTION_LABELS, BK_SOURCE_LABELS, bkEntryNumber, bkIsBalance, bkIsDebit,
-  type BkAccount, type BkAsset, type BkBankAccount, type BkBankRow, type BkClosingAnswers, type BkClosingView, type BkCorpAnswers, type BkCtAnswers, type BkFiler, type BkEntry, type BkExportFormat, type BkLine, type BkMonthResult, type BkOutlookSaved, type BkDeadlineSaved, type BkTaxRecord, type BkPeriod, type BkRule, type BkStatementLine, type BkStatements, type BkTrial, type BkVoucher,
+  type BkAccount, type BkAsset, type BkBankAccount, type BkBankRow, type BkClosingAnswers, type BkClosingView, type BkCorpAnswers, type BkCtAnswers, type BkFiler, type BkEntry, type BkExportFormat, type BkLine, type BkLoan, type BkMonthResult, type BkOutlookSaved, type BkDeadlineSaved, type BkTaxRecord, type BkPeriod, type BkRule, type BkStatementLine, type BkStatements, type BkTrial, type BkVoucher,
 } from '@m2office/shared';
 import { encodeShiftJis } from '../expenses/export.js';
 import { renderDocx } from '../files/docx.js';
@@ -56,6 +56,9 @@ export interface ExportInput {
   taxAnswers?: BkTaxRecord[];
   /** 届出と申告の期限に、会社が入れたこと（第58.23.7節） */
   deadlines?: ({ key: string } & Partial<BkDeadlineSaved>)[];
+  /** 借入の契約と返済の予定表（第58.31.8節）と、お金の予定に残したこと */
+  loans?: { loan: BkLoan; file: Uint8Array | null }[];
+  cash?: Record<string, unknown>;
   returns?: { consumption: { to: string; answers: Partial<BkCtAnswers> }[]; corporate: { to: string; answers: Partial<BkCorpAnswers> }[] };
   now: Date;
 }
@@ -401,7 +404,7 @@ export async function buildExport(i: ExportInput): Promise<Out | { error: string
   }
   zip.file('仕訳のすべて.csv', await renderSheet('仕訳', JOURNAL_COLUMNS, journalRows(i.entries, i.books.accounts, names), 'csv'));
   zip.file('科目.csv', await renderSheet('科目', ['ID', '名前', '区分', '使っているか'], i.books.accounts.map((a) => [a.id, a.name, BK_SECTION_LABELS[a.section], a.active ? 'はい' : 'いいえ']), 'csv'));
-  zip.file('書類の記録.csv', await renderSheet('書類', ['ファイル', 'ハッシュ（SHA-256）', '日付', '相手', '額', '登録番号', '入れた日時'], i.vouchers.map((v) => [names.get(v.id)!, v.sha256, v.date ?? '', v.party, v.amount ?? '', v.invoiceNumber, jst(v.uploadedAt)]), 'csv'));
+  zip.file('書類の記録.csv', await renderSheet('書類', ['ファイル', 'ハッシュ（SHA-256）', '日付', '相手', '額', '登録番号', '支払期限', '入れた日時'], i.vouchers.map((v) => [names.get(v.id)!, v.sha256, v.date ?? '', v.party, v.amount ?? '', v.invoiceNumber, v.dueOn ?? '', jst(v.uploadedAt)]), 'csv'));
   zip.file('操作の記録.csv', await renderSheet('操作の記録', ['日時', '操作', '人', '仕訳の番号', '中身'], i.events.map((e) => [jst(e.at), BK_ACTION_LABELS[e.action] ?? e.action, e.by, entryNo.get(e.entryId) ?? '', Object.keys(e.detail).length > 0 ? JSON.stringify(e.detail) : '']), 'csv'));
   zip.file('締めの記録.csv', await renderSheet('締め', ['月', '状態', '日時'], i.periods.map((p) => [p.month, p.status === 'locked' ? '年度を閉じた' : '締めた', jst(p.closedAt)]), 'csv'));
   const name = (id: string | null) => i.books.accounts.find((a) => a.id === id)?.name ?? '';
@@ -412,6 +415,12 @@ export async function buildExport(i: ExportInput): Promise<Out | { error: string
   zip.file('税の質問と答え.json', JSON.stringify(i.taxAnswers ?? [], null, 2));
   zip.file('期限の記録.json', JSON.stringify(i.deadlines ?? [], null, 2));
   zip.file('年度の見込み.json', JSON.stringify(i.outlooks ?? [], null, 2));
+  zip.file('お金の予定.json', JSON.stringify(i.cash ?? {}, null, 2));
+  for (const [n, { loan, file }] of (i.loans ?? []).entries()) {
+    const head = `借入/${String(n + 1).padStart(2, '0')}_${loan.lender.replace(/[\\/:*?"<>|\s]/g, '_')}`;
+    zip.file(`${head}.csv`, await renderSheet('返済の予定', ['返す日', '元金', '利息', '残り'], loan.rows.map((r) => [r.on, r.principal, r.interest, r.balance ?? '']), 'csv'));
+    if (file) zip.file(`${head}.${loan.kind === 'jpeg' ? 'jpg' : loan.kind}`, file);
+  }
   zip.file('申告.json', JSON.stringify({ filer: i.filer ?? null, consumption: i.returns?.consumption ?? [], corporate: i.returns?.corporate ?? [] }, null, 2));
   zip.file('覚え.csv', await renderSheet('覚え', ['相手の言葉', '向き', '相手', '科目'], i.rules.map((r) => [r.key, r.direction === 'in' ? '入金' : '出金', r.party, i.books.accounts.find((a) => a.id === r.accountId)?.name ?? '']), 'csv'));
   return { name: `帳簿の持ち出し_${period}.zip`, mime: 'application/zip', bytes: await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' }), notes: [] };

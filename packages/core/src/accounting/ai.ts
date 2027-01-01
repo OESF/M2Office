@@ -129,6 +129,8 @@ export async function askAccounts(llm: LlmProvider, rows: AskRow[], accounts: Bk
 export interface VoucherReading {
   kind: 'invoice' | 'receipt' | 'none' | 'unavailable';
   date: string | null;
+  /** 支払期限（請求書だけ。第58.31.3節） */
+  dueOn: string | null;
   party: string;
   amount: number | null;
   taxLines: { rate: number; amount: number }[];
@@ -140,7 +142,7 @@ export interface VoucherReading {
   what: string;
 }
 
-const NOTHING: VoucherReading = { kind: 'none', date: null, party: '', amount: null, taxLines: [], invoiceNumber: '', cash: false, accountId: null, tax: 'standard', what: '' };
+const NOTHING: VoucherReading = { kind: 'none', date: null, dueOn: null, party: '', amount: null, taxLines: [], invoiceNumber: '', cash: false, accountId: null, tax: 'standard', what: '' };
 
 /** 読み取りの答えを確かめる。税率ごとの額は、合計と合い、どの税率も書類の日に効いているときだけ使う。 */
 export function parseVoucher(answer: string, accounts: BkAccount[], table: TaxRateEntry[] = TAX_RATE_TABLE): VoucherReading {
@@ -151,13 +153,14 @@ export function parseVoucher(answer: string, accounts: BkAccount[], table: TaxRa
   if (o['kind'] !== 'invoice' && o['kind'] !== 'receipt') return NOTHING;
   const yen = (v: unknown) => { const n = parseAmount(v); return typeof n === 'number' && n > 0 && n <= 10_000_000_000 ? n : null; };
   const date = parseDate(o['date']);
+  const due = o['kind'] === 'invoice' ? parseDate(o['dueOn']) : null;
   const amount = yen(o['total']);
   const on = date ?? new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10);
   const lines = taxRatesUntil(on, table).flatMap((rate) => { const n = yen(o[`tax${rate}`]); return n === null ? [] : [{ rate, amount: n }]; });
   const sound = amount !== null && lines.reduce((s, l) => s + l.amount, 0) === amount && lines.every((l) => isTaxRateOn(l.rate, on, table));
   const id = text(o['account'], 60);
   return {
-    kind: o['kind'], date, party: text(o['payee'], 80), amount, taxLines: sound ? lines : [], invoiceNumber: invoiceNumberOf(o['invoiceNumber']), cash: o['paidBy'] === 'cash',
+    kind: o['kind'], date, dueOn: due && (!date || due >= date) ? due : null, party: text(o['payee'], 80), amount, taxLines: sound ? lines : [], invoiceNumber: invoiceNumberOf(o['invoiceNumber']), cash: o['paidBy'] === 'cash',
     accountId: accounts.some((x) => x.id === id) ? id : null, tax: TAXES.includes(o['tax'] as BkTaxDefault) ? o['tax'] as BkTaxDefault : 'standard', what: text(o['what'], 80),
   };
 }
@@ -171,7 +174,7 @@ export async function readVoucher(llm: LlmProvider, bytes: Uint8Array, mimeType:
     bytes, mimeType,
     prompt: [
       'この書類が、会社が受け取った請求書か、領収書・レシートかを見分けて、書かれていることを取り出してください。次の形の JSON だけを返してください。',
-      '{"kind": "invoice"（請求書）・"receipt"（領収書・レシート）・"none"（どちらでもない）, "date": 取引の日（納品の日が書いてあればその日、無ければ発行の日。YYYY-MM-DD）, "payee": 書類を出した会社や店の名前,',
+      '{"kind": "invoice"（請求書）・"receipt"（領収書・レシート）・"none"（どちらでもない）, "date": 取引の日（納品の日が書いてあればその日、無ければ発行の日。YYYY-MM-DD）, "dueOn": 支払期限か、口座から引き落とす日（YYYY-MM-DD。書いてあるときだけ。「翌月末」のように日付でなければ null）, "payee": 書類を出した会社や店の名前,',
       ` "total": 税込の合計の額（数字）, ${rates.map((r) => `"tax${r}": ${r === 0 ? '消費税のかからない額' : `税率 ${r}% の対象の税込の額`}（数字）`).join(', ')},`,
       ' "invoiceNumber": 登録番号（T と 13 桁の数字）, "paidBy": "cash"（現金で払ったと書いてある）・"other"（ほか・書いていない）, "what": 何を買ったか（30 字まで）,',
       ` "account": 勘定科目の ID（${list.map((a) => `${a.id}=${a.name}`).join('、')} のどれか。迷ったら null）, "tax": "standard"（標準の税率）・"food"（持ち帰りの飲食料品）・"exempt"（非課税）・"none"（消費税に関わらない） }`,
