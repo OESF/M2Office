@@ -709,8 +709,8 @@ test('QA の案: 答えられなかった質問から作り、知らせる。空
   assert.equal(await service.qaDraftsDue(T, next), true);
   assert.equal(await service.draftQaFromHistory(T, next), 0, '今ある QA と消した話題は作らない');
   assert.match(JSON.stringify(llm.calls.at(-1)!.messages), /支払いの方法は/, '消した話題を除くものとして渡す');
-  // 90 日を過ぎたら忘れる
-  await service.purge(T, new Date('2027-04-01T00:00:00Z'));
+  // 90 日を過ぎたら忘れる（消した日時は本物の時計で付くので、今日から数える）
+  await service.purge(T, new Date(Date.now() + 100 * 86_400_000));
   assert.deepEqual(await store.dismissed(T, '2026-01-01T00:00:00Z'), []);
 });
 
