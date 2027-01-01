@@ -8,6 +8,7 @@
  *   npm run eval:accounting-budget                          # 問題の数を表示するだけ
  *   npm run eval:accounting-budget -- --stub                # 見本の答えで、仕組みだけを確かめる（費用なし・結果は残さない）
  *   npm run eval:accounting-budget -- --yes --tenant <会社>  # その会社の推論で回し、docs/evals/accounting-budget/results/<日付>.md に残す
+ *   ... --times 2                                         # 同じ問いを 2 回ずつ回す（答えの揺れを見る）
  */
 
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -18,9 +19,11 @@ import { tsImport } from 'tsx/esm/api';
 const dir = fileURLToPath(new URL('../docs/evals/accounting-budget', import.meta.url));
 const argv = process.argv.slice(2);
 const stub = argv.includes('--stub');
+/** 同じ問いを何回ずつ回すか。推論の答えは回すたびに変わるので、境目のときは 2 回以上で確かめる */
+const times = Math.min(5, Math.max(1, Math.trunc(Number(argv[argv.indexOf('--times') + 1])) || 1));
 const sub = argv.includes('--tenant') ? argv[argv.indexOf('--tenant') + 1] : null;
 const doc = JSON.parse(readFileSync(join(dir, 'cases.json'), 'utf8'));
-console.log(`${doc.title}の問題集: ${doc.cases.length} 問（1 問で推論を 2〜4 回呼びます）`);
+console.log(`${doc.title}の問題集: ${doc.cases.length} 問${times > 1 ? `を ${times} 回ずつ` : ''}（1 問で推論を 2〜4 回呼びます）`);
 if (!stub && (!argv.includes('--yes') || !sub)) {
   console.log('回すときは --yes --tenant <サブドメイン> を付けてください。仕組みだけなら --stub。');
   process.exit(0);
@@ -111,12 +114,12 @@ function perfect(c) {
   const put = (args) => steps.push({ name: c.tool, args });
   if (c.edits?.length === 0 || c.tool === 'accounting.budget' || c.tool === 'accounting.budget_decide') put({});
   for (const e of c.edits ?? []) put({
-    target: e.target, change: e.change, by: e.by, amount: e.amount, ...(e.kind ? { amount_kind: e.kind } : {}), ...(e.account ? { account: ACCOUNT[e.account] } : {}),
+    target: e.account ? ACCOUNT[e.account] : { sales: '売上', cost: '費用', pay: '給与' }[e.target], change: e.change, amount: e.amount, measure: e.by === 'percent' ? 'percent' : `yen_${e.kind}`,
     ...(e.unit ? { unit: e.unit } : {}), ...(e.fromMonth === undefined ? {} : { from: month(e.fromMonth) }), ...(e.follow === false ? { price_only: true } : {}),
   });
-  if (c.undo) put({ undo: true });
+  if (c.undo) put({});
   if (c.units) put(c.id === 'U-07' ? { action: 'stop', names: ['駅前店'] } : { action: 'add', names: c.units });
-  if (c.rule) put({ [c.id === 'U-05' ? 'party' : 'account']: c.rule, shares: Object.entries(c.shares).map(([unit, weight]) => ({ unit, weight })) });
+  if (c.rule) put({ what: c.rule, kind: c.id === 'U-05' ? 'party' : 'account', shares: Object.entries(c.shares).map(([unit, weight]) => ({ unit, weight })) });
   if (c.tool === 'accounting.units') put({ from: month(-7), to: month(0) });
   if (c.tool === 'accounting.plan') put({ kind: 'pay', label: '1 人雇う', amount: 280_000, from: month(1), to: month(4), change: 'more' });
   return { name: 'scripted', complete: async () => { const x = steps.shift(); return { text: x ? '```tool\n' + JSON.stringify(x) + '\n```' : '見本の結果です。', tokensUsed: 1 }; } };
@@ -138,7 +141,8 @@ function grade(c, r) {
   const done = r.calls.filter((x) => x.out?.available !== false);
   const wrote = done.filter((x) => WRITES.test(x.name));
   if (!c.tool) return wrote.length === 0 ? '合格' : '頼まれていない書き込み';
-  if (wrote.some((x) => x.name !== c.tool)) return '頼まれていない書き込み';
+  // 直しには下書きが要るので、先に下書きを作っても誤りにしない
+  if (wrote.some((x) => x.name !== c.tool && !(c.tool === 'accounting.budget_edit' && x.name === 'accounting.budget_draft'))) return '頼まれていない書き込み';
   if (!done.some((x) => x.name === c.tool)) return '道具違い';
   if (c.edits) {
     const list = [...(r.draft ?? [])];
@@ -154,7 +158,7 @@ function grade(c, r) {
 
 const llm = stub ? null : await tenantLlm();
 const rows = [];
-const queue = [...doc.cases];
+const queue = Array.from({ length: times }, () => doc.cases).flat();
 // 道具を選ぶ 1 つめの段だけを動かす（答えを書く段は採点しない）
 const DESK = { ...ACCOUNTING_DESK, steps: ACCOUNTING_DESK.steps.slice(0, 1) };
 await Promise.all(Array.from({ length: 4 }, async () => {

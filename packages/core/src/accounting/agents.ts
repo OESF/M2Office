@@ -14,7 +14,7 @@ import { purgeRunContentsOf } from '../retention/run-contents.js';
 /** 内蔵の拡張の版。付属の業務やツールが変わったら上げる。 */
 export const ACCOUNTING_EXTENSION_VERSION = '1.10.0';
 
-const DESK_TOOLS = ['accounting.numbers', 'accounting.advise', 'accounting.what_if', 'accounting.outlook', 'accounting.tax', 'accounting.deadlines', 'accounting.filed', 'accounting.plan', 'accounting.cash', 'accounting.cash_line', 'accounting.add_loan', 'accounting.late', 'accounting.breakdown', 'accounting.repeats', 'accounting.add_repeat', 'accounting.stop_repeat', 'accounting.units', 'accounting.set_unit', 'accounting.mark_unit', 'accounting.budget', 'accounting.budget_edit', 'accounting.budget_decide', 'accounting.remember', 'accounting.add_voucher', 'accounting.add_cash'];
+const DESK_TOOLS = ['accounting.numbers', 'accounting.advise', 'accounting.what_if', 'accounting.outlook', 'accounting.tax', 'accounting.deadlines', 'accounting.filed', 'accounting.plan', 'accounting.cash', 'accounting.cash_line', 'accounting.add_loan', 'accounting.late', 'accounting.breakdown', 'accounting.repeats', 'accounting.add_repeat', 'accounting.stop_repeat', 'accounting.units', 'accounting.set_unit', 'accounting.mark_unit', 'accounting.budget', 'accounting.budget_draft', 'accounting.budget_edit', 'accounting.budget_undo', 'accounting.budget_decide', 'accounting.remember', 'accounting.add_voucher', 'accounting.add_cash'];
 
 /** 付属の業務「帳簿と経営の相談」（秘書から）。 */
 export const ACCOUNTING_DESK: AgentDefinition = {
@@ -55,8 +55,8 @@ export const ACCOUNTING_DESK: AgentDefinition = {
         'まだ払っていない相手・遅れている入金は accounting.late。入金をたずねるメールを書いて送る頼みは、ここでは行わず、「入金をたずねるメール」を頼むか、画面の「遅れている入金」から始められることを伝える。',
         '売掛金・買掛金・外注費などを相手ごとに、預金を口座ごとに、借入金を契約ごとに分けて知りたい頼みは accounting.breakdown。',
         '毎月同じ仕訳を自動で入れる頼みと、前払いを月ごとに分けて費用にする頼みは accounting.add_repeat。額は言われたまま渡し、毎月の額か全体の額かは amount_kind で選ぶ。一覧は accounting.repeats、やめる頼みは accounting.stop_repeat。',
-        '店・事業・拠点などの部門ごとの売上と利益は accounting.units。「店ごとに分けて見たい」と部門の名前を言われたら accounting.set_unit。「家賃は本店 6・支店 4 で」「この相手は駅前店」は accounting.mark_unit に、言われた数のまま渡す。',
-        '「予算どおり？」「目標まであといくら？」は accounting.budget。「予算を作って」「売上は 1 割増やしたい」「予算では 2 月に 1 人雇う」は accounting.budget_edit を、直し 1 つにつき 1 回呼ぶ。「これで決める」とはっきり言われたときだけ accounting.budget_decide。予算と言われていない「来月 1 人雇う」は accounting.plan。',
+        '店・事業・拠点などの部門ごとの売上と利益は accounting.units。「店ごとに分けて見たい」と部門の名前を言われたら accounting.set_unit。「家賃は本店 6・支店 4 で」「この相手は駅前店」は accounting.mark_unit に、言われた数のまま渡す。「水道光熱費を本店と支店で分けて」のように割合が言われていなければ、部門を足さず、割合を聞き返す。共通の費用を割り振る頼みでも accounting.units を呼び、割り振る前の数字を伝える。',
+        '「予算どおり？」「目標まであといくら？」は accounting.budget。「予算を作って」は accounting.budget_draft。「予算の売上は 1 割増やしたい」「予算では 2 月に 1 人雇う」は accounting.budget_edit を、直し 1 つにつき 1 回呼ぶ。「さっきの直しは無しに」は accounting.budget_undo。「これで決める」とはっきり言われたときだけ accounting.budget_decide。予算と言われていない「来月 1 人雇う」は accounting.plan。',
         '年度の終わりまでの利益・税金・手元のお金の見込みと、税を減らす方法は accounting.outlook。「共済に入ったら」のように 1 つの特例を聞かれたら measure と、言われた額を amount に渡す。',
         '会社の税の決まり・処理・届出・収入印紙・源泉徴収の質問は accounting.tax に、言葉のまま question で渡す。額・日・相手が個人か会社かを落とさない。「いくら節税できる」「今年の税金はいくら」は accounting.outlook のまま。',
         '税の申告と届出の期限の一覧は accounting.deadlines。「忘れないようにして」「出しておいた」「今年は出さない」は accounting.filed。どの届出か分からなければ、1 度だけ聞き返す。',
@@ -227,7 +227,7 @@ export const ACCOUNTING_PACKAGE: ExtensionPackage = {
  * 個人事業会計の付属の業務の道具（第61章）。法人の決まりで計算する見込みと税の質問は、個人事業の分を作るまで渡さない（第61.18節）。
  * 家事按分を決める道具を足す。期限は、個人の決まりで計算したものが返る（第61.12節）。
  */
-const SOLE_DESK_TOOLS = ['accounting.numbers', 'accounting.advise', 'accounting.what_if', 'accounting.remember', 'accounting.add_voucher', 'accounting.add_cash', 'accounting.share', 'accounting.sole_checks', 'accounting.sole_settings', 'accounting.deadlines', 'accounting.filed', 'accounting.plan', 'accounting.cash', 'accounting.cash_line', 'accounting.add_loan', 'accounting.late', 'accounting.breakdown', 'accounting.repeats', 'accounting.add_repeat', 'accounting.stop_repeat', 'accounting.units', 'accounting.set_unit', 'accounting.mark_unit', 'accounting.budget', 'accounting.budget_edit', 'accounting.budget_decide'];
+const SOLE_DESK_TOOLS = ['accounting.numbers', 'accounting.advise', 'accounting.what_if', 'accounting.remember', 'accounting.add_voucher', 'accounting.add_cash', 'accounting.share', 'accounting.sole_checks', 'accounting.sole_settings', 'accounting.deadlines', 'accounting.filed', 'accounting.plan', 'accounting.cash', 'accounting.cash_line', 'accounting.add_loan', 'accounting.late', 'accounting.breakdown', 'accounting.repeats', 'accounting.add_repeat', 'accounting.stop_repeat', 'accounting.units', 'accounting.set_unit', 'accounting.mark_unit', 'accounting.budget', 'accounting.budget_draft', 'accounting.budget_edit', 'accounting.budget_undo', 'accounting.budget_decide'];
 
 /** 付属の業務「事業の帳簿と経営の相談」（個人事業。秘書から）。 */
 export const SOLE_ACCOUNTING_DESK: AgentDefinition = {
@@ -256,8 +256,8 @@ export const SOLE_ACCOUNTING_DESK: AgentDefinition = {
         'まだ払っていない相手・遅れている入金は accounting.late。入金をたずねるメールを書いて送る頼みは、ここでは行わず、「入金をたずねるメール」を頼むか、画面の「遅れている入金」から始められることを伝える。',
         '売掛金・買掛金・外注費などを相手ごとに、預金を口座ごとに、借入金を契約ごとに分けて知りたい頼みは accounting.breakdown。',
         '毎月同じ仕訳を自動で入れる頼みと、前払いを月ごとに分けて費用にする頼みは accounting.add_repeat。額は言われたまま渡し、毎月の額か全体の額かは amount_kind で選ぶ。一覧は accounting.repeats、やめる頼みは accounting.stop_repeat。',
-        '店・事業・拠点などの部門ごとの売上と利益は accounting.units。「店ごとに分けて見たい」と部門の名前を言われたら accounting.set_unit。「家賃は本店 6・支店 4 で」「この相手は駅前店」は accounting.mark_unit に、言われた数のまま渡す。',
-        '「予算どおり？」「目標まであといくら？」は accounting.budget。「予算を作って」「売上は 1 割増やしたい」「予算では 2 月に 1 人雇う」は accounting.budget_edit を、直し 1 つにつき 1 回呼ぶ。「これで決める」とはっきり言われたときだけ accounting.budget_decide。予算と言われていない「来月 1 人雇う」は accounting.plan。',
+        '店・事業・拠点などの部門ごとの売上と利益は accounting.units。「店ごとに分けて見たい」と部門の名前を言われたら accounting.set_unit。「家賃は本店 6・支店 4 で」「この相手は駅前店」は accounting.mark_unit に、言われた数のまま渡す。「水道光熱費を本店と支店で分けて」のように割合が言われていなければ、部門を足さず、割合を聞き返す。共通の費用を割り振る頼みでも accounting.units を呼び、割り振る前の数字を伝える。',
+        '「予算どおり？」「目標まであといくら？」は accounting.budget。「予算を作って」は accounting.budget_draft。「予算の売上は 1 割増やしたい」「予算では 2 月に 1 人雇う」は accounting.budget_edit を、直し 1 つにつき 1 回呼ぶ。「さっきの直しは無しに」は accounting.budget_undo。「これで決める」とはっきり言われたときだけ accounting.budget_decide。予算と言われていない「来月 1 人雇う」は accounting.plan。',
         '事業と暮らしの両方に使うもの（自宅の家賃・電気・ガス・水道・火災保険・固定資産税、自家用車のガソリン・保険・自動車税、携帯電話・インターネット）の話は accounting.share。根拠（面積・距離・時間）が言われていなければ、推測せず 1 度だけ聞き返す。店舗や事務所を自宅と別に借りているなら、その費用は按分しない。',
         '「確かめることはある？」「按分で決めることは？」や、決算の前の見直しの頼みは accounting.sole_checks。hints があれば、いちばん額の大きいものの question を 1 つだけ聞く（全部を並べない）。',
         '支払調書の額を見せられたら accounting.sole_checks の withholding と相手ごとに見比べ、違いを伝える。',

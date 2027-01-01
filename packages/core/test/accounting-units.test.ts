@@ -6,10 +6,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
-import { type BkBudget, type BkUnitResult } from '@m2office/shared';
+import { DEFAULT_BK_ACCOUNTS, type BkBudget, type BkUnitResult } from '@m2office/shared';
 import { PostgresAccountingStore } from '../src/index.js';
 import { monthResults } from '../src/accounting/calc.js';
 import { unitNames } from '../src/accounting/export.js';
+import { ACCOUNTING_TOOLS } from '../src/accounting/tools.js';
+import { accountNamed, accountsNear } from '../src/accounting/named.js';
 import { payrollParts, splitAmount } from '../src/accounting/units.js';
 import { dbTest } from './db.js';
 import { bankOf, invoice, live, ok, put, setup, who, type S } from './accounting-setup.js';
@@ -109,6 +111,15 @@ test('締めた月の仕訳にも部門だけを後から付けられ、仕訳�
   assert.ok('error' in await s.service.units.mark(acc, e.id, { shares: [{ unit: station.id, weight: 1 }] }));
 });
 
+test('科目の言い方: 略した名前でも 1 つに決まる。2 つ以上に当てはまれば決めず、似ていないものは選ばない', () => {
+  const named = (w: string) => accountNamed(DEFAULT_BK_ACCOUNTS, w)?.name;
+  assert.deepEqual(['広告費', '広告宣伝費', '家賃', '光熱費', '支払 手数料', '通信費', '雑費'].map(named), ['広告宣伝費', '広告宣伝費', '地代家賃', '水道光熱費', '支払手数料', '通信費', '雑費']);
+  assert.deepEqual(['費', '手当て', '謎の費', '保険代', ''].map(named), [undefined, undefined, undefined, undefined, undefined]);
+  const two = [{ name: '広告宣伝費' }, { name: '広告制作費' }];
+  assert.equal(accountNamed(two, '広告費'), undefined);
+  assert.equal(accountsNear(two, '広告費').length, 2);
+});
+
 test('決めるのは経理の担当だけ。見てよい人は損益だけ。言われた名前が 1 つに決まらなければ候補を返す', async () => {
   const s = setup();
   const main = await unit(s, '本店');
@@ -117,6 +128,14 @@ test('決めるのは経理の担当だけ。見てよい人は損益だけ。�
   assert.ok((await result(s, '2026-11', '2026-11', who('ceo'))).rows.length > 0);
   assert.ok('error' in await s.service.units.result(who('staff'), '2026-11', '2026-11'));
   for (const name of ['', '共通', '本 店', 'あ'.repeat(21)]) assert.ok('error' in await s.service.units.save(acc, { name }), name);
+  // 秘書の道具: もうある部門を足そうとしたら何も変えず、分け方の道具を教える
+  const use = (name: string, args: object) => ACCOUNTING_TOOLS.find((t) => t.name === name)!.invoke(args as Record<string, unknown>, { ...acc, accounting: { service: s.service } } as never) as Promise<{ available: boolean; reason?: string; shares?: string }>;
+  const again = await use('accounting.set_unit', { action: 'add', names: [main.name] });
+  assert.equal(again.available, false);
+  assert.match(again.reason!, /もう部門にあります.*accounting\.mark_unit/);
+  assert.equal((await use('accounting.mark_unit', { what: '見本不動産', kind: 'party', shares: [{ unit: main.name, weight: 1 }] })).available, true);
+  assert.equal((await use('accounting.mark_unit', { what: '地代家賃', kind: 'account', shares: [{ unit: main.name, weight: 1 }] })).available, true);
+  assert.equal((await use('accounting.mark_unit', { what: '広告費', kind: 'account', shares: [{ unit: main.name, weight: 1 }] })).available, true);
   const r = await s.service.units.assign(acc, { party: 'どこか', shares: [{ unit: main.id, weight: 1 }] });
   assert.ok('candidates' in r && r.candidates.includes('見本不動産'));
   const q = await s.service.units.assign(acc, { account: '存在しない科目', shares: [{ unit: main.id, weight: 1 }] });

@@ -51,10 +51,9 @@ const LABELS: Record<string, Record<string, string>> = {
   'accounting.plan.change': { more: 'いまより増える', less: 'いまより減る' },
   'accounting.add_repeat.amount_kind': { monthly: '毎月の額', whole: '全体の額' },
   'accounting.set_unit.action': { add: '足すか直す', stop: 'やめる' },
-  'accounting.budget_edit.target': { sales: '売上', cost: '費用の全体', pay: '従業員の給与', account: '1 つの科目' },
+  'accounting.mark_unit.kind': { party: '相手', account: '科目' },
   'accounting.budget_edit.change': { more: '増やす', less: '減らす', set: 'その額にする' },
-  'accounting.budget_edit.by': { percent: '割合', yen: '円' },
-  'accounting.budget_edit.amount_kind': { monthly: '毎月の額', whole: '期間の全体の額' },
+  'accounting.budget_edit.measure': { percent: '割合', yen_monthly: '毎月の額', yen_whole: '期間の全体の額' },
   'accounting.sole_settings.filing': { blue: '青色申告', white: '白色申告' },
   'accounting.income_answer.item': {
     social: '社会保険料', small: '小規模企業共済・iDeCo などの掛金', life: '生命保険料', earthquake: '地震保険料', gift: '寄附（ふるさと納税を含む）',

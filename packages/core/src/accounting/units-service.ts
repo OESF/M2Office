@@ -10,6 +10,7 @@ import { randomUUID } from 'node:crypto';
 import { BK_COMMON_NAME, BK_UNIT_BY, BK_UNIT_LIMITS, bkFiscalYear, bkMonthEnd, bkShiftMonth, type BkEntry, type BkUnit, type BkUnitMark, type BkUnitResult, type BkUnitRule, type BkUnitShare, type PayRun, type PaySlip } from '@m2office/shared';
 import { accountOf } from './calc.js';
 import type { ClosingBooks, ClosingDeps } from './closing-service.js';
+import { accountNamed, accountsNear } from './named.js';
 import { str } from './returns/common.js';
 import { partyKey, sameParty } from './statement.js';
 import type { AccountingStore } from './store.js';
@@ -179,11 +180,14 @@ export class AccountingUnits {
     const shares = readShares(input.shares, new Set(units.map((u) => u.id)));
     if (!shares) return { error: '部門と割合を、もう一度言ってください' };
     const party = str(input.party, 80);
-    const words = departmentKey(str(input.account, 80));
+    const words = str(input.account, 80);
     const result = resultIds(c.accounts);
-    const near = c.accounts.filter((a) => a.active && result.has(a.id) && words.length >= 2 && departmentKey(a.name).includes(words));
-    const account = words ? c.accounts.find((a) => result.has(a.id) && (a.id === input.account || departmentKey(a.name) === words)) ?? (near.length === 1 ? near[0] : undefined) : undefined;
-    if (words && !account) return { error: `「${str(input.account, 80)}」という売上か費用の科目が 1 つに決まりません`, candidates: (near.length > 0 ? near : c.accounts.filter((a) => a.active && result.has(a.id))).slice(0, 80).map((a) => a.name) };
+    const usable = c.accounts.filter((a) => a.active && result.has(a.id));
+    const account = words ? c.accounts.find((a) => result.has(a.id) && a.id === words) ?? accountNamed(usable, words) : undefined;
+    if (words && !account) {
+      const near = accountsNear(usable, words);
+      return { error: `「${words}」という売上か費用の科目が 1 つに決まりません`, candidates: (near.length > 0 ? near : usable).slice(0, 80).map((a) => a.name) };
+    }
     const today = bkMonthEnd(c.open);
     const entries = (await this.deps.store.listEntries(c.tenantId, { from: `${bkShiftMonth(c.open, -13)}-01`, to: today })).filter((e) => canMark(e, result));
     const names = new Map(units.map((u) => [u.id, u.name]));

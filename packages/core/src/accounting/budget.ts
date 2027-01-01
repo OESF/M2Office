@@ -10,6 +10,7 @@ import {
 } from '@m2office/shared';
 import { accountOf } from './calc.js';
 import { isCostAccount, isDepreciation, isSalesAccount, isVariableAccount, usual, type MonthShape } from './month-shape.js';
+import { accountNamed, accountWords } from './named.js';
 import { splitAmount, type UnitMove } from './units.js';
 
 const sum = (l: number[]): number => l.reduce((n, x) => n + x, 0);
@@ -220,11 +221,10 @@ export function landingOf(actual: BkBudgetSums, shape: MonthShape, ctx: BudgetCo
 
 /** 人の言葉の科目の名前から、予算の科目を引く。 */
 export function budgetAccount(accounts: BkAccount[], words: string): BkAccount | undefined {
-  const norm = (s: string) => s.normalize('NFKC').replace(/\s/g, '');
-  const name = norm(words);
+  const name = accountWords(words);
   const list = accounts.filter((a) => a.active && isBudgetAccount(a));
-  const near = name.length >= 2 ? list.filter((a) => norm(a.name).includes(name) || name.includes(norm(a.name))) : [];
-  return list.find((a) => a.id === words || norm(a.name) === name) ?? (near.length === 1 ? near[0] : undefined);
+  const inside = list.filter((a) => name.includes(accountWords(a.name)));
+  return list.find((a) => a.id === words) ?? accountNamed(list, words) ?? (inside.length === 1 ? inside[0] : undefined);
 }
 
 /** 直しを、画面と記録に残す形にする。 */

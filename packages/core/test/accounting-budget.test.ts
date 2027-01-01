@@ -8,7 +8,8 @@ import { DEFAULT_BK_ACCOUNTS, bkShiftMonth, type BkBudgetEdit, type BkBudgetRow,
 import { applyEdit, budgetGaps, budgetRows, draftBase, editText, planEdits, sumsOf, type BudgetContext } from '../src/accounting/budget.js';
 import { readEdit } from '../src/accounting/budget-service.js';
 import { monthsBetween } from '../src/accounting/calc.js';
-import { accountingBudgetEdit } from '../src/accounting/tools.js';
+import { accountingBudgetDraft, accountingBudgetEdit, accountingBudgetUndo } from '../src/accounting/tools.js';
+import { validateToolArgs, type Tool } from '../src/tools/registry.js';
 import { ok, setup, who, type S } from './accounting-setup.js';
 
 const acc = who('acc');
@@ -145,18 +146,25 @@ test('部門ごとの予算と実績を足すと、会社の予算と実績に�
   assert.deepEqual(await s.service.budget.facts(c, '2026-05'), [], '読む月と違えば出さない');
 });
 
-test('秘書が割合か円かを渡し忘れたら、足すものを返す。「その額にする」は円として受け取る', async () => {
+test('秘書の道具: 直しに要る欄はすべて必須。言葉で受け取った直しを登録し、大きさが無ければ聞き返させる', async () => {
   const s = await closed('2026-06');
-  const call = (args: object) => accountingBudgetEdit.invoke(args as Record<string, unknown>, { ...acc, accounting: { service: s.service } } as never) as Promise<{ available: boolean; reason?: string; done?: string }>;
-  const sales = await call({ target: 'sales', change: 'more' });
-  assert.equal(sales.available, false);
-  assert.match(sales.reason!, /by（percent か yen）と amountが渡されていません。.*呼び直して.*聞き返して/);
-  assert.match((await call({ target: 'sales', change: 'more', amount: 5 })).reason!, /^by（percent か yen）が渡されていません/);
-  assert.match((await call({ target: 'sales', change: 'more', by: 'percent' })).reason!, /^amountが渡されていません/);
-  const set = await call({ target: 'account', account: '通信費', change: 'set', amount: 20_000, amount_kind: 'monthly' });
-  assert.match(set.done!, /通信費を 月 20,000 円にする/);
-  assert.match((await call({ target: 'account', account: '通信費', change: 'set', amount: 20_000 })).reason!, /amount_kind/);
-  assert.equal((await view(s)).budget!.changes.length, 1, '断った直しは入れない');
+  const use = (tool: Tool) => (args: object) => tool.invoke(args as Record<string, unknown>, { ...acc, accounting: { service: s.service } } as never) as Promise<{ available: boolean; reason?: string; done?: string; changes?: string[] }>;
+  const [draft, edit1, undo] = [accountingBudgetDraft, accountingBudgetEdit, accountingBudgetUndo].map(use) as [ReturnType<typeof use>, ReturnType<typeof use>, ReturnType<typeof use>];
+  const full = { target: '通信費', change: 'set', amount: 20_000, measure: 'yen_monthly' };
+  assert.deepEqual(validateToolArgs(accountingBudgetEdit.args!, full), []);
+  for (const key of Object.keys(full)) assert.deepEqual(validateToolArgs(accountingBudgetEdit.args!, { ...full, [key]: undefined }), [`${key} がありません`]);
+
+  assert.match((await undo({})).reason!, /取り消せる直しがありません/);
+  assert.match((await edit1({ target: '売上', change: 'more', amount: 0, measure: 'percent' })).reason!, /聞き返して/);
+  assert.equal((await view(s)).budget, null, '大きさの無い直しでは、下書きも作らない');
+  assert.deepEqual((await draft({})).changes, []);
+  for (const [args, re] of [
+    [full, /通信費を 月 20,000 円にする/], [{ target: '売上', change: 'more', amount: 5, measure: 'percent' }, /売上を 5%増やす/], [{ target: '給与', change: 'more', amount: 250_000, measure: 'yen_monthly', from: '2027-02' }, /2027 年 2 月からの従業員の給与を 月 250,000 円増やす/],
+    [{ target: '広告宣伝費', change: 'set', amount: 600_000, measure: 'yen_whole' }, /広告宣伝費を 合わせて 600,000 円にする/],
+  ] as [object, RegExp][]) assert.match((await edit1(args)).done!, re);
+  assert.match((await edit1({ ...full, target: '謎の費' })).reason!, /「謎の費」.*使える科目/);
+  assert.match((await undo({})).done!, /取り消した: .*広告宣伝費/);
+  assert.deepEqual((await view(s)).budget!.changes.length, 3);
 });
 
 test('年度の始めに、前の年度を締めていれば下書きを作り、担当と経営者に 1 度だけ知らせる', async () => {

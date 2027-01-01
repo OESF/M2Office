@@ -6,7 +6,7 @@
   {
    "id": "B-01",
    "text": "今年度の予算を作って",
-   "tool": "accounting.budget_edit",
+   "tool": "accounting.budget_draft",
    "edits": []
   },
   {
@@ -132,7 +132,7 @@
   {
    "id": "B-10",
    "text": "さっきの予算の直しは無しにして",
-   "tool": "accounting.budget_edit",
+   "tool": "accounting.budget_undo",
    "scene": "draft",
    "undo": true
   },
