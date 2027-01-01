@@ -80,6 +80,9 @@ await scene(async () => ({ answer: await soleShop(), now: NOW_FILING }), [
   ['sole-income', sole('income'), bare, wait(1200), "{ const h = [...document.querySelectorAll('h3')].find((x) => x.textContent === '申告書の欄'); (h.closest('section') ?? h.parentElement).style.display = 'none'; }", marks([[1, 'h3', '期限'], [2, 'h3', '所得税の確定申告'], [3, 'button', 'e-Tax に読み込むファイル'], [4, 'h3', 'あなたのこと'], [5, 'button, label', '源泉徴収票・証明書', 'top']])],
   ['sole-sheet', sole('income'), bare, wait(1200), "click('第一表　税金の計算')", wait(500), part('申告書の欄'), "document.querySelectorAll('.bk-closing > .row, .row').forEach((x) => { if (!x.closest('section')) x.style.display = 'none'; })", marks([[1, '.bk-step', '第一表　税金'], [2, 'tbody tr:nth-child(2)']])],
 ]);
+await scene(async () => ({ answer: await soleShop({}, true), now: NOW_FILING }), [
+  ['sole-rentals', sole('rentals'), bare, wait(800), "{ const e = document.querySelector('.exp-bar select'); Object.getOwnPropertyDescriptor(Object.getPrototypeOf(e), 'value').set.call(e, '2026'); e.dispatchEvent(new Event('change', { bubbles: true })); }", wait(800), "document.querySelector('[data-shot] .exp-review > .exp-form:last-of-type')?.remove()", marks([[1, 'button, label', '契約書を読み込む', 'top'], [2, '.bk-checks li', 'みどり荘 佐藤 花子'], [3, 'h3', '不動産の分か'], [4, '.exp-name', 'みどり荘'], [5, 'p', '収入 2,382,000']])],
+]);
 await scene(async () => ({ answer: await soleShop({ housing: MIHON_HOME }), now: NOW_FILING }), [
   ['sole-housing', sole('income'), bare, wait(1200), openStep('住宅ローン'), wait(500), part('あなたのこと'), "document.querySelectorAll('.bk-step').forEach((x) => { if (!x.textContent.includes('住宅ローン')) (x.closest('li') ?? x.parentElement).style.display = 'none'; })", "document.querySelectorAll('.bk-closing > .row, .row').forEach((x) => { if (!x.closest('section')) x.style.display = 'none'; })", marks([[1, 'label', '住み始めた日'], [2, 'legend', '家'], [3, 'label', '2026 年の年末の残高', 'top']])],
 ]);

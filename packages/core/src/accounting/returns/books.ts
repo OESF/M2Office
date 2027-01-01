@@ -7,6 +7,7 @@
 
 import { bkMonthEnd, bkShiftMonth, bkNamed, bkIs, type AccountingSettings, type BkAccount, type BkClosingAnswers, type BkEntry, type BkLine, type BkReturnSource } from '@m2office/shared';
 import { isJapaneseHoliday } from '../../hr/holidays.js';
+import { isRentalSales } from '../rentals.js';
 import { RETURNED, isSalesReturn } from './common.js';
 import { ZERO, consumptionReturn, part, type CtInput, type CtResult, type Rates } from './consumption.js';
 
@@ -73,8 +74,8 @@ export function consumptionFromBooks(i: {
   const kinds = new Map<number, { sales: Rates; returns: Rates }>();
   const own = new Map<string, number>();
   const basic = [90, 80, 70, 60, 50, 40].indexOf(i.answers.simpleRate ?? 0) + 1;
-  /** 固定資産の売却は第四種。ほかは、会社が選んだ事業の種類。 */
-  const kindOf = (a: BkAccount | undefined) => (a ? i.answers.simpleKinds[a.id] ?? (a.section === 'fixed-asset' || a.section === 'special-income' ? 4 : basic) : basic);
+  /** 固定資産の売却は第四種、貸している物件の家賃は第六種（不動産業）。ほかは、会社が選んだ事業の種類。 */
+  const kindOf = (a: BkAccount | undefined) => (a ? i.answers.simpleKinds[a.id] ?? (a.section === 'fixed-asset' || a.section === 'special-income' ? 4 : isRentalSales(a) ? 6 : basic) : basic);
   const groups = new Map<number, { amount: Rates; returns: Rates }>();
   const parties = new Map<string, number>();
   let unknown = { count: 0, amount: 0 };

@@ -359,6 +359,8 @@ iPhone で撮った名刺の写真を渡すと、読み取って Excel に追記
 | 租税特別措置法通達 41-29 | 住まいの部分がおおむね 90% 以上なら、全体を住宅ローン控除の対象にしてよいこと（同） | https://www.nta.go.jp/law/tsutatsu/kobetsu/shotoku/sochiho/801226/sinkoku/57/41/01.htm |
 | 国税庁 No.1260・No.1263・No.1266 | 政党・認定 NPO 法人・公益社団法人などへの寄附の税額控除（同） | https://www.nta.go.jp/taxes/shiraberu/taxanswer/shotoku/1260.htm ・ https://www.nta.go.jp/taxes/shiraberu/taxanswer/shotoku/1263.htm ・ https://www.nta.go.jp/taxes/shiraberu/taxanswer/shotoku/1266.htm |
 | 国税庁 No.2070・No.2250 | 赤字の 3 年の繰り越しと繰戻し・損益通算（同） | https://www.nta.go.jp/taxes/shiraberu/taxanswer/shotoku/2070.htm ・ https://www.nta.go.jp/taxes/shiraberu/taxanswer/shotoku/2250.htm |
+| 国税庁 青色申告決算書の書き方・収支内訳書の書き方（令和 8 年分） | 不動産所得用の欄の決まり・両方ある人の貸借対照表・青色申告特別控除の分け方（第61.22.5節） | https://www.nta.go.jp/taxes/shiraberu/shinkoku/tebiki/2026/pdf/037.pdf ・ https://www.nta.go.jp/taxes/shiraberu/shinkoku/tebiki/2026/pdf/034.pdf |
+| 所得税基本通達 26-9・租税特別措置法通達 41の4-3 | 事業としての規模の目安・土地の利息の分け方（同） | https://www.nta.go.jp/law/tsutatsu/kihon/shotoku/04/02.htm ・ https://www.nta.go.jp/law/tsutatsu/kobetsu/shotoku/sochiho/801226/sinkoku/57/41/04.htm |
 | 国税庁 No.1370・No.1373・No.1391 | 不動産所得・事業としての規模の目安・土地のローンの利息の分の赤字（同） | https://www.nta.go.jp/taxes/shiraberu/taxanswer/shotoku/1370.htm ・ https://www.nta.go.jp/taxes/shiraberu/taxanswer/shotoku/1373.htm ・ https://www.nta.go.jp/taxes/shiraberu/taxanswer/shotoku/1391.htm |
 | 国税庁 No.6503 | 新しく作った法人の消費税（同） | https://www.nta.go.jp/taxes/shiraberu/taxanswer/shohi/6503.htm |
 | e-Tax 申告書等情報取得サービス | 直近 3 年分の申告書と決算書を PDF で取れること（同） | https://www.e-tax.nta.go.jp/toiawase/qa/yokuaru_shutoku-service/03.htm |

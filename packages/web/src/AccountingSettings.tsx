@@ -7,6 +7,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { BK_ROLE_LABELS, BK_SECTIONS, BK_SECTION_LABELS, BK_SOLE_LIMITS, BK_UNIT_LIMITS, bkIsBalance, bkIsDebit, bkSoleOf, bkTaxRuleAt, type BkAccount, type BkFamilyDeclared, type BkFiling, type BkPriorUndo, type BkRule, type BkSection, type BkTaxDefault, type AccountingSettings } from '@m2office/shared';
+import type { AccountingTab } from './Accounting.js';
 import { api, describeError, type AccountingOverview } from './api.js';
 import { Accounts } from './AccountingAccounts.js';
 import { monthText } from './AccountingEntry.js';
@@ -17,7 +18,7 @@ import { ExpenseNoteText, today, yen, type ExpenseNote } from './ExpenseForm.js'
 import { SaveButton } from './save.js';
 
 /** 設定の画面。 */
-export function AccountingSettingsForm({ o, onSaved }: { o: AccountingOverview; onSaved: () => void }) {
+export function AccountingSettingsForm({ o, onSaved, onTab }: { o: AccountingOverview; onSaved: () => void; onTab: (t: AccountingTab) => void }) {
   const { officer, admin, hr } = o.roles;
   return (
     <div className="exp-review">
@@ -27,6 +28,7 @@ export function AccountingSettingsForm({ o, onSaved }: { o: AccountingOverview; 
       {officer && o.ready && o.form === 'sole' && <PriorBooks onSaved={onSaved} />}
       {officer && o.ready && <Opening o={o} onSaved={onSaved} />}
       {officer && o.ready && o.hasOpening && <OpeningParts o={o} />}
+      {o.rentals?.count === 0 && <div className="row"><button className="btn ghost small" onClick={() => onTab('rentals')}>貸している不動産を入れる</button></div>}
       {officer && o.ready && <UnitSettings o={o} onSaved={onSaved} />}
       {(officer || admin) && <People o={o} onSaved={onSaved} />}
       {hr && <Payroll o={o} onSaved={onSaved} />}

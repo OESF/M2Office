@@ -102,7 +102,7 @@ test('寄附・源泉徴収票・支払調書・予定納税・本人のこと: 
 });
 
 test('当てはまるもの: 一覧を見せてからでないと、無いと確かめたことにしない。入っていれば外してから', () => {
-  assert.match(asked(start(), { item: 'checked' }), /不動産所得.*住宅ローン控除/);
+  assert.match(asked(start(), { item: 'checked' }), /株・投資信託.*住宅ローン控除/);
   assert.equal(done(start(), { item: 'checked', confirmed: true }).answers.checked, true);
   const s = done(start({ checked: true }), { item: 'special', kind: 'housing' }).answers;
   assert.deepEqual([s.specials, s.checked], [['housing'], false]);

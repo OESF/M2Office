@@ -51,6 +51,7 @@ import { AccountingCash, accountingLoanKey, solePlans } from './cash-service.js'
 import { AccountingBank } from './bank-service.js';
 import { AccountingBudget } from './budget-service.js';
 import { AccountingMoves } from './moves.js';
+import { AccountingRentals } from './rentals-service.js';
 import { AccountingUnits } from './units-service.js';
 import { AccountingTax, type TaxInput } from './tax-service.js';
 import type { PageFetcher } from '../competitors/fetcher.js';
@@ -228,6 +229,7 @@ export class AccountingService {
   readonly parties: AccountingParties;
   /** 部門（第58.31.6節） */
   readonly units: AccountingUnits;
+  readonly rentals: AccountingRentals;
   /** 予算（第58.31.5節） */
   readonly budget: AccountingBudget;
   /** 銀行に出す資料（第58.31.10節） */
@@ -282,6 +284,11 @@ export class AccountingService {
     this.sole = new AccountingSole({
       store: deps.store, closing: this.closing, now: this.now, record,
       open: async (who) => { const c = await officerOpen(who); return 'error' in c || c.form === 'sole' ? c : { error: '個人事業会計で使います' }; },
+    });
+    this.rentals = new AccountingRentals({
+      store: deps.store, sole: this.sole, llmFor: deps.llmFor, log: this.log, record, notes: async (c) => (await this.about(c as Ctx)).notes,
+      open: async (who) => { const c = await officerOpen(who); return 'error' in c || c.form === 'sole' ? c : { error: '個人事業会計で使います' }; },
+      noted: (who, action, entryId, detail) => this.event(who, action, entryId, detail),
     });
     this.prior = new PriorBooks({
       store: deps.store, company: returnDeps.company, closing: this.closing, llmFor: deps.llmFor, log: this.log, open: officerOpen, saveOpening: (who, rows) => this.saveOpening(who, rows),
@@ -559,6 +566,8 @@ export class AccountingService {
     await step('明細', () => this.postRows(c, early));
     await step('毎月の仕訳', () => this.parties.applyRepeats(c));
     // 部門は、仕訳がそろってから決める。仕訳の数には入れない
+    // 家賃の入金を家賃の科目に直し、仕訳が貸している物件の分かを見分ける（第61.22.5節）
+    await step('不動産', async () => { await this.rentals.apply(c); return 0; });
     await step('部門', async () => { await this.units.apply(c); return 0; });
     const error = errors.length > 0 ? `${errors.join('。')}。しばらくしてから、もう一度取り込みます` : '';
     await this.deps.store.setState(tenantId, { syncedAt: this.now().toISOString(), syncError: error });
@@ -901,7 +910,7 @@ export class AccountingService {
   }
 
   /** 仕訳 1 つと、その記録・明細の行・証憑・つなげる候補。 */
-  async entry(who: BkUser, id: string): Promise<Fail | { entry: BkEntry; rows: BkBankRow[]; voucher: BkVoucher | null; events: { action: string; by: string; at: string; detail: Record<string, unknown> }[]; open: OpenItem[]; near: BkEntry[]; editable: boolean; units: Awaited<ReturnType<AccountingUnits['ofEntry']>> }> {
+  async entry(who: BkUser, id: string): Promise<Fail | { entry: BkEntry; rows: BkBankRow[]; voucher: BkVoucher | null; events: { action: string; by: string; at: string; detail: Record<string, unknown> }[]; open: OpenItem[]; near: BkEntry[]; editable: boolean; units: Awaited<ReturnType<AccountingUnits['ofEntry']>>; rental: Awaited<ReturnType<AccountingRentals['ofEntry']>> }> {
     if (!(await this.isOfficer(who))) return { error: OFFICER_ONLY };
     const { store, repo } = this.deps;
     const c = await this.load(who.tenantId);
@@ -917,7 +926,7 @@ export class AccountingService {
       events: events.map((e) => ({ action: e.action, at: e.at, detail: e.detail, by: e.actorId === 'system' ? 'M2Office' : names.get(e.actorId) ?? '' })),
       // 額の近いものから並べる
       open: entry.source === 'bank' && row ? (await this.openRefs(c)).filter((o) => Math.sign(o.amount) === Math.sign(row.amount)).sort((a, b) => Math.abs(Math.abs(a.amount) - Math.abs(row.amount)) - Math.abs(Math.abs(b.amount) - Math.abs(row.amount))).slice(0, 50) : [],
-      near: await this.nearBank(c, entry), units: await this.units.ofEntry(who.tenantId, entry, c.accounts),
+      near: await this.nearBank(c, entry), units: await this.units.ofEntry(who.tenantId, entry, c.accounts), rental: await this.rentals.ofEntry(c, entry),
     };
   }
 
@@ -1002,6 +1011,7 @@ export class AccountingService {
       if (!entry) return { error: '入れられませんでした。もう一度試してください' };
       await this.event(who, 'create', entry.id, { lines });
       await this.putUnits(who, c, entry, input['units']);
+      await this.rentals.apply(c).catch((err: unknown) => { this.log.warn('不動産の分を見分けられませんでした', { tenantId: who.tenantId, err }); });
       return { entry };
     });
   }
@@ -1111,6 +1121,7 @@ export class AccountingService {
       await this.event(who, 'update', id, { before: { date: cur.date, party: cur.party, memo: cur.memo, lines: cur.lines }, after: { date: next.date, party: next.party, memo: next.memo, lines: next.lines } });
       const entry = (await store.getEntry(who.tenantId, id))!;
       await this.putUnits(who, c, entry, input['units']);
+      await this.rentals.apply(c).catch((err: unknown) => { this.log.warn('不動産の分を見分けられませんでした', { tenantId: who.tenantId, err }); });
       return { entry };
     });
   }
@@ -1781,7 +1792,7 @@ export class AccountingService {
   /** 画面の初めに出す様子。 */
   async overview(who: BkUser): Promise<Fail | {
     roles: BkRoles; settings: AccountingSettings; form: BkForm; fiscalStartMonth: number; ready: boolean; units: { id: string; name: string }[]; hasOpening: boolean; open: string | null; periods: BkPeriod[]; accounts: BkAccount[];
-    banks: (BkBankAccount & { from: string | null; to: string | null; balance: number | null })[]; toReview: number; loose: number; income: boolean; sample: BkSampleMark | null; syncedAt: string | null; syncError: string; officers: { id: string; name: string }[]; users: { id: string; name: string }[]; aiReady: boolean;
+    banks: (BkBankAccount & { from: string | null; to: string | null; balance: number | null })[]; toReview: number; loose: number; income: boolean; rentals: { count: number; loose: number } | null; sample: BkSampleMark | null; syncedAt: string | null; syncError: string; officers: { id: string; name: string }[]; users: { id: string; name: string }[]; aiReady: boolean;
   }> {
     const roles = await this.roles(who);
     if (!roles) return { error: UNAVAILABLE };
@@ -1797,7 +1808,7 @@ export class AccountingService {
     return {
       roles, settings: tenant.accounting, form: tenant.company.businessForm, fiscalStartMonth: bkFiscalStartOf(tenant.company.businessForm, tenant.company.fiscalYearStartMonth), ready: !!c, units: c ? (await this.units.active(who.tenantId)).map(({ id, name }) => ({ id, name })) : [], hasOpening: opening > 0, open: c?.open ?? null, periods: c?.periods ?? [], accounts, toReview, loose,
       banks: await Promise.all(banks.map(async (b) => { const rows = await store.listBankRows(who.tenantId, { bankAccountId: b.id }); return { ...b, from: rows[0]?.date ?? null, to: rows.at(-1)?.date ?? null, balance: rows.at(-1)?.balance ?? null }; })),
-      income: tenant.company.businessForm === 'sole' && (await this.income.tab(who)), sample: state.sample, syncedAt: state.syncedAt, syncError: o ? state.syncError : '', officers: (await this.officers(who.tenantId)).map((u) => ({ id: u.id, name: u.displayName })), users, aiReady: !!llm && aiAvailable(llm),
+      income: tenant.company.businessForm === 'sole' && (await this.income.tab(who)), rentals: o && c?.form === 'sole' ? await this.rentals.count(who) : null, sample: state.sample, syncedAt: state.syncedAt, syncError: o ? state.syncError : '', officers: (await this.officers(who.tenantId)).map((u) => ({ id: u.id, name: u.displayName })), users, aiReady: !!llm && aiAvailable(llm),
     };
   }
 
@@ -1953,7 +1964,7 @@ export class AccountingService {
     const [repeats, names, openingParts, units, unitMarks, unitRules, budgets, moves] = await Promise.all([
       store.listRepeats(c.tenantId), store.listPartyNames(c.tenantId), store.listOpeningParts(c.tenantId), store.listUnits(c.tenantId), store.listUnitMarks(c.tenantId), store.listUnitRules(c.tenantId), store.listBudgets(c.tenantId), store.listMoves(c.tenantId),
     ]);
-    return { outlooks, loans, cash, more: { repeats, names, openingParts, units, unitMarks, unitRules, budgets, moves }, deadlines: (await this.deps.store.listDeadlines(c.tenantId)).map(({ key, data }) => ({ key, ...data })), taxAnswers: (await this.deps.store.listTax(c.tenantId, 100_000)).reverse().map(({ work: _work, ...r }) => r), filer: await this.deps.store.getFiler(c.tenantId), returns: { consumption: await returns('consumption'), corporate: await returns('corporate') }, assets: await this.deps.store.listAssets(c.tenantId), answers: list.flatMap((x) => (x.answers ? [{ to: x.to, answers: x.answers }] : [])) };
+    return { outlooks, loans, cash, more: { repeats, names, openingParts, units, unitMarks, unitRules, budgets, moves, ...(await this.rentals.forExport(c.tenantId)) }, deadlines: (await this.deps.store.listDeadlines(c.tenantId)).map(({ key, data }) => ({ key, ...data })), taxAnswers: (await this.deps.store.listTax(c.tenantId, 100_000)).reverse().map(({ work: _work, ...r }) => r), filer: await this.deps.store.getFiler(c.tenantId), returns: { consumption: await returns('consumption'), corporate: await returns('corporate') }, assets: await this.deps.store.listAssets(c.tenantId), answers: list.flatMap((x) => (x.answers ? [{ to: x.to, answers: x.answers }] : [])) };
   }
 
   /** 帳簿を書き出す（経理の担当だけ）。M2Office はどこにも送らない。 */

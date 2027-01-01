@@ -236,10 +236,10 @@ test('赤字と住宅ローン: 前の年の控えの残りを引き継ぎ、期
 test('作れないときは、早く伝えて申告書を出さない: 当てはまるもの・赤字・決まりの無い年・法人の会社', async () => {
   const s = await setup();
   ok(await s.income.setOwner(admin, 'boss'));
-  const v = await save(s, boss, { specials: ['property', 'nothing' as never], checked: true });
-  assert.match(v.stop, /不動産所得.*まだ作れません.*作成コーナー/);
-  assert.deepEqual([v.total, v.sheets, v.todo, v.answers.checked, v.answers.specials], [null, [], [], false, ['property']]);
-  assert.match(refused(await s.income.download(boss, 2026, 'pdf')), /不動産所得/);
+  const v = await save(s, boss, { specials: ['farm', 'property' as never], checked: true });
+  assert.match(v.stop, /農業.*まだ作れません.*作成コーナー/);
+  assert.deepEqual([v.total, v.sheets, v.todo, v.answers.checked, v.answers.specials], [null, [], [], false, ['farm']]);
+  assert.match(refused(await s.income.download(boss, 2026, 'pdf')), /農業/);
   await save(s, boss, { specials: [] });
   await s.store.addEntry(T, { date: '2026-05-10', party: '架空建設', memo: '', source: 'manual', sourceId: '', decided: 'user', reason: '', lines: [...line('debit', 'repair', 9_000_000), ...line('credit', 'cash', 9_000_000)] }, 'acc');
   assert.equal((await viewOf(s, boss)).stop, '', '青色の赤字は、第四表で繰り越せる');
@@ -326,7 +326,7 @@ test('秘書の道具: 会話で入れた答えが申告書に入る。足りな
   ok(await s.income.setOwner(admin, 'boss'));
   const t = toolsOf(s, boss);
   const first = await t.call('accounting.income');
-  assert.deepEqual([first['year'], first['year_name'], first['path'], first['specials'].length, first['total'].draft], [2026, '令和 8 年分（2026 年）', '/sole-accounting/income', 10, true]);
+  assert.deepEqual([first['year'], first['year_name'], first['path'], first['specials'].length, first['total'].draft], [2026, '令和 8 年分（2026 年）', '/sole-accounting/income', 9, true]);
   assert.ok(first['todo'].some((x: string) => /生年月日/.test(x)));
   assert.ok(first['deadlines'].some((d: { title: string; by: string }) => /確定申告/.test(d.title) && d.by === '2027-03-15'));
 

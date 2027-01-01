@@ -11293,7 +11293,7 @@ console.log('\n■ 167. お金の予定（手元のお金の見込み・予定�
     ng('お金の予定の確認が途中で止まった', String(err?.stack ?? err));
   } finally {
     if (used.length === 0) {
-      for (const t of ['bk_budgets', 'bk_unit_rules', 'bk_unit_marks', 'bk_units', 'bk_repeats', 'bk_party_names', 'bk_opening_parts', 'bk_loans', 'bk_cash_plans', 'bk_outlooks', 'bk_advice', 'bk_periods', 'bk_entries', 'bk_events']) await owner.query(`delete from ${t} where tenant_id = 't-alpha'`).catch(() => undefined);
+      for (const t of ['bk_budgets', 'bk_unit_rules', 'bk_unit_marks', 'bk_units', 'bk_rental_rules', 'bk_rental_marks', 'bk_rentals', 'bk_repeats', 'bk_party_names', 'bk_opening_parts', 'bk_loans', 'bk_cash_plans', 'bk_outlooks', 'bk_advice', 'bk_periods', 'bk_entries', 'bk_events']) await owner.query(`delete from ${t} where tenant_id = 't-alpha'`).catch(() => undefined);
       const json = (v) => (v ? JSON.stringify(v) : null);
       await owner.query(`update tenant_settings set accounting = $1, company = $2, hr = $3 where tenant_id = 't-alpha'`, [json(saved[0]?.accounting), json(saved[0]?.company), json(saved[0]?.hr)]).catch(() => undefined);
     }
@@ -11355,7 +11355,7 @@ console.log('\n■ 168. 相手ごとの会計（遅れている入金・内訳�
     ng('相手ごとの会計の確認が途中で止まった', String(err?.stack ?? err));
   } finally {
     if (used.length === 0) {
-      for (const t of ['bk_budgets', 'bk_unit_rules', 'bk_unit_marks', 'bk_units', 'bk_repeats', 'bk_party_names', 'bk_opening_parts', 'bk_cash_plans', 'bk_outlooks', 'bk_advice', 'bk_periods', 'bk_entries', 'bk_events']) await owner.query(`delete from ${t} where tenant_id = 't-alpha'`).catch(() => undefined);
+      for (const t of ['bk_budgets', 'bk_unit_rules', 'bk_unit_marks', 'bk_units', 'bk_rental_rules', 'bk_rental_marks', 'bk_rentals', 'bk_repeats', 'bk_party_names', 'bk_opening_parts', 'bk_cash_plans', 'bk_outlooks', 'bk_advice', 'bk_periods', 'bk_entries', 'bk_events']) await owner.query(`delete from ${t} where tenant_id = 't-alpha'`).catch(() => undefined);
       const json = (v) => (v ? JSON.stringify(v) : null);
       await owner.query(`update tenant_settings set accounting = $1, company = $2, hr = $3 where tenant_id = 't-alpha'`, [json(saved[0]?.accounting), json(saved[0]?.company), json(saved[0]?.hr)]).catch(() => undefined);
     }
@@ -11425,7 +11425,7 @@ console.log('\n■ 169. 部門と予算（部門ごとの損益・締めた月�
     ng('部門と予算の確認が途中で止まった', String(err?.stack ?? err));
   } finally {
     if (used.length === 0) {
-      for (const t of ['bk_budgets', 'bk_unit_rules', 'bk_unit_marks', 'bk_units', 'bk_repeats', 'bk_party_names', 'bk_opening_parts', 'bk_cash_plans', 'bk_outlooks', 'bk_advice', 'bk_periods', 'bk_entries', 'bk_events']) await owner.query(`delete from ${t} where tenant_id = 't-alpha'`).catch(() => undefined);
+      for (const t of ['bk_budgets', 'bk_unit_rules', 'bk_unit_marks', 'bk_units', 'bk_rental_rules', 'bk_rental_marks', 'bk_rentals', 'bk_repeats', 'bk_party_names', 'bk_opening_parts', 'bk_cash_plans', 'bk_outlooks', 'bk_advice', 'bk_periods', 'bk_entries', 'bk_events']) await owner.query(`delete from ${t} where tenant_id = 't-alpha'`).catch(() => undefined);
       const json = (v) => (v ? JSON.stringify(v) : null);
       await owner.query(`update tenant_settings set accounting = $1, company = $2, hr = $3 where tenant_id = 't-alpha'`, [json(saved[0]?.accounting), json(saved[0]?.company), json(saved[0]?.hr)]).catch(() => undefined);
     }
@@ -11489,7 +11489,7 @@ console.log('\n■ 170. 銀行に出す資料と打ち手の振り返り（資�
     ng('銀行に出す資料と打ち手の確認が途中で止まった', String(err?.stack ?? err));
   } finally {
     if (used.length === 0) {
-      for (const t of ['bk_moves', 'bk_budgets', 'bk_unit_rules', 'bk_unit_marks', 'bk_units', 'bk_repeats', 'bk_party_names', 'bk_opening_parts', 'bk_cash_plans', 'bk_outlooks', 'bk_advice', 'bk_periods', 'bk_entries', 'bk_events']) await owner.query(`delete from ${t} where tenant_id = 't-alpha'`).catch(() => undefined);
+      for (const t of ['bk_moves', 'bk_budgets', 'bk_unit_rules', 'bk_unit_marks', 'bk_units', 'bk_rental_rules', 'bk_rental_marks', 'bk_rentals', 'bk_repeats', 'bk_party_names', 'bk_opening_parts', 'bk_cash_plans', 'bk_outlooks', 'bk_advice', 'bk_periods', 'bk_entries', 'bk_events']) await owner.query(`delete from ${t} where tenant_id = 't-alpha'`).catch(() => undefined);
       const json = (v) => (v ? JSON.stringify(v) : null);
       await owner.query(`update tenant_settings set accounting = $1, company = $2, hr = $3 where tenant_id = 't-alpha'`, [json(saved[0]?.accounting), json(saved[0]?.company), json(saved[0]?.hr)]).catch(() => undefined);
     }

@@ -12,6 +12,7 @@ import { AccountingAdvice, AccountingBooks } from './AccountingBooks.js';
 import { AccountingClosing } from './AccountingClosing.js';
 import { AccountingOutlook } from './AccountingOutlook.js';
 import { AccountingIncome } from './AccountingIncome.js';
+import { AccountingRentals } from './AccountingRentals.js';
 import { AccountingReturn } from './AccountingReturn.js';
 import { FilePick as Pick } from './AccountingReturnParts.js';
 import { AccountingShares } from './AccountingShares.js';
@@ -23,7 +24,7 @@ import type { TaxSeed } from './AccountingTax.js';
 import { ExpenseNoteText, today, yen, type ExpenseNote } from './ExpenseForm.js';
 
 /** 帳簿の画面のタブ。 */
-export type AccountingTab = 'slip' | 'review' | 'close' | 'closing' | 'statement' | 'return' | 'books' | 'outlook' | 'advice' | 'export' | 'settings' | 'shares' | 'income';
+export type AccountingTab = 'slip' | 'review' | 'close' | 'closing' | 'statement' | 'return' | 'books' | 'outlook' | 'advice' | 'export' | 'settings' | 'shares' | 'income' | 'rentals';
 
 /** 法人だけのタブ（個人事業会計では出さない。第61.18節）。 */
 const CORPORATE_TABS: ReadonlySet<AccountingTab | null> = new Set(['outlook']);
@@ -53,7 +54,7 @@ export function Accounting({ tab, onTab, changeKey, onDebate, onOpenRun, sole }:
     ...(work ? [[null, '口座/カード/現金'], ['slip', '伝票入力'], ['review', `確認待ち${o.toReview + o.loose > 0 ? `（${o.toReview + o.loose}）` : ''}`], ['close', '月の締め'], ['closing', '決算'], ...(isSole ? [['statement', '決算書']] : [])] as [AccountingTab | null, string][] : []),
     ...(o.ready && o.income ? [['income', '確定申告']] as [AccountingTab, string][] : []),
     ...(work ? [['return', isSole ? '消費税の申告' : '申告']] as [AccountingTab, string][] : []),
-    ...(see ? [['books', '帳簿'], ...(isSole ? [['shares', '按分']] : []), ['outlook', '年度の見込み'], ['advice', '経営の相談']] as [AccountingTab, string][] : []),
+    ...(see ? [['books', '帳簿'], ...(isSole && o.rentals && (o.rentals.count > 0 || tab === 'rentals') ? [['rentals', `不動産${o.rentals.loose > 0 ? `（${o.rentals.loose}）` : ''}`]] : []), ...(isSole ? [['shares', '按分']] : []), ['outlook', '年度の見込み'], ['advice', '経営の相談']] as [AccountingTab, string][] : []),
     ...(work ? [['export', '書き出し']] as [AccountingTab, string][] : []),
     ...(officer || o.roles.admin || o.roles.hr ? [['settings', '設定']] as [AccountingTab, string][] : []),
   ].filter(([t]) => !isSole || !CORPORATE_TABS.has(t));
@@ -72,6 +73,7 @@ export function Accounting({ tab, onTab, changeKey, onDebate, onOpenRun, sole }:
       {current === 'slip' && <AccountingSlip o={o} changeKey={key} start={words} onChanged={load} />}
       {current === 'review' && <Review o={o} changeKey={key} onChanged={load} onTax={isSole ? undefined : (s) => { setSeed(s); onTab('advice'); }} />}
       {current === 'close' && <Close o={o} onChanged={load} onTab={onTab} sole={isSole} />}
+      {current === 'rentals' && <AccountingRentals o={o} changeKey={key} onChanged={load} onTab={onTab} />}
       {current === 'shares' && <AccountingShares o={o} onChanged={load} />}
       {current === 'closing' && <AccountingClosing o={o} changeKey={key} onChanged={load} sole={isSole} onStatement={() => onTab('statement')} />}
       {current === 'statement' && <AccountingSoleStatement o={o} changeKey={key} onTab={onTab} />}
@@ -81,7 +83,7 @@ export function Accounting({ tab, onTab, changeKey, onDebate, onOpenRun, sole }:
       {current === 'outlook' && <AccountingOutlook changeKey={key} onTab={onTab} />}
       {current === 'advice' && <AccountingAdvice officer={work} key={seed?.entryId ?? ''} seed={isSole ? null : seed} onSeedEnd={() => setSeed(null)} onSlip={work ? (w) => { setWords(w); onTab('slip'); } : undefined} onDebate={onDebate} onOpenRun={onOpenRun} onReview={() => onTab('review')} />}
       {current === 'export' && <Export o={o} />}
-      {current === 'settings' && <AccountingSettingsForm o={o} onSaved={load} />}
+      {current === 'settings' && <AccountingSettingsForm o={o} onSaved={load} onTab={onTab} />}
     </div>
   );
 }

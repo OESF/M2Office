@@ -116,7 +116,7 @@ export function secondSheet(a: BkIncomeAnswers, books: BkIncomeBooks, r: IncomeT
     !spouse && p.birthDate && !ageAtLeast(p.birthDate, year, 16) ? '住民税 16' : '', p.cohabiting ? '' : '別居',
   ].filter(Boolean).join('・');
   const income: BkReturnRow[] = [
-    ...payersOf(a, books).map((p) => row('事業（営業等）', [p.party, p.address, p.pay, p.tax])),
+    ...payersOf(a, books).map((p) => row(books.property?.only ? '不動産' : '事業（営業等）', [p.party, p.address, p.pay, p.tax])),
     ...a.slips.map((s) => row(s.kind === 'salary' ? '給与' : '雑（公的年金等）', [s.payer, s.address, s.pay, s.tax])),
   ];
   const paid = (l: { label: string; amount: number | null }[], from: number) => [...(from > 0 ? [row('源泉徴収分', [from, 0])] : []), ...l.map((x) => row(x.label, [x.amount, x.amount]))];
@@ -137,6 +137,7 @@ export function secondSheet(a: BkIncomeAnswers, books: BkIncomeBooks, r: IncomeT
     ...(a.slips.some((s) => s.kind === 'salary') || r.boxes['7'] !== undefined ? [row('給与・公的年金等のほかの所得に係る住民税の徴収方法', [a.resident === 'salary' ? '特別徴収（給与から引く）' : '自分で納付'])] : []),
     ...([[BK_INCOME_GIFTS.furusato, gift('furusato')], ['共同募金、日赤その他の寄附', gift('relief')], ['都道府県の条例で指定した寄附', gift('prefecture', 'both')], ['市区町村の条例で指定した寄附', gift('city', 'both')]] as [string, number][]).filter(([, n]) => n > 0).map(([k, n]) => row(k, [n])),
     ...[a.spouse, ...a.relatives].flatMap((p) => (p && !p.cohabiting ? [row(`別居の配偶者・親族: ${p.name}`, [p.address])] : [])),
+    ...(books.property?.special ? [row('損益通算の特例適用前の不動産所得', [books.property.special])] : []), ...(books.property?.deduction ? [row('不動産所得から差し引いた青色申告特別控除額', [books.property.deduction])] : []),
     ...(a.openedOn ? [row('この年に開業した日', [day(a.openedOn)])] : []), ...(a.closedOn ? [row('この年に廃業した日', [day(a.closedOn)])] : []),
     ...(a.otherOffice ? [row('他の都道府県の事務所等', ['ある'])] : []),
   ];

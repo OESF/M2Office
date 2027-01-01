@@ -79,13 +79,18 @@ export async function soleStatementPdf(v: BkSoleStatementView, now: Date): Promi
   const sub = `${v.from} から ${v.to} まで　単位: 円`;
   const title = `${v.title}${v.ready ? '' : '（下書き）'}`;
   doc.start(title, sub);
-  const head = [`所得金額: ${num(v.income)} 円`, ...(v.filing === 'blue' ? [`青色申告特別控除: ${num(v.deduction.amount)} 円（${v.deduction.why}）`] : [])];
+  const rent = v.property;
+  const head = [
+    ...(v.business ? [`${rent ? '事業の' : ''}所得金額: ${num(v.income)} 円`] : []), ...(rent ? [`不動産の所得金額: ${num(rent.income)} 円${rent.declared !== rent.income ? `（申告書に書く額: ${num(rent.declared)} 円）` : ''}`, `貸している規模: ${rent.scale.why}`] : []),
+    ...(v.filing === 'blue' ? [`青色申告特別控除: ${num(v.deduction.amount + (rent?.deduction ?? 0))} 円（${v.deduction.why}）`] : []),
+  ];
   doc.text(title, sub, head, 10);
+  const notes = [...v.notes, ...(rent?.notes ?? [])];
   if (v.left.length > 0) doc.text(title, sub, ['', 'まだ終わっていないこと', ...v.left.map((t) => `・${t}`)], 9);
-  if (v.notes.length > 0) doc.text(title, sub, ['', ...v.notes.map((n) => `・${n}`)], 8.5);
-  for (const p of v.pages) {
+  if (notes.length > 0) doc.text(title, sub, ['', ...notes.map((n) => `・${n}`)], 8.5);
+  for (const p of [...v.pages.map((x) => ({ ...x, head: rent ? '事業 ' : '' })), ...(rent?.pages ?? []).map((x) => ({ ...x, head: '不動産 ' }))]) {
     // ページの名前は長いので、題は番号だけにし、名前は小さい字の行に置く（ベータ版の印と重ならないように）
-    const t = `${p.no} ページ`;
+    const t = `${p.head}${p.no} ページ`;
     const ps = `${p.title}　${sub}`;
     doc.start(t, ps);
     // 様式の空いた欄（科目を書き足すところ）は、額が無ければ載せない

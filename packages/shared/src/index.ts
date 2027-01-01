@@ -62,6 +62,7 @@ export * from './types/accounting-outlook.js';
 export * from './types/accounting-cash.js';
 export * from './types/accounting-parties.js';
 export * from './types/accounting-units.js';
+export * from './types/accounting-rental.js';
 export * from './types/accounting-bank.js';
 export * from './types/accounting-tax.js';
 export * from './types/accounting-deadlines.js';

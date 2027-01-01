@@ -153,6 +153,17 @@ export function carryIncome(p: BkIncomeAnswers): BkIncomeAnswers {
   };
 }
 
+/** 決算書から、申告書のもとになる額を取る。専従者給与と青色申告特別控除は、事業と不動産の計。 */
+export function incomeBooks(s: BkSoleStatementView): Omit<BkIncomeBooks, 'withheld' | 'workers'> {
+  const blue = s.filing === 'blue';
+  const field = (no: string) => s.pages[0]?.fields.find((x) => x.no === no)?.amount ?? 0;
+  const p = s.property;
+  return {
+    filing: s.filing, sales: field(blue ? '①' : '④'), income: s.income, family: field(blue ? '㊳' : '⑳') + (!p ? 0 : blue ? p.pages[0]!.fields.find((x) => x.no === '⑳')!.amount : p.family), blueDeduction: s.deduction.amount + (p?.deduction ?? 0),
+    ...(p ? { property: { sales: p.revenue, income: p.declared, deduction: p.deduction, special: p.declared === p.income ? 0 : p.income, only: p.only } } : {}),
+  };
+}
+
 /** 書く前に、足りない答え。 */
 export function incomeTodo(a: BkIncomeAnswers, b: BkIncomeBooks, year: number): string[] {
   const out: string[] = [];
@@ -295,10 +306,8 @@ export class IncomeReturns {
     const [saved, book, filer, parties] = await Promise.all([this.answers(who, owner.userId, year), this.deps.sole.forIncome(c, year), savedFiler(this.deps, c.tenantId), this.deps.parties(c.tenantId)]);
     const { statement } = book;
     const blue = statement.filing === 'blue';
-    const field = (no: string) => statement.pages[0]?.fields.find((x) => x.no === no)?.amount ?? 0;
     const books: BkIncomeBooks = {
-      filing: statement.filing, sales: field(blue ? '①' : '④'), income: statement.income, family: field(blue ? '㊳' : '⑳'), blueDeduction: statement.deduction.amount,
-      withheld: book.withheld.map(({ party, received, withheld }) => ({ party, received, withheld })), workers: bkSoleOf(c.settings).family.map(({ name, relation }) => ({ name, relation })),
+      ...incomeBooks(statement), withheld: book.withheld.map(({ party, received, withheld }) => ({ party, received, withheld })), workers: bkSoleOf(c.settings).family.map(({ name, relation }) => ({ name, relation })),
     };
     // 相手の所在地は、請求書の宛先と受け取った書類から分かっていれば聞かない
     const answers: BkIncomeAnswers = { ...saved.answers, payers: books.withheld.map((w) => { const p = saved.answers.payers.find((x) => x.party === w.party); const known = parties.get(w.party); return { party: w.party, address: p?.address || known?.number?.replace(/^T/, '') || known?.address || '', withheld: p?.withheld ?? null }; }) };
@@ -315,7 +324,7 @@ export class IncomeReturns {
     const sum = b['52'] ?? -(b['53'] ?? 0);
     const gaps = soleFilerGaps(filer, sum < 0);
     const todo = stop ? [] : [
-      ...(statement.left.length > 0 ? [`決算書が、まだ下書きです（残り ${statement.left.length} つ）`] : []), ...incomeTodo({ ...answers, losses }, books, year),
+      ...(statement.left.length > 0 ? [`決算書が、まだ下書きです（残り ${statement.left.length} つ）`] : []), ...(statement.property?.lacks ?? []), ...incomeTodo({ ...answers, losses }, books, year),
       ...(book.founded && !answers.openedOn ? ['事業を始めた日を入れてください'] : []), ...(gaps.length > 0 ? [`申告書に書く情報に足りないところがあります（${gaps.join('、')}）`] : []),
     ];
     const due = law?.dueOn ?? `${year + 1}-03-15`;
@@ -555,7 +564,7 @@ export class IncomeReturns {
           ...(a.gifts.some((g) => g.credit && m.result.ways[g.credit] === 'credit' && m.result.credits[g.credit]) ? ['税額から引く寄附の証明書（政党は「寄附金（税額）控除のための書類」）は、税務署に送るか、e-Tax に画像を付けて出してください'] : []),
           ...(m.result.housing ? ['住宅ローンの残高の証明書は、中身をデータに入れたので、送らずに 5 年間しまっておいてください'] : []),
           ...(proofs ? ['保険料と寄附金の証明書・医療費の領収書は、送らずに 5 年間しまっておいてください'] : []),
-          ...(m.statement.pages.some((p) => p.tables.some((t) => t.id === 'wages' && t.rows.length > 0)) ? ['決算書の「給料賃金の内訳」は、従業員の名前を入れず、合計だけを書いています'] : []),
+          ...([...m.statement.pages, ...(m.statement.property?.pages ?? [])].some((p) => p.tables.some((t) => t.id === 'wages' && t.rows.length > 0)) ? ['決算書の「給料賃金の内訳」は、従業員の名前を入れず、合計だけを書いています'] : []),
         ],
       };
     }

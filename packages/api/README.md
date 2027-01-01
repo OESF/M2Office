@@ -445,6 +445,7 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `GET`・`POST /v1/accounting/repeats` ／ `DELETE …/:id` | 毎月の仕訳（仕様書 第58.31.8節。担当だけ）: 一覧 ／ 足す（`debit`・`credit`・`amount` か `total`・`from`・`to`・`day`・`party`・`memo`）／ やめる（入った仕訳は残る） |
 | `GET`・`POST /v1/accounting/units` ／ `PUT`・`DELETE …/:id` ／ `DELETE …/unit-rules?key=` | 部門（仕様書 第58.31.6節。担当だけ）: 一覧と覚え ／ 足す・直す（`name`・`departments`・`bankIds`）・やめる ／ 覚えの削除 |
 | `GET /v1/accounting/unit-result` ／ `unit-loose` ／ `PUT …/entries/:id/unit` | 部門ごとの損益（`from`・`to`。帳簿を見られる人。部門を使っていなければ `null`） ／ 部門の決まっていない仕訳 ／ 仕訳に部門を付ける（`shares` か `rows`。締めた月でもよい。担当だけ） |
+| `GET`・`POST /v1/accounting/rentals` ／ `PUT`・`DELETE …/:id` ／ `POST …/rentals/contract` ／ `DELETE …/rental-rules?key=` ／ `PUT …/entries/:id/rental` | 不動産（仕様書 第61.22.5節。個人事業会計の担当だけ）: 物件の一覧と `year` の年の収支・家賃の足りない人・決まっていない仕訳 ／ 足す・直す（`name`・`kind`・`address`・`count`・`leases`・`assetIds`・`loan`）・削除（仕訳に使っていれば「貸すのをやめた」にする） ／ 賃貸借契約書の読み取り ／ 相手の覚えの削除 ／ 仕訳 1 つの分け（`target`・`leaseId`・`pct`・`remember`） |
 | `GET /v1/accounting/budget` ／ `POST`・`DELETE …/budget/draft` ／ `POST …/budget/say` ／ `DELETE …/budget/changes/:id` ／ `POST …/budget/decide` | 予算（仕様書 第58.31.5節。帳簿を見られる人）: 予算と実績の差と着地 ／ 下書きを作る・削除 ／ 言葉で直す（`text`） ／ 直しを 1 つ取り消す ／ 決める |
 | `GET`・`PUT /v1/accounting/bank-docs` ／ `POST …/bank-docs/draft` ／ `POST …/bank-docs/file` | 銀行に出す資料（仕様書 第58.31.10節。帳簿を見られる人）: 資料の中身と会社の説明 ／ 説明を直す ／ 言葉（`request`）から下書きする ／ PDF か Excel（`format`）を返す。**銀行には送らない** |
 | `GET`・`POST /v1/accounting/moves` ／ `DELETE …/moves/:id` | 選んだ打ち手（同）: 見込みと実際の比べと、いま選べる打ち手 ／ 今月の読みから選ぶ（`title`・`start`） ／ 削除 |

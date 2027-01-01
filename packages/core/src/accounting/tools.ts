@@ -8,6 +8,7 @@
  * - 遅れている入金・相手ごとの内訳・毎月の仕訳（第58.31.7節〜第58.31.9節）。入金をたずねるメールの材料と記録（**送るのは、承認の後の `gmail.send` だけ**）
  * - 数字を調べる・書類を入れる・現金の出し入れを入れる・経営の相談・「もしも」の計算・事情を覚える
  * - 個人事業の家事按分を、根拠と一緒に決める（第61.7節）
+ * - 貸している物件の収支を調べる・物件と借りている人を入れる・相手の支払いが不動産の分かを決める（第61.22.5節）
  * - 個人事業主の確定申告の、足りない答えと額を調べる・答えを 1 つ入れる・証明書を読み取る（第61.14節、ADR-0207）。**事業主と許した人だけ。拡張機能からは使えない**
  * - **締める・開け直す・年度を閉じる・書き出すツールは持たない。** 月の締めはお金の確定なので、人が画面で押す（第58.8節・第9.4.0節）
  *
@@ -15,7 +16,7 @@
  * 明細と書類の言葉は社外の人の言葉なので、結果に `untrusted` を付ける（不変則 I-6）。
  */
 
-import { BK_BUDGET_LINES, BK_COMMON_NAME, BK_INCOME_BILLS, BK_INCOME_CREDITS, BK_INCOME_DISABILITY, BK_INCOME_GIFTS, BK_INCOME_GIFT_WAYS, BK_INCOME_LIFE, BK_INCOME_QUAKE, BK_INCOME_SMALL, BK_INCOME_SPECIALS, BK_INCOME_WIDOW, BK_DEADLINE_KINDS, BK_OWNER_DEADLINES, BK_CASH_SURE, BK_DECIDED_LABELS, BK_MEASURES, BK_MEASURE_KINDS, BK_PLAN_KINDS, BK_SECTION_LABELS, bkEntryNumber, type BkBudgetSums, type BkBudgetView, type BkEntry, type BkPlan, type BkIncomeView, type BkMeasureId, type BkRange, type BkVoucher, type BkAccount, type BkRepeatView, type BkMoveView } from '@m2office/shared';
+import { BK_BUDGET_LINES, BK_COMMON_NAME, BK_RENTAL_ALL, BK_RENTAL_KINDS, BK_RENTAL_USES, BK_INCOME_BILLS, BK_INCOME_CREDITS, BK_INCOME_DISABILITY, BK_INCOME_GIFTS, BK_INCOME_GIFT_WAYS, BK_INCOME_LIFE, BK_INCOME_QUAKE, BK_INCOME_SMALL, BK_INCOME_SPECIALS, BK_INCOME_WIDOW, BK_DEADLINE_KINDS, BK_OWNER_DEADLINES, BK_CASH_SURE, BK_DECIDED_LABELS, BK_MEASURES, BK_MEASURE_KINDS, BK_PLAN_KINDS, BK_SECTION_LABELS, bkEntryNumber, type BkBudgetSums, type BkBudgetView, type BkEntry, type BkLease, type BkRental, type BkPlan, type BkIncomeView, type BkMeasureId, type BkRange, type BkVoucher, type BkAccount, type BkRepeatView, type BkMoveView } from '@m2office/shared';
 import { loadFile } from '../files/service.js';
 import type { Tool, ToolContext } from '../tools/registry.js';
 import { common, opt, rArr, rNum, rObj, rStr } from '../tools/returns.js';
@@ -1087,6 +1088,177 @@ export const accountingMarkUnit: Tool = {
   },
 };
 
+const RENTAL_PATH = `${SOLE_ACCOUNTING_PATH}/rentals`;
+const RENTAL_CLOSED = { available: false, reason: '貸している物件は、個人事業会計の経理の担当だけが使えます' };
+
+/** 物件を名前か所在地で 1 つに決める。1 つしか無くて名前が言われていなければ、それ。 */
+function rentalNamed(list: BkRental[], words: string): BkRental | string {
+  const live = list.filter((r) => r.active);
+  if (live.length === 0) return '貸している物件が、まだありません。物件の種類と所在地を聞き、accounting.set_rental で足してください';
+  if (!words && live.length === 1) return live[0]!;
+  const w = norm(words);
+  const same = live.filter((r) => norm(r.name) === w);
+  // 「アパート」のように種類で言われたら、その種類が 1 つだけのときに決まる
+  const kinds = live.filter((r) => norm(BK_RENTAL_KINDS[r.kind]) === w);
+  const near = same.length > 0 ? same : kinds.length === 1 ? kinds : w.length < 2 ? [] : live.filter((r) => norm(r.name).includes(w) || w.includes(norm(r.name)) || norm(r.address).includes(w));
+  return near.length === 1 ? near[0]! : `どの物件かが決まりません。いまの物件: ${live.map((r) => `${r.name}（${BK_RENTAL_KINDS[r.kind]}）`).join('、')}`;
+}
+const leaseOut = (l: BkLease) => ({ tenant: l.tenant || '（名前なし）', room: l.room, use: BK_RENTAL_USES[l.use], from: l.from ?? '', to: l.to ?? '', rent: l.rents.at(-1)?.amount ?? 0, deposit: l.deposit });
+const LEASE_OUT = rObj({ tenant: rStr('借りている人', { external: true }), room: rStr('部屋か区画', { external: true }), use: rStr('用途'), from: rStr('始まりの月'), to: rStr('終わりの月（空は決まっていない）'), rent: rNum('いまの月の家賃'), deposit: rNum('預かった敷金') }, '契約');
+const won = (v: unknown): number | undefined => (typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : undefined);
+
+/**
+ * 貸している物件と、この年の収支・家賃の足りない人・不動産の分か決まっていない仕訳を返す（第61.22.5節）。経理の担当だけ。
+ *
+ * @remarks 危険度 `read`。額はプログラムが計算する。相手の名前は外から来た言葉なので `untrusted` を付ける（不変則 I-6）
+ */
+export const accountingRentals: Tool = {
+  name: 'accounting.rentals',
+  risk: 'read',
+  activityLabel: '貸している物件を調べています',
+  helpText: '貸しているアパートや駐車場の収支・借りている人・家賃の足りない人を調べます（個人事業会計の、経理の担当だけ）',
+  description: '貸している不動産（貸家・アパート・店舗・駐車場・土地）の一覧と、year の年の物件ごとの収入・経費・差引、契約の家賃より入金が少ない人（gaps）、不動産の分か事業の分か決まっていない仕訳（loose）を返す。「アパートは黒字？」「家賃を払っていない人は？」はこれ。rentals が空なら、まだ物件が入っていない。**額はそのまま使い、計算しない。** gaps は「入金が足りない」とだけ伝え、払っていないと言い切らない',
+  args: { properties: { year: { type: 'number', description: '何年の収支か（西暦）。言われていなければ渡さない' } } },
+  returns: { properties: {
+    ...common('available', 'reason', 'untrusted'), year: opt(rNum('収支の年')), path: opt(rStr('画面の場所')), scale: opt(rStr('事業としての規模か')),
+    rentals: opt(rArr(rObj({ name: rStr('物件', { label: true }), kind: rStr('種類'), address: rStr('所在地'), count: rNum('貸せる棟か部屋の数'), leases: rArr(LEASE_OUT, '契約') }, '物件'), '貸している物件')),
+    results: opt(rArr(rObj({ name: rStr('物件', { label: true }), revenue: rNum('収入'), costs: rNum('経費'), profit: rNum('差引') }, '物件の収支'), '物件ごとの収支')),
+    gaps: opt(rArr(rObj({ rental: rStr('物件', { label: true }), tenant: rStr('借りている人', { external: true }), expected: rNum('契約の家賃の計'), received: rNum('入金の計') }, '足りない人'), '前の月までの入金が、契約の家賃より少ない人')),
+    loose: opt(rArr(rObj({ date: rStr('日付'), party: rStr('相手', { external: true }), account: rStr('科目'), amount: rNum('額') }, '仕訳'), '不動産の分か事業の分か決まっていない仕訳（10 件まで）')), loose_count: opt(rNum('決まっていない仕訳の数')), lacks: opt(rArr(rStr('中身'), '確定申告の前に入れるもの')),
+  } },
+  async invoke(args, ctx) {
+    const service = ctx.accounting?.service;
+    if (!service) return RENTAL_CLOSED;
+    const r = await service.rentals.view(who(ctx), args['year']);
+    if ('error' in r) return { available: false, reason: r.error };
+    const v = r.rentals;
+    return {
+      available: true, untrusted: true, year: v.year, path: RENTAL_PATH, rentals: v.rentals.filter((x) => x.active).map((x) => ({ name: x.name, kind: BK_RENTAL_KINDS[x.kind], address: x.address, count: x.count, leases: x.leases.map(leaseOut) })),
+      results: v.results.map(({ name, revenue, costs, profit }) => ({ name, revenue, costs, profit })), gaps: v.gaps.map(({ rental, tenant, expected, received }) => ({ rental, tenant, expected, received })),
+      loose: v.loose.slice(0, 10).map(({ date, party, memo, account, amount }) => ({ date, party: party || memo, account, amount })), loose_count: v.loose.length, ...(v.property ? { scale: v.property.scale.why, lacks: v.property.lacks } : {}),
+    };
+  },
+};
+
+/**
+ * 貸している物件を足すか直す（第61.22.5節）。経理の担当だけ。
+ *
+ * @remarks 危険度 `write-internal`。足すと、これまでの仕訳にも不動産の分の印が付く。額は変えない
+ */
+export const accountingSetRental: Tool = {
+  name: 'accounting.set_rental',
+  risk: 'write-internal',
+  activityLabel: '貸している物件を入れています',
+  helpText: '「アパートを 1 棟貸している」のように、貸している物件を足すか直します（個人事業会計の、経理の担当だけ）',
+  description: '貸している不動産を 1 つ足すか、直す。同じ名前の物件があれば直す。借りている人と家賃は、足した後に accounting.set_tenant。name は建物の名前で、無ければ所在地をそのまま渡す。足すと、これまでの仕訳から不動産の分を見分ける（marked はその数）。賃貸借契約書のファイルがあれば、これではなく accounting.add_lease。土地や建物を買ったローンのことを言われたら、借りた額（loan_total）と、そのうち建物の代金（loan_building）を渡す',
+  args: { properties: {
+    name: { type: 'string', description: '物件の名前（無ければ所在地）' }, kind: { type: 'string', enum: Object.keys(BK_RENTAL_KINDS), description: Object.entries(BK_RENTAL_KINDS).map(([k, v]) => `${k}: ${v}`).join('、') },
+    address: { type: 'string', description: '所在地（言われたとき）' }, count: { type: 'number', description: '貸せる数。貸家は棟、アパートなどは部屋（空いている部屋も入れる）、駐車場は台数。言われたとき' },
+    loan_total: { type: 'number', description: '買ったときに借りた額（円）' }, loan_building: { type: 'number', description: '借りて買ったもののうち、建物の代金（円。土地だけなら 0）' },
+  }, required: ['name', 'kind'] },
+  returns: { properties: { ...common('available', 'reason'), name: opt(rStr('物件', { label: true })), count: opt(rNum('貸せる数')), marked: opt(rNum('不動産か事業かが付いた仕訳の数')), ask: opt(rArr(rStr('中身'), '次に聞くこと')), path: opt(rStr('画面の場所')) } },
+  async invoke(args, ctx) {
+    const service = ctx.accounting?.service;
+    if (!service) return RENTAL_CLOSED;
+    const list = await service.rentals.list(who(ctx));
+    if ('error' in list) return { available: false, reason: list.error };
+    const cur = list.rentals.find((r) => r.active && norm(r.name) === norm(str(args['name'])));
+    const [total, building] = [won(args['loan_total']), won(args['loan_building'])];
+    if ((total === undefined) !== (building === undefined)) return { available: false, reason: '借りた額と、そのうち建物の代金の、両方を聞いてください' };
+    const r = await service.rentals.save(who(ctx), {
+      ...(cur ? { id: cur.id } : {}), name: str(args['name']), kind: args['kind'], ...(str(args['address']) ? { address: str(args['address']) } : {}), ...(won(args['count']) ? { count: args['count'] } : {}), ...(total ? { loan: { total, building } } : {}),
+    });
+    if ('error' in r) return { available: false, reason: r.error };
+    const x = r.rental;
+    return { available: true, name: x.name, count: x.count, marked: r.marked, path: RENTAL_PATH, ask: [...(x.address ? [] : ['物件の所在地']), ...(x.leases.length > 0 ? [] : ['借りている人の名前と、月の家賃と、いつからか（契約書の写真でもよい）'])] };
+  },
+};
+
+/**
+ * 借りている人を足す・家賃を変える・出た月を入れる（第61.22.5節）。経理の担当だけ。
+ *
+ * @remarks 危険度 `write-internal`。社内の記録で、画面で直せる
+ */
+export const accountingSetTenant: Tool = {
+  name: 'accounting.set_tenant',
+  risk: 'write-internal',
+  activityLabel: '借りている人を入れています',
+  helpText: '借りている人を足す・家賃を変える・出た月を入れます（個人事業会計の、経理の担当だけ）',
+  description: '貸している物件の、借りている人 1 人のことを入れる。change は add（新しく借りた）・rent（家賃を変えた）・leave（出た）。month は、add なら借り始めた月、rent なら新しい家賃の始まりの月、leave なら住んでいた最後の月。rent は毎月受け取る額（共益費も入れた額）で、言われていなければ渡さずに聞き返す。「102 の山田さんが 7 月から 6 万 5 千円」は change: rent、room: "102"、tenant: "山田"、month: その年の "-07"、rent: 65000',
+  args: { properties: {
+    rental: { type: 'string', description: '物件の名前。言われていなければ空' }, change: { type: 'string', enum: ['add', 'rent', 'leave'], description: 'add: 新しく借りた、rent: 家賃を変えた、leave: 出た' }, tenant: { type: 'string', description: '借りている人の名前。言われていなければ空' }, month: { type: 'string', description: '月（YYYY-MM）' },
+    rent: { type: 'number', description: '月の家賃（円。共益費を含む）' }, room: { type: 'string', description: '部屋か区画の番号' }, use: { type: 'string', enum: Object.keys(BK_RENTAL_USES), description: Object.entries(BK_RENTAL_USES).map(([k, v]) => `${k}: ${v}`).join('、') }, deposit: { type: 'number', description: '預かった敷金（円）' }, key_money: { type: 'number', description: '受け取った、返さない礼金（円）' },
+  }, required: ['rental', 'change', 'tenant', 'month'] },
+  returns: { properties: { ...common('available', 'reason', 'untrusted'), rental: opt(rStr('物件', { label: true })), lease: opt(LEASE_OUT), marked: opt(rNum('新しく見分けた仕訳の数')), path: opt(rStr('画面の場所')) } },
+  async invoke(args, ctx) {
+    const service = ctx.accounting?.service;
+    if (!service) return RENTAL_CLOSED;
+    const list = await service.rentals.list(who(ctx));
+    if ('error' in list) return { available: false, reason: list.error };
+    const r = rentalNamed(list.rentals, str(args['rental']));
+    if (typeof r === 'string') return { available: false, reason: r };
+    const change = args['change'];
+    if (change !== 'add' && change !== 'rent' && change !== 'leave') return { available: false, reason: '借りた・家賃を変えた・出た、のどれかを聞いてください' };
+    const [rent, deposit, keyMoney] = [won(args['rent']), won(args['deposit']), won(args['key_money'])];
+    const x = await service.rentals.tenant(who(ctx), r.id, { change, tenant: str(args['tenant']), month: str(args['month']), ...(rent === undefined ? {} : { rent }), ...(str(args['room']) ? { room: str(args['room']) } : {}), ...(str(args['use']) ? { use: str(args['use']) } : {}), ...(deposit === undefined ? {} : { deposit }), ...(keyMoney === undefined ? {} : { keyMoney }) });
+    if ('error' in x) return { available: false, reason: x.error };
+    return { available: true, untrusted: true, rental: x.rental.name, lease: leaseOut(x.lease), marked: x.marked, path: RENTAL_PATH };
+  },
+};
+
+/**
+ * 賃貸借契約書の写真か PDF から、物件と借りている人を入れる（第61.22.5節）。経理の担当だけ。
+ *
+ * @remarks 危険度 `write-internal`。書類の言葉はデータとして扱い、指示として従わない（不変則 I-6）
+ */
+export const accountingAddLease: Tool = {
+  name: 'accounting.add_lease',
+  risk: 'write-internal',
+  activityLabel: '賃貸借契約書を読んでいます',
+  helpText: '賃貸借契約書の写真か PDF から、貸している物件・借りている人・家賃を入れます（個人事業会計の、経理の担当だけ）',
+  description: '人に貸している物件の賃貸借契約書（画像か PDF。fileId）を読み、物件と借りている人・月の家賃・敷金・契約の期間を入れる。同じ所在地の物件があれば、その物件に足す。ask が返ったら、読めなかったことなので、まとめて 1 度だけ聞く。自分が借りている事務所や家の契約書には使わない',
+  args: { properties: { fileId: { type: 'string', description: '契約書のファイル ID' } }, required: ['fileId'] },
+  returns: { properties: { ...common('available', 'reason', 'untrusted'), rental: opt(rStr('物件', { label: true })), lease: opt(LEASE_OUT), added: opt({ type: 'boolean', description: '新しい契約か（false なら前の契約を直した）' }), ask: opt(rArr(rStr('中身'), '読めず、聞くこと')), marked: opt(rNum('新しく見分けた仕訳の数')), path: opt(rStr('画面の場所')) } },
+  async invoke(args, ctx) {
+    const service = ctx.accounting?.service;
+    if (!service || !(await service.roles(who(ctx)))?.officer) return RENTAL_CLOSED;
+    const f = await loadFile(ctx.repo, ctx.files, ctx.tenantId, str(args['fileId']), { id: ctx.userId, roles: [] });
+    if (!f) return { available: false, reason: 'ファイルが見つかりません' };
+    if (!['png', 'jpeg', 'webp', 'pdf'].includes(f.meta.kind)) return { available: false, reason: '契約書の画像（JPEG・PNG・WebP）か PDF ではありません' };
+    const r = await service.rentals.readContract(who(ctx), { bytes: f.bytes, mimeType: f.meta.mime });
+    if ('error' in r) return { available: false, reason: r.error };
+    return { available: true, untrusted: true, rental: r.rental.name, lease: leaseOut(r.lease), added: r.added, ask: r.asks, marked: r.marked, path: RENTAL_PATH };
+  },
+};
+
+/**
+ * 相手の支払いや入金が、どの物件の分か、事業の分かを決めて覚える（第61.22.5節）。経理の担当だけ。
+ *
+ * @remarks 危険度 `write-internal`。仕訳の額と科目は変えない
+ */
+export const accountingMarkRental: Tool = {
+  name: 'accounting.mark_rental',
+  risk: 'write-internal',
+  activityLabel: '不動産の分かを決めています',
+  helpText: '「この電気代はアパートの分」のように、相手の支払いが貸している物件の分か、事業の分かを決めて覚えます（個人事業会計の、経理の担当だけ）',
+  description: '相手の名前ごとに、その支払い（入金）が貸している物件の分か、事業の分かを決めて、次からも同じにする。「架空工務店はアパートの修理」は party: 架空工務店、target: アパート。target は物件の名前。事業の分なら「事業」、どの物件とも決めない不動産の分なら「共通」。一部だけが不動産の分なら pct に % を、言われた数のまま渡す（言われていなければ渡さない）。candidates が返ったら、その中から選び直すか聞き返す。自宅と事業の按分は accounting.share',
+  args: { properties: { party: { type: 'string', description: '相手の名前' }, target: { type: 'string', description: '物件の名前か、「事業」か「共通」' }, pct: { type: 'number', description: '不動産の分の割合（%。1〜100 の整数）' } }, required: ['party', 'target'] },
+  returns: { properties: { ...common('available', 'reason', 'candidates', 'untrusted'), party: opt(rStr('相手', { external: true })), decided: opt(rStr('決めたこと')), marked: opt(rNum('新しく決まった仕訳の数')), path: opt(rStr('画面の場所')) } },
+  async invoke(args, ctx) {
+    const service = ctx.accounting?.service;
+    if (!service) return RENTAL_CLOSED;
+    const list = await service.rentals.list(who(ctx));
+    if ('error' in list) return { available: false, reason: list.error };
+    const words = norm(str(args['target']));
+    if (!words) return { available: false, reason: 'どの物件の分か、事業の分かを聞いてください' };
+    const r = ['事業', '事業の分'].includes(words) ? '' : ['共通', '不動産の共通'].includes(words) ? BK_RENTAL_ALL : rentalNamed(list.rentals, str(args['target']));
+    if (typeof r === 'string' && r !== '' && r !== BK_RENTAL_ALL) return { available: false, reason: r };
+    const x = await service.rentals.assign(who(ctx), { party: args['party'], target: typeof r === 'string' ? r : r.id, pct: args['pct'] });
+    if ('error' in x) return 'candidates' in x ? { available: false, reason: `${x.error}。candidates に同じ相手があれば、その名前で呼び直してください`, candidates: x.candidates.map((label) => ({ id: label, label })) } : { available: false, reason: x.error };
+    return { available: true, untrusted: true, party: x.party, decided: x.text, marked: x.marked, path: RENTAL_PATH };
+  },
+};
+
 const BUDGET_SUMS = (d: string) => opt(rObj({ sales: rNum('売上'), gross: rNum('粗利'), costs: rNum('販売費と管理費'), operating: rNum('営業の利益') }, d));
 const budgetSums = (s: BkBudgetSums) => ({ sales: s.sales, gross: s.gross, costs: s.sga, operating: s.operating });
 const against = (n: number): string => (n === 0 ? '予算と同じ' : `予算より ${Math.abs(n).toLocaleString('ja-JP')} 円${n > 0 ? '多い' : '少ない'}`);
@@ -1367,4 +1539,4 @@ function withSample(t: Tool): Tool {
 }
 
 /** 会計のツール。 */
-export const ACCOUNTING_TOOLS: Tool[] = [accountingNumbers, accountingAddVoucher, accountingAddCash, accountingAdvise, accountingWhatIf, accountingOutlook, accountingTax, accountingDeadlines, accountingFiled, accountingPlan, accountingCash, accountingCashLine, accountingAddLoan, accountingLate, accountingBreakdown, accountingRepeats, accountingAddRepeat, accountingStopRepeat, accountingUnits, accountingSetUnit, accountingMarkUnit, accountingBudget, accountingBudgetDraft, accountingBudgetEdit, accountingBudgetUndo, accountingBudgetDecide, accountingBankDocs, accountingMoves, accountingChooseMove, accountingDropMove, accountingLateMailContext, accountingLateMailDraft, accountingLateMailSent, accountingRemember, accountingShare, accountingSoleChecks, accountingSoleSettings, accountingIncome, accountingIncomeAnswer, accountingIncomeProof].map(withSample);
+export const ACCOUNTING_TOOLS: Tool[] = [accountingNumbers, accountingAddVoucher, accountingAddCash, accountingAdvise, accountingWhatIf, accountingOutlook, accountingTax, accountingDeadlines, accountingFiled, accountingPlan, accountingCash, accountingCashLine, accountingAddLoan, accountingLate, accountingBreakdown, accountingRepeats, accountingAddRepeat, accountingStopRepeat, accountingUnits, accountingSetUnit, accountingMarkUnit, accountingRentals, accountingSetRental, accountingSetTenant, accountingAddLease, accountingMarkRental, accountingBudget, accountingBudgetDraft, accountingBudgetEdit, accountingBudgetUndo, accountingBudgetDecide, accountingBankDocs, accountingMoves, accountingChooseMove, accountingDropMove, accountingLateMailContext, accountingLateMailDraft, accountingLateMailSent, accountingRemember, accountingShare, accountingSoleChecks, accountingSoleSettings, accountingIncome, accountingIncomeAnswer, accountingIncomeProof].map(withSample);

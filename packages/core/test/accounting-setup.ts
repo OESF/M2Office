@@ -20,10 +20,10 @@ export const invoice = (id: string, over: Partial<StoredDoc> = {}): StoredDoc =>
   items: [], taxLines: [{ rate: 10, base: 100_000, tax: 10_000 }], subtotal: 100_000, total: 110_000, deliveryIds: [], invoiceId: null, createdAt: '2026-11-10T00:00:00Z', updatedAt: '2026-11-10T00:00:00Z', ...over,
 } as unknown as StoredDoc);
 
-export function setup(o: { guess?: (text: string) => Guess; start?: string | null; settings?: Partial<TenantSettings['accounting']>; ai?: boolean; store?: AccountingStore; tenant?: string; hr?: boolean } = {}) {
+export function setup(o: { guess?: (text: string) => Guess; start?: string | null; settings?: Partial<TenantSettings['accounting']>; ai?: boolean; store?: AccountingStore; tenant?: string; hr?: boolean; form?: TenantSettings['company']['businessForm']; /** どの物件の分か（`business`・`R1`・`common`、借りている人なら `T1`。相手の名前から） */ rental?: (party: string) => string | null } = {}) {
   let clock = NOW;
   let settings: TenantSettings = {
-    ...DEFAULT_TENANT_SETTINGS, hr: { ...DEFAULT_TENANT_SETTINGS.hr, enabled: o.hr === true }, company: { ...DEFAULT_TENANT_SETTINGS.company, fiscalYearStartMonth: 4 },
+    ...DEFAULT_TENANT_SETTINGS, hr: { ...DEFAULT_TENANT_SETTINGS.hr, enabled: o.hr === true }, company: { ...DEFAULT_TENANT_SETTINGS.company, fiscalYearStartMonth: 4, ...(o.form ? { businessForm: o.form } : {}) },
     accounting: { ...DEFAULT_TENANT_SETTINGS.accounting, enabled: true, officerUserIds: ['acc'], viewerUserIds: ['ceo'], startMonth: o.start === undefined ? '2026-11' : o.start, taxpayer: 'taxable', taxRule: 'general', taxMethod: 'included', ...o.settings },
   };
   const users = ['acc', 'ceo', 'boss', 'staff', 'hr'].map((id) => ({ id, email: `${id}@alpha.example.jp`, displayName: id, roles: id === 'boss' ? ['admin'] : ['member'], status: 'active' }));
@@ -45,6 +45,10 @@ export function setup(o: { guess?: (text: string) => Guess; start?: string | nul
   const complete = async (r: unknown) => {
     const text = (r as { messages: { content: string }[] }).messages[0]!.content;
     prompts.push(text);
+    if (text.includes('貸している物件: ')) {
+      const rows = text.split('\n').filter((l) => l.startsWith('{"n"')).map((l) => JSON.parse(l) as { n: number; party: string });
+      return { text: JSON.stringify({ rows: rows.map((x) => { const said = o.rental?.(x.party) ?? null; const t = said?.startsWith('T') && !text.includes('借りている人: ') ? 'business' : said; return { n: x.n, ...(t?.startsWith('T') ? { target: null, tenant: t } : { target: t }), why: '見本' }; }) }), tokensUsed: 1 };
+    }
     if (text.includes('経理の担当です')) {
       const rows = text.split('\n').filter((l) => l.startsWith('{"n"')).map((l) => JSON.parse(l) as { n: number; text: string });
       return { text: JSON.stringify({ rows: rows.map((x) => ({ n: x.n, ...(o.guess?.(x.text) ?? { account: null }) })) }), tokensUsed: 1 };

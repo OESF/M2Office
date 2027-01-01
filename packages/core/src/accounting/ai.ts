@@ -81,6 +81,19 @@ export function soleHints(accounts: BkAccount[]): string[] {
     `- 事業主のお金を事業の口座に入れたもの・事業主の個人の口座への利息など、事業の売上でない入金は ${loan.id}（${loan.name}）にしてください。tax は none`,
     '- 自宅の家賃・電気・ガス・水道・携帯電話・インターネット・自家用車のガソリンなど、暮らしと事業の両方に使うものは、全額をその経費の科目にしてください（事業でない分は、月の締めで按分して分けます）',
     '- 個人の支払いかどうかで迷うときは、account を null にしてください',
+    ...rentalHints(accounts),
+  ];
+}
+
+/** 不動産を貸している人の帳簿（家賃の科目がある）のときに、AI に添える決まり（第61.22.5節）。 */
+function rentalHints(accounts: BkAccount[]): string[] {
+  const of = (id: string) => accounts.find((a) => (a.kin ?? a.id) === id && a.active);
+  const [rent, key, other, held] = ['rental-income', 'rental-key-money', 'rental-other', 'deposit-held'].map(of);
+  if (!rent || !key || !other || !held) return [];
+  return [
+    `- この人は不動産も貸しています。借りている人か管理会社からの家賃・共益費・駐車場代の入金は ${rent.id}（${rent.name}）、返さない礼金・権利金・更新料は ${key.id}（${key.name}）、電気代や水道代などを別に受け取ったものは ${other.id}（${other.name}）にしてください`,
+    `- 預かって後で返す敷金・保証金の入金と、それを返した出金は ${held.id}（${held.name}）にしてください。tax は none`,
+    '- 貸している物件の固定資産税・火災保険・修繕・管理の手数料・ローンの利息も、事業の経費と同じ科目にしてください（事業の分とは、後でプログラムが分けます）',
   ];
 }
 /** 決算のときだけ使う科目（標準の一覧の ID）。日々の明細には選ばせない。 */

@@ -5,6 +5,7 @@
 import { useEffect, useState } from 'react';
 import { BK_DECIDED_LABELS, BK_LIMITS, BK_SECTIONS, BK_SECTION_LABELS, BK_SOURCE_LABELS, bkEntryNumber, type BkAccount, type BkEntry, type BkLine, type BkTaxDefault } from '@m2office/shared';
 import { api, describeError, type AccountingEntryDetail } from './api.js';
+import { EntryRental } from './AccountingRentals.js';
 import { EntryUnit } from './AccountingUnits.js';
 import { ExpenseNoteText, shortDay, yen, type ExpenseNote } from './ExpenseForm.js';
 
@@ -121,6 +122,7 @@ export function EntryDetail({ id, accounts, onChanged }: { id: string; accounts:
         </form>
       )}
       {!unsure && link}
+      {d.rental && <EntryRental key={`${d.rental.text}|${d.rental.by}`} d={d} onSaved={(text) => { setNote({ kind: 'ok', text }); void load(); onChanged(); }} />}
       {d.units && <EntryUnit key={`${d.units.text}|${d.units.by}`} d={d} accounts={accounts} onSaved={(text) => { setNote({ kind: 'ok', text }); void load(); onChanged(); }} />}
       <details className="exp-history"><summary>操作の記録</summary><ul>{d.events.map((e, n) => <li key={n}>{new Date(e.at).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo', dateStyle: 'short', timeStyle: 'short' })} {e.by} {e.label}</li>)}</ul></details>
     </div>

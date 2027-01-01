@@ -9,7 +9,7 @@ import JSZip from 'jszip';
 import { PDFDocument, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
 import {
   ACCOUNTING_BETA_MARK, ACCOUNTING_BETA_NOTE, BK_ACTION_LABELS, BK_DECIDED_LABELS, BK_DEP_LABELS, BK_LIMITS, BK_SECTION_LABELS, BK_SOURCE_LABELS, bkEntryNumber, bkIsBalance, bkIsDebit,
-  type BkAccount, type BkAsset, type BkBudget, type BkMove, type BkUnit, type BkUnitMark, type BkUnitResult, type BkUnitRule, type BkBankAccount, type BkBankRow, type BkBreakdown, type BkOpeningPart, type BkPartyName, type BkRepeat, type BkClosingAnswers, type BkClosingView, type BkCorpAnswers, type BkCtAnswers, type BkFiler, type BkEntry, type BkExportFormat, type BkLine, type BkLoan, type BkMonthResult, type BkOutlookSaved, type BkDeadlineSaved, type BkTaxRecord, type BkPeriod, type BkRule, type BkStatementLine, type BkStatements, type BkTrial, type BkVoucher,
+  type BkAccount, type BkAsset, type BkBudget, type BkMove, type BkUnit, type BkRental, type BkRentalMark, type BkRentalRule, type BkUnitMark, type BkUnitResult, type BkUnitRule, type BkBankAccount, type BkBankRow, type BkBreakdown, type BkOpeningPart, type BkPartyName, type BkRepeat, type BkClosingAnswers, type BkClosingView, type BkCorpAnswers, type BkCtAnswers, type BkFiler, type BkEntry, type BkExportFormat, type BkLine, type BkLoan, type BkMonthResult, type BkOutlookSaved, type BkDeadlineSaved, type BkTaxRecord, type BkPeriod, type BkRule, type BkStatementLine, type BkStatements, type BkTrial, type BkVoucher,
 } from '@m2office/shared';
 import { encodeShiftJis } from '../expenses/export.js';
 import { renderDocx } from '../files/docx.js';
@@ -65,7 +65,7 @@ export interface ExportInput {
   loans?: { loan: BkLoan; file: Uint8Array | null }[];
   cash?: Record<string, unknown>;
   /** 毎月の仕訳・相手の名前のまとめ・始めの残高の内訳（第58.31.7節・第58.31.8節） */
-  more?: { repeats: BkRepeat[]; names: BkPartyName[]; openingParts: BkOpeningPart[]; units: BkUnit[]; unitMarks: BkUnitMark[]; unitRules: BkUnitRule[]; budgets: BkBudget[]; moves: BkMove[] };
+  more?: { repeats: BkRepeat[]; names: BkPartyName[]; openingParts: BkOpeningPart[]; rentals: BkRental[]; rentalMarks: BkRentalMark[]; rentalRules: BkRentalRule[]; units: BkUnit[]; unitMarks: BkUnitMark[]; unitRules: BkUnitRule[]; budgets: BkBudget[]; moves: BkMove[] };
   returns?: { consumption: { to: string; answers: Partial<BkCtAnswers> }[]; corporate: { to: string; answers: Partial<BkCorpAnswers> }[] };
   now: Date;
 }
@@ -499,6 +499,7 @@ export async function buildExport(i: ExportInput): Promise<Out | { error: string
   zip.file('年度の見込み.json', JSON.stringify(i.outlooks ?? [], null, 2));
   zip.file('お金の予定.json', JSON.stringify(i.cash ?? {}, null, 2));
   if (i.more) { zip.file('毎月の仕訳.json', JSON.stringify(i.more.repeats, null, 2)); zip.file('相手の名前のまとめ.json', JSON.stringify(i.more.names, null, 2)); zip.file('始めの残高の内訳.json', JSON.stringify(i.more.openingParts, null, 2));
+    if (i.more.rentals.length > 0) zip.file('不動産.json', JSON.stringify({ rentals: i.more.rentals, rules: i.more.rentalRules, marks: i.more.rentalMarks }, null, 2));
     zip.file('部門.json', JSON.stringify({ units: i.more.units, rules: i.more.unitRules, marks: i.more.unitMarks }, null, 2)); zip.file('予算.json', JSON.stringify(i.more.budgets, null, 2)); zip.file('選んだ打ち手.json', JSON.stringify(i.more.moves, null, 2)); }
   for (const [n, { loan, file }] of (i.loans ?? []).entries()) {
     const head = `借入/${String(n + 1).padStart(2, '0')}_${loan.lender.replace(/[\\/:*?"<>|\s]/g, '_')}`;

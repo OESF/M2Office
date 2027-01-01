@@ -5,6 +5,8 @@
  * 収支内訳書（一般用）は NTA0K0A11001〜2）の番号と名前に合わせる。**額は決まった計算だけが作り、推論に計算させない。**
  */
 
+import type { BkPropertyStatement } from './accounting-rental.js';
+
 /** 青色申告か白色申告か（第61.20節 Q-614）。帳簿はどちらも複式で付け、出す書類だけが違う。 */
 export type BkFiling = 'blue' | 'white';
 
@@ -54,10 +56,14 @@ export interface BkSoleAnswers {
   goodBooks: boolean;
   /** 本年中における特殊事情 */
   notes: string;
+  /** 不動産（第61.22.5節）: 事業としての規模で貸しているか。`auto` は物件の数から決める */
+  rentalScale: 'auto' | 'business' | 'small';
+  /** 不動産だけの人か。`auto` は、帳簿に事業の売上があるかで決める */
+  rentalOnly: 'auto' | 'only' | 'both';
 }
 
 /** 決算書への答えの既定。 */
-export const DEFAULT_SOLE_ANSWERS: BkSoleAnswers = { etax: true, goodBooks: false, notes: '' };
+export const DEFAULT_SOLE_ANSWERS: BkSoleAnswers = { etax: true, goodBooks: false, notes: '', rentalScale: 'auto', rentalOnly: 'auto' };
 
 /** 決算書の 1 つの欄。 */
 export interface BkSoleField {
@@ -105,11 +111,15 @@ export interface BkSoleStatementView {
   left: string[];
   answers: BkSoleAnswers;
   /** 青色申告特別控除の額（円）と、その理由 */
-  deduction: { amount: number; why: string };
+  deduction: { amount: number; /** 枠（65・55・10 万円） */ max: number; why: string };
   /** 所得金額（青色は ㊺、白色は ㉑） */
   income: number;
   pages: BkSolePage[];
   notes: string[];
+  /** 事業の決算書があるか。不動産だけの人は `false` で、`pages` は空 */
+  business: boolean;
+  /** 不動産用の決算書（第61.22.5節）。貸している物件が無ければ `null` */
+  property: BkPropertyStatement | null;
 }
 
 /** 按分が要りそうな支払い（第61.7節）。AI が事業主に根拠を 1 度だけ聞く。 */

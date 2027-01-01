@@ -5,6 +5,8 @@
  * 様式の行より多いものは、同じ様式の次のページに続ける（`*一覧` で、ページごとに 1 件を渡す）。
  */
 
+import { BLUE_PROPERTY_FORM, WHITE_PROPERTY_FORM } from './property-xtx.js';
+
 /** 手続（令和 8 年分）。 */
 export const INCOME_PROCEDURE = { procedure: 'RKO0010', version: '26.0.0', name: '所得税及び復興特別所得税申告' } as const;
 
@@ -19,8 +21,8 @@ const FIRST = `KOA020-1(
     ABA00050(ABA00060(ABA00080=@NOZEISHA_ZIP ABA00090=@NOZEISHA_ADR) ABA00100(ABA00110=h:nextYear ABA00120=@ICHIGATSUIPPI_ADR) ABA00125=@NOZEISHA_BANGO ABA00130=@NOZEISHA_NM_KN ABA00140=@NOZEISHA_NM
       ABA00160=@SHOKUGYO ABA00170=@NOZEISHA_YAGO ABA00200=@BIRTHDAY ABA00220=@NOZEISHA_TEL ABA00230(ABA00240=h:blue ABA00253=h:loss)))
   ABB00000(
-    ABB00010(ABB00020(ABB00025=h:books ABB00030=b:ア ABB00040=b:イ) ABB00050=b:ウ ABB00070=b:エ ABB00075=h:adjusted ABB00080=b:オ ABB00090(ABB00100=b:カ ABB00105=b:キ ABB00110=b:ク) ABB00120(ABB00130=b:ケ ABB00180=b:コ) ABB00230=b:サ)
-    ABB00270(ABB00280(ABB00300=b:1) ABB00370=b:6 ABB01050(ABB01060=b:7 ABB01130=b:10) ABB00410=b:12)
+    ABB00010(ABB00020(ABB00025=h:books ABB00030=b:ア ABB00040=b:イ) ABB00046=h:rentBooks ABB00050=b:ウ ABB00070=b:エ ABB00075=h:adjusted ABB00080=b:オ ABB00090(ABB00100=b:カ ABB00105=b:キ ABB00110=b:ク) ABB00120(ABB00130=b:ケ ABB00180=b:コ) ABB00230=b:サ)
+    ABB00270(ABB00280(ABB00300=b:1) ABB00340=b:3 ABB00370=b:6 ABB01050(ABB01060=b:7 ABB01130=b:10) ABB00410=b:12)
     ABB00420(ABB00435=h:self ABB00440=b:28 ABB00450=b:13 ABB00460=b:14 ABB00470=b:15 ABB00480=b:16 ABB00490=b:29 ABB00495=h:single ABB00500=b:17 ABB00510=b:19 ABB00515=h:spouseSpecial ABB00520=b:21 ABB00540=b:23
       ABB00542(ABB00546=h:specificCount ABB00548=b:24) ABB00550=b:25 ABB00555=b:26 ABB00560=b:30)
     ABB00570(ABB00580=b:31 ABB00590=b:32 ABB00647=h:yearEnd ABB00650=b:35 ABB00660=b:36 ABB00670=b:42 ABB01010=b:44 ABB01020=b:45 ABB01030=b:46 ABB00710=b:49 ABB00720=b:50 ABB00730=b:51 ABB00740(ABB00750=b:52 ABB00760=b:53))
@@ -41,7 +43,7 @@ const SECOND = `KOA020-2*second(
   ABY00000(ABY00010(ABY00020=.spouse ABY00030=.spouseNumber ABY00040=.spouseBirth ABY00050(ABY00060=.spouseDisabled ABY00070=.spouseSpecial) ABY00110(ABY00120=.spouseSame ABY00130=.spouseApart))
     ABY00150*.relatives(ABY00160=.name ABY00170=.number ABY00180=.relation ABY00190=.birth ABY00200(ABY00210=.disabled ABY00220=.special) ABY00253=.specific ABY00260(ABY00270=.under16 ABY00280=.apart)))
   ABI00000(ABI00010=.resident ABI00020*.aparts(ABI00030=.name ABI00040=.address) ABI00080(ABI00230(ABI00240=.furusato ABI00250=.relief) ABI00260(ABI00270=.prefecture ABI00280=.city))
-    ABI00110(ABI00190*.moves(ABI00200=.kind ABI00210=.on ABI00220=.office))))`;
+    ABI00110(ABI00150=.rentBefore ABI00170=.rentDeduction ABI00190*.moves(ABI00200=.kind ABI00210=.on ABI00220=.office))))`;
 
 /** 申告書の第四表（一）と（二）。赤字の年と、繰り越した赤字で所得が残らない年だけに書く。事業のほかの赤字の欄は使わない。 */
 const FOURTH = `KOA020-4*fourth(
@@ -106,7 +108,7 @@ export const BLUE_FORM = `KOA210/12.0(
     AMF01070(AMF01170(AMF01200(AMF01210=.salary AMF01220=.bonus AMF01230=.wages) AMF01240=.wageTax) AMF01250(AMF01270(AMF01280=.salary AMF01290=.bonus AMF01300=.wages) AMF01310=.wageTax))
     AMF01320(AMF01330*.family(AMF01340=.name AMF01350=.relation AMF01360=.age AMF01370=.months AMF01380(AMF01410=.total)) AMF01421(AMF01422=.familyRest AMF01423=.familyRestMonths AMF01424(AMF01427=.familyRestTotal)) AMF01430(AMF01440=.familyMonths AMF01450(AMF01480=.familyTotal)))
     AMF02120*.rents(AMF02130(AMF02140=.address AMF02150=.name) AMF02160=.item AMF02170(AMF02200=.rent) AMF02210=.necessary)
-    AMF01500(AMF01520=.before AMF01530(AMF01550=.deduction65) AMF01560(AMF01580=.deduction10)))
+    AMF01500(AMF01510=.rentBefore AMF01520=.before AMF01530(AMF01540=.rent65 AMF01550=.deduction65) AMF01560(AMF01570=.rent10 AMF01580=.deduction10)))
   KOA210-3*blue3(AMK00000=@NENBUN AML00000(AML00010=@NOZEISHA_NM_KN AML00020=@NOZEISHA_NM)
     AMF02220(AMF02230*.salesTo(AMF02240=.name AMF02250=.address AMF02260(AMF02270=.number) AMF02290=.amount) AMF02300=.salesOther AMF02310=.salesTotal)
     AMF02320(AMF02330*.buyFrom(AMF02340=.name AMF02350=.address AMF02360(AMF02370=.number) AMF02390=.amount) AMF02400=.buyOther AMF02410=.buyTotal)
@@ -174,5 +176,9 @@ export const PRIOR_STATEMENT = [BLUE_FORM, WHITE_FORM].join('\n');
  */
 export const PRIOR_OLDEST: Record<string, number> = { KOA020: 22, KOA210: 11, KOA110: 12, KOB130: 20, KOB200: 16, KOB920: 8, KOB930: 9, KOE040: 3, KOE070: 5, KOE080: 3 };
 
-/** 所得税の申告に入れる様式を、手続で決まった順に並べる。値の無い様式は書かれない。 */
-export const incomeForms = (blue: boolean): string => [APPLICATION, blue ? BLUE_FORM : WHITE_FORM, HOUSING, PARTY, MEDICAL, SELF_MEDICATION, NPO, PUBLIC, INSURANCE, GIFTS, LOANS].join('\n');
+/**
+ * 所得税の申告に入れる様式を、手続で決まった順に並べる。値の無い様式は書かれない。
+ *
+ * @param has 事業の決算書と、不動産用の決算書があるか（会社の情報を指す欄だけでも様式が書かれるので、無いものは並べない）
+ */
+export const incomeForms = (blue: boolean, has: { business: boolean; property: boolean }): string => [APPLICATION, ...(has.business ? [blue ? BLUE_FORM : WHITE_FORM] : []), ...(has.property ? [blue ? BLUE_PROPERTY_FORM : WHITE_PROPERTY_FORM] : []), HOUSING, PARTY, MEDICAL, SELF_MEDICATION, NPO, PUBLIC, INSURANCE, GIFTS, LOANS].join('\n');

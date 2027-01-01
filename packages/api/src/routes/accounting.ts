@@ -212,6 +212,22 @@ export function accountingRoute(deps: AppDeps) {
   app.delete('/unit-rules', async (c) => send(c, await service.units.forget(who(c), (c.req.query('key') ?? '').slice(0, 160))));
   app.put('/entries/:id/unit', async (c) => send(c, ID.test(c.req.param('id')) ? await service.units.mark(who(c), c.req.param('id'), await body(c)) : { error: '仕訳が見つかりません' }));
 
+  // ---- 貸している物件（個人事業会計だけ。第61.22.5節）。担当だけ ----------------------------------------------
+
+  app.get('/rentals', async (c) => send(c, await service.rentals.view(who(c), c.req.query('year'))));
+  app.post('/rentals', async (c) => { const { id: _id, ...input } = await body(c); return send(c, await service.rentals.save(who(c), input), 201); });
+  app.put('/rentals/:id', async (c) => send(c, ID.test(c.req.param('id')) ? await service.rentals.save(who(c), { ...(await body(c)), id: c.req.param('id') }) : { error: '物件が見つかりません' }));
+  app.delete('/rentals/:id', async (c) => send(c, ID.test(c.req.param('id')) ? await service.rentals.remove(who(c), c.req.param('id')) : { error: '物件が見つかりません' }));
+  /** 賃貸借契約書の画像か PDF をそのまま送る。読んで、物件と借りている人を入れる。書類は残さない。 */
+  app.post('/rentals/contract', fileLimit(BK_LIMITS.voucherBytes), async (c) => {
+    const bytes = await bytesOf(c);
+    const kind = receiptKind(bytes);
+    if (!kind) return c.json({ error: '画像（JPEG・PNG・WebP）か PDF を選んでください' }, 415);
+    return send(c, await service.rentals.readContract(who(c), { bytes, mimeType: kind === 'pdf' ? 'application/pdf' : `image/${kind}` }), 201);
+  });
+  app.delete('/rental-rules', async (c) => send(c, await service.rentals.forget(who(c), (c.req.query('key') ?? '').slice(0, 160))));
+  app.put('/entries/:id/rental', async (c) => send(c, ID.test(c.req.param('id')) ? await service.rentals.mark(who(c), c.req.param('id'), await body(c)) : { error: '仕訳が見つかりません' }));
+
   app.get('/budget', async (c) => send(c, await service.budget.show(who(c), c.req.query('year'), c.req.query('version'))));
   app.post('/budget/draft', async (c) => send(c, await service.budget.draft(who(c), (await body(c))['year'])));
   app.delete('/budget/draft', async (c) => send(c, await service.budget.drop(who(c), c.req.query('year'))));

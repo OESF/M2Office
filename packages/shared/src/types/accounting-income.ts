@@ -16,7 +16,6 @@ export type BkIncomeFormat = keyof typeof BK_INCOME_FORMATS;
 
 /** まだ計算できないこと（第61.11節）。1 つでもあれば、申告書を作らず、早く伝える。 */
 export const BK_INCOME_SPECIALS = {
-  property: '家賃や駐車場の収入がある（不動産所得）',
   stocks: '株・投資信託・FX・配当で、申告するものがある',
   sale: '土地・建物・金などを売った',
   lump: '退職金か、保険の満期金などの一時金を受け取った',
@@ -343,6 +342,11 @@ export interface BkIncomeBooks {
   /** 専従者給与（控除）の合計と、青色申告特別控除 */
   family: number;
   blueDeduction: number;
+  /**
+   * 貸している物件の分（第61.22.5節）。無ければ書かない。`income` は申告書に書く所得（赤字は、ほかの所得から引けない分を除いた後）、`deduction` は不動産から引いた青色申告特別控除、
+   * `special` は土地を買ったローンの利息で赤字を減らしたときの、減らす前の所得（減らしていなければ 0）、`only` は事業が無く不動産だけか
+   */
+  property?: { sales: number; income: number; deduction: number; special: number; only: boolean };
   /** 報酬から引かれた源泉所得税の、相手ごとの合計 */
   withheld: { party: string; received: number; withheld: number }[];
   /** 会計の設定にある、家族の従業員 */

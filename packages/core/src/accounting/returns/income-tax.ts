@@ -6,7 +6,7 @@
  * - 画面から入れられない所得と控除（不動産・配当・一時・雑損・配当控除など）も、`extras` で受け取れる。公式の記入例と 1 円まで合わせるため
  */
 
-import { BK_INCOME_CREDITS, BK_INCOME_LIFE, BK_INCOME_QUAKE, bkMedicalTotals, bkPolicyTotals, type BkIncomeAnswers, type BkIncomeCredit, type BkIncomeLoss, type BkIncomeRelative, type YeaPerson, type YeaResult } from '@m2office/shared';
+import { BK_INCOME_CREDITS, BK_INCOME_LIFE, BK_INCOME_QUAKE, bkMedicalTotals, bkPolicyTotals, type BkIncomeAnswers, type BkIncomeBooks, type BkIncomeCredit, type BkIncomeLoss, type BkIncomeRelative, type YeaPerson, type YeaResult } from '@m2office/shared';
 import { ageAtLeast, employmentIncome, familyOf, personalDeductions, type DeductionFacts, type RelativeKind } from '../../hr/personal-deductions.js';
 import type { IncomeTaxRules } from '../law/income-tax-2026.js';
 import { deductedGifts, giftChoices, giftCredits, giftTotal, type CreditLines, type GiftWays } from './income-gifts.js';
@@ -21,7 +21,7 @@ export interface IncomeTaxInput {
   law: IncomeTaxRules;
   answers: BkIncomeAnswers;
   /** 事業の収入（㋐）・所得（①）・専従者給与（控除）の合計・青色申告特別控除 */
-  business: { sales: number; income: number; family: number; blueDeduction: number };
+  business: { sales: number; income: number; family: number; blueDeduction: number; /** 貸している物件の収入（ウ）と所得（③） */ property?: BkIncomeBooks['property'] };
   /** 報酬から引かれた源泉所得税の合計 */
   withheld: number;
   /** 前の 3 年から繰り越した青色申告の赤字と、今年が青色申告か（省けば青色） */
@@ -103,6 +103,7 @@ export function calcIncomeTax(i: IncomeTaxInput): IncomeTaxResult {
   const { law, answers: a, business } = i;
   const r = law.personal;
   const x = i.extras ?? {};
+  const rent = business.property;
   const boxes: IncomeBoxes = { ...x };
   const how: Record<string, string> = {};
   const put = (no: string, n: number, why = '') => { boxes[no] = n; if (why) how[no] = why; };
@@ -111,8 +112,14 @@ export function calcIncomeTax(i: IncomeTaxInput): IncomeTaxResult {
   const [pay, received] = [sum(salary.map((s) => s.pay)), sum(pension.map((s) => s.pay))];
 
   // ---- 収入と所得 ----
-  put('ア', business.sales, '決算書の収入');
-  put('1', business.income, '決算書の所得金額');
+  if (!rent?.only) {
+    put('ア', business.sales, '決算書の収入');
+    put('1', business.income, '決算書の所得金額');
+  }
+  if (rent) {
+    put('ウ', rent.sales, '不動産の決算書の収入');
+    put('3', rent.income, rent.special !== 0 ? `不動産の赤字 ${yen(-rent.special)}から、土地を買ったローンの利息を除いた額` : '不動産の決算書の所得金額');
+  }
   if (pay > 0) put('オ', pay, '源泉徴収票の支払金額の合計');
   if (received > 0) put('カ', received, '源泉徴収票の支払金額の合計');
 
@@ -129,7 +136,7 @@ export function calcIncomeTax(i: IncomeTaxInput): IncomeTaxResult {
   const gross = employmentIncome(r, pay);
   const ia = r.incomeAdjustment;
   const first = pay > ia.payOver && (family.under23 || family.specialDisabled) ? Math.min(ia.max, Math.ceil((Math.min(pay, ia.payCap) - ia.payOver) * ia.rate)) : 0;
-  const others = sum(['2', '3', '4', '5', '8', '9', '11'].map((k) => x[k] ?? 0));
+  const others = sum(['2', '3', '4', '5', '8', '9', '11'].map((k) => boxes[k] ?? 0));
   const annuity = pensionIncome(law, received, ageAtLeast(a.birthDate, law.year, 65), business.income + others + gross - first);
   const second = bothAdjustment(law, gross, annuity);
   if (pay > 0) put('6', Math.max(0, gross - first - second), `給与の年収 ${yen(pay)}から、給与所得控除${first + second > 0 ? `と所得金額調整控除 ${yen(first + second)}` : ''}を引いた額`);

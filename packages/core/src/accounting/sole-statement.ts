@@ -37,10 +37,15 @@ export interface SoleStatementInput {
   family: BkFamilyDeclared[];
   /** 預金の科目（口座の明細をつないだ科目） */
   banks: ReadonlySet<string>;
+  /**
+   * 不動産もある人の、不動産の分（第61.22.5節）。控除の枠を分け合い、貸借対照表は両方を合わせて書く。
+   * `before` は控除前の所得、`excluded` は経費にならず事業主貸に移した額
+   */
+  property?: { before: number; excluded: number } | null;
 }
 
 /** 欄に割り当てる科目（標準の科目の ID と、会社の名前の科目を見分ける言葉）。 */
-interface Slot { no: string; label: string; ids: string[]; name?: RegExp }
+export interface Slot { no: string; label: string; ids: string[]; name?: RegExp }
 
 /** 青色申告決算書 1 ページの経費 ⑧〜㉔（㉕〜㉚ は空いた欄、㉛ は雑費）。 */
 const BLUE_COSTS: Slot[] = [
@@ -124,12 +129,14 @@ export const SOLE_FORMS = {
   white: { title: '収支内訳書（一般用）', ids: ['NTA0K0A110010120', 'NTA0K0A110020120'] },
 } as const;
 
-const kin = (a: BkAccount): string => a.kin ?? a.id;
-const roleOf = (a: BkAccount, r: string): boolean => a.role === r || kin(a) === r;
+/** 標準の科目の ID（会社が足した科目は、もとにした科目か自分の ID）。 */
+export const kin = (a: BkAccount): string => a.kin ?? a.id;
+/** 科目が、その役か。 */
+export const roleOf = (a: BkAccount, r: string): boolean => a.role === r || kin(a) === r;
 const ym = (d: string) => `${Number(d.slice(0, 4))} 年 ${Number(d.slice(5, 7))} 月`;
 
 /** 科目を欄に割り当てる。標準の科目は ID で、会社が足した科目は名前で。どの欄にも入らなければ `null`。 */
-function slotOf(a: BkAccount, slots: Slot[]): Slot | null {
+export function slotOf(a: BkAccount, slots: Slot[]): Slot | null {
   return slots.find((s) => s.ids.includes(kin(a))) ?? (DEFAULT_IDS.has(kin(a)) ? null : slots.find((s) => s.name?.test(a.name)) ?? null);
 }
 /** 標準の科目の ID（会社が足した科目と見分ける）。 */
@@ -138,17 +145,19 @@ const DEFAULT_IDS = new Set([
   'payable', 'short-loan', 'accrued', 'salary-payable', 'consumption-tax-payable', 'advance-received', 'withheld', 'suspense-received', 'tax-received', 'long-loan', 'owner-draw', 'owner-loan', 'owner-capital',
   'sales', 'opening-stock', 'purchase', 'outsourcing', 'closing-stock', 'salary', 'family-salary', 'bonus', 'welfare', 'benefits', 'travel', 'communication', 'shipping', 'entertainment', 'meeting', 'supplies', 'utilities', 'rent', 'lease',
   'advertising', 'fee', 'professional', 'insurance', 'repair', 'taxes', 'books', 'training', 'membership', 'donation', 'depreciation', 'bad-debt', 'misc', 'interest-income', 'misc-income', 'interest-expense', 'misc-loss',
+  'rental-income', 'rental-key-money', 'rental-other', 'deposit-held',
   'asset-sale-gain', 'special-income', 'asset-sale-loss', 'asset-retire-loss', 'special-loss',
 ]);
 
-const field = (no: string, label: string, amount: number, from: string[] = []): BkSoleField => ({ no, label, amount, from });
+/** 決算書の欄を 1 つ作る。 */
+export const field = (no: string, label: string, amount: number, from: string[] = []): BkSoleField => ({ no, label, amount, from });
 
 /**
  * 決算書の欄を作る。
  *
  * @returns 画面に出す決算書（帳簿を締め終えたかは、呼ぶ側が `ready` と `left` に入れる）
  */
-export function soleStatement(i: SoleStatementInput): Omit<BkSoleStatementView, 'ready' | 'left'> {
+export function soleStatement(i: SoleStatementInput): Omit<BkSoleStatementView, 'ready' | 'left' | 'business' | 'property'> {
   const byId = new Map(i.accounts.map((a) => [a.id, a]));
   const rows = i.trial.rows.filter((r) => byId.has(r.accountId));
   const pl = rows.filter((r) => !bkIsBalance(r.section));
@@ -198,7 +207,8 @@ export function soleStatement(i: SoleStatementInput): Omit<BkSoleStatementView, 
   const income1 = sales.amount + other.amount;
   const cost = openingStock.amount + purchase.amount - stockOut;
   let income: number;
-  let deduction = { amount: 0, why: '' };
+  let deduction: BkSoleStatementView['deduction'] = { amount: 0, max: 0, why: '' };
+  let fromProperty = 0;
   let fields: BkSoleField[];
   const profit = i.trial.profit;
   if (blue) {
@@ -207,7 +217,9 @@ export function soleStatement(i: SoleStatementInput): Omit<BkSoleStatementView, 
     const g33 = g7 - g32;
     const g42 = familyPaid.amount;
     const g43 = g33 - g42;
-    deduction = blueDeduction(i.year, g43, i.answers);
+    const share = blueDeductions(i.year, { business: g43, property: i.property?.before ?? null, scale: true }, i.answers);
+    deduction = { amount: share.business, max: share.max, why: share.why };
+    fromProperty = share.property;
     income = g43 - deduction.amount;
     fields = [
       field('①', '売上（収入）金額（雑収入を含む）', income1, [...sales.from, ...other.from]),
@@ -251,19 +263,18 @@ export function soleStatement(i: SoleStatementInput): Omit<BkSoleStatementView, 
   const interest = parties(i, 'interest-expense');
   if (blue) {
     const g43 = fields.find((f) => f.no === '㊸')!.amount;
-    const limit = deduction.amount > 10 * 10_000 ? deduction.amount : 0;
     const deductionTable: BkSoleTable = {
       id: 'deduction', title: '青色申告特別控除額の計算', columns: [{ key: 'no', label: '欄' }, { key: 'label', label: '項目' }, { key: 'amount', label: '金額', money: true }],
       rows: [
-        { no: '⑥', label: '本年分の不動産所得の金額', amount: 0 },
+        { no: '⑥', label: '本年分の不動産所得の金額', amount: Math.max(0, i.property?.before ?? 0) },
         { no: '⑦', label: '青色申告特別控除前の所得金額', amount: Math.max(0, g43) },
-        { no: '⑧', label: limit > 0 ? '65 万円又は 55 万円と⑥のいずれか少ない方の金額' : '10 万円と⑥のいずれか少ない方の金額', amount: 0 },
+        { no: '⑧', label: deduction.max > 100_000 ? '65 万円又は 55 万円と⑥のいずれか少ない方の金額' : '10 万円と⑥のいずれか少ない方の金額', amount: fromProperty },
         { no: '⑨', label: '青色申告特別控除額', amount: deduction.amount },
       ], total: null,
     };
     pages.push({ no: 2, title: '月別売上（収入）金額及び仕入金額・給料賃金・専従者給与・地代家賃・青色申告特別控除額', fields: [], tables: [monthly, wages, familyTable(i.family, familyPaid.amount, blue), rent, deductionTable] });
     pages.push({ no: 3, title: '売上と仕入の明細・減価償却費の計算・利子割引料・税理士と弁護士などの報酬', fields: [], tables: [...topParties(i, byId), assetsTable, ...interest, ...parties(i, 'professional')] });
-    const bs = balanceSheet(i, byId, g43);
+    const bs = balanceSheet(i, byId, g43 + (i.property?.before ?? 0), { excluded: i.property?.excluded ?? 0 });
     notes.push(...bs.notes);
     pages.push({ no: 4, title: '貸借対照表', fields: [], tables: [bs.table] });
     if (i.answers.notes) pages[2]!.fields.push(field('', `本年中における特殊事情: ${i.answers.notes}`, 0));
@@ -281,10 +292,24 @@ export function soleStatement(i: SoleStatementInput): Omit<BkSoleStatementView, 
  * 優良な電子帳簿の届出をすれば 65 万円。所得が少なければ所得まで。令和 9 年分から要件と額が変わるので、その年からは計算しない。
  */
 export function blueDeduction(year: number, before: number, a: Pick<BkSoleAnswers, 'etax' | 'goodBooks'>): { amount: number; why: string } {
-  if (year >= 2027) return { amount: 0, why: '令和 9 年分からの青色申告特別控除の決まり（65 万円・75 万円）は、まだ M2Office に入っていません。更新を待ってください' };
-  const max = a.etax || a.goodBooks ? 650_000 : 550_000;
-  const why = a.etax ? 'e-Tax で期限までに送るので 65 万円' : a.goodBooks ? '優良な電子帳簿の届出をしたので 65 万円' : 'e-Tax で送らないので 55 万円（e-Tax で送れば 65 万円）';
-  return { amount: Math.max(0, Math.min(max, before)), why: before <= 0 ? '所得が無いので、控除はありません' : before < max ? `${why}。所得が少ないので、所得までです` : why };
+  const { business, why } = blueDeductions(year, { business: before, property: null, scale: true }, a);
+  return { amount: business, why };
+}
+
+/**
+ * 青色申告特別控除を、不動産所得と事業所得に分ける（第61.22.5節、No.2072）。枠は両方で 1 つで、不動産所得から先に引く。限度は、両方の黒字の合計。
+ *
+ * @param p 控除前の所得（無ければ `null`）。`scale` は不動産を事業としての規模で貸しているか。規模でなく、事業の所得も無ければ 10 万円まで
+ */
+export function blueDeductions(year: number, p: { business: number | null; property: number | null; scale: boolean }, a: Pick<BkSoleAnswers, 'etax' | 'goodBooks'>): { max: number; business: number; property: number; why: string } {
+  if (year >= 2027) return { max: 0, business: 0, property: 0, why: '令和 9 年分からの青色申告特別控除の決まり（65 万円・75 万円）は、まだ M2Office に入っていません。更新を待ってください' };
+  const big = p.business !== null || p.scale;
+  const max = !big ? 100_000 : a.etax || a.goodBooks ? 650_000 : 550_000;
+  const why = !big ? '事業としての規模（おおむね 5 棟か 10 室）ではなく、ほかに事業の所得も無いので 10 万円' : a.etax ? 'e-Tax で期限までに送るので 65 万円' : a.goodBooks ? '優良な電子帳簿の届出をしたので 65 万円' : 'e-Tax で送らないので 55 万円（e-Tax で送れば 65 万円）';
+  const [rent, own] = [Math.max(0, p.property ?? 0), Math.max(0, p.business ?? 0)];
+  const before = rent + own;
+  const property = Math.min(max, rent);
+  return { max, property, business: Math.min(max - property, own), why: before <= 0 ? '所得が無いので、控除はありません' : before < max ? `${why}。所得が少ないので、所得までです` : why };
 }
 
 /**
@@ -310,7 +335,7 @@ function monthlyTable(i: SoleStatementInput, byId: ReadonlyMap<string, BkAccount
 }
 
 /** 給料賃金の内訳。**人ごとの額は会計に持たない**（第58.5節）ので、合計の 1 行にし、名前は人事・給与の源泉徴収簿から書き写す。 */
-function wageTable(i: SoleStatementInput, byId: ReadonlyMap<string, BkAccount>): BkSoleTable {
+export function wageTable(i: SoleStatementInput, byId: ReadonlyMap<string, BkAccount>): BkSoleTable {
   const sum = (ids: string[]) => i.trial.rows.filter((r) => ids.includes(kin(byId.get(r.accountId) ?? ({ id: '' } as BkAccount)))).reduce((n, r) => n + r.closing, 0);
   const salary = sum(['salary']);
   const bonus = sum(['bonus']);
@@ -320,14 +345,14 @@ function wageTable(i: SoleStatementInput, byId: ReadonlyMap<string, BkAccount>):
 }
 
 /** 専従者給与の内訳（青色）か、事業専従者の氏名等（白色）。 */
-function familyTable(family: readonly BkFamilyDeclared[], paid: number, blue: boolean): BkSoleTable {
+export function familyTable(family: readonly BkFamilyDeclared[], paid: number, blue: boolean): BkSoleTable {
   const rows: BkSoleRow[] = family.map((f) => ({ name: f.name, relation: f.relation, total: blue && family.length === 1 ? paid : null }));
   if (blue && family.length !== 1 && paid > 0) rows.push({ name: '合計', relation: '', total: paid });
   return { id: 'family', title: blue ? '専従者給与の内訳' : '事業専従者の氏名等', columns: [{ key: 'name', label: '氏名' }, { key: 'relation', label: '続柄' }, ...(blue ? [{ key: 'total', label: '支給額の合計', money: true }] : [])], rows, total: null };
 }
 
 /** 地代家賃の内訳。相手ごとの年の額と、按分の後の必要経費の額。 */
-function rentTable(i: SoleStatementInput, byId: ReadonlyMap<string, BkAccount>): BkSoleTable {
+export function rentTable(i: SoleStatementInput, byId: ReadonlyMap<string, BkAccount>): BkSoleTable {
   const rentIds = new Set(i.accounts.filter((a) => slotOf(a, [BLUE_COSTS.find((s) => s.no === '㉓')!])).map((a) => a.id));
   const byParty = new Map<string, { gross: number; accountId: string }>();
   for (const e of i.entries) {
@@ -343,7 +368,7 @@ function rentTable(i: SoleStatementInput, byId: ReadonlyMap<string, BkAccount>):
 }
 
 /** 利子割引料（金融機関を除く）・税理士と弁護士などの報酬の内訳。相手ごとの年の額。 */
-function parties(i: SoleStatementInput, id: 'interest-expense' | 'professional'): BkSoleTable[] {
+export function parties(i: SoleStatementInput, id: 'interest-expense' | 'professional'): BkSoleTable[] {
   const ids = new Set(i.accounts.filter((a) => kin(a) === id || (!DEFAULT_IDS.has(kin(a)) && (id === 'professional' ? /報酬|顧問料/ : /利子|利息/).test(a.name))).map((a) => a.id));
   const held = new Set(i.accounts.filter((a) => roleOf(a, 'withheld')).map((a) => a.id));
   const m = new Map<string, { amount: number; tax: number }>();
@@ -384,7 +409,7 @@ function topParties(i: SoleStatementInput, byId: ReadonlyMap<string, BkAccount>)
 }
 
 /** 減価償却費の計算。台帳の資産ごとに、事業専用割合と必要経費の額を出す。 */
-function depreciationTable(i: SoleStatementInput): BkSoleTable {
+export function depreciationTable(i: SoleStatementInput): BkSoleTable {
   const rows: BkSoleRow[] = i.assets.filter((a) => a.kind !== 'land' && (a.year.amount > 0 || a.year.closing > 0 || a.year.added > 0)).map((a) => {
     const r = a.lifeYears ? DEPRECIATION_RATES.get(a.lifeYears) : undefined;
     const rate = !r ? null : a.method === 'straight' ? r[1] : a.method === 'declining' ? (a.acquiredOn >= '2012-04-01' ? r[5] : r[2]) : null;
@@ -406,8 +431,30 @@ function depreciationTable(i: SoleStatementInput): BkSoleTable {
   };
 }
 
-/** 貸借対照表（4 ページ）。元入金は「期首の資産の総額 − 期首の負債の総額」（様式の注）。 */
-function balanceSheet(i: SoleStatementInput, byId: ReadonlyMap<string, BkAccount>, before: number): { table: BkSoleTable; notes: string[] } {
+/** 不動産所得用の貸借対照表の、決まった行（不動産だけの人が使う）。 */
+const PROPERTY_ASSETS: Slot[] = [
+  { no: 'P01', label: '現金', ids: ['cash'], name: /^現金/ }, { no: 'P02', label: '普通預金', ids: [], name: /普通/ }, { no: 'P03', label: '定期預金', ids: [], name: /定期/ }, { no: 'P04', label: 'その他の預金', ids: [], name: /預金|貯金|口座|銀行/ },
+  { no: 'P05', label: '受取手形', ids: [], name: /受取手形/ }, { no: 'P06', label: '未収賃貸料', ids: ['receivable'], name: /売掛|未収(賃|家賃|賃貸)/ }, { no: 'P07', label: '未収金', ids: ['other-receivable'], name: /未収/ },
+  { no: 'P08', label: '有価証券', ids: [], name: /有価証券/ }, { no: 'P09', label: '前払金', ids: ['advance-paid'], name: /前払金/ }, { no: 'P10', label: '貸付金', ids: ['loan-receivable'], name: /貸付/ },
+  { no: 'P11', label: '建物', ids: ['building'], name: /^建物$/ }, { no: 'P12', label: '建物附属設備', ids: ['building-fixture'], name: /附属/ }, { no: 'P13', label: '構築物', ids: ['structure'], name: /構築物/ }, { no: 'P14', label: '船舶', ids: [], name: /船舶/ },
+  { no: 'P15', label: '工具器具備品', ids: ['equipment'], name: /工具|器具|備品/ }, { no: 'P16', label: '土地', ids: ['land'], name: /土地/ }, { no: 'P17', label: '借地権', ids: [], name: /借地権/ }, { no: 'P18', label: '公共施設負担金', ids: [], name: /公共施設/ },
+];
+const PROPERTY_DEBTS: Slot[] = [
+  { no: 'P50', label: '借入金', ids: ['short-loan', 'long-loan'], name: /借入/ }, { no: 'P51', label: '未払金', ids: ['accrued'], name: /未払金/ }, { no: 'P52', label: '保証金・敷金', ids: ['deposit-held'], name: /敷金|保証金/ },
+];
+/** 貸借対照表の形ごとの、決まった行と空いた行の数。 */
+const SHEETS = {
+  business: { assets: BS_ASSETS, debts: BS_LIABILITIES, free: [BS_ASSET_FREE, BS_LIABILITY_FREE] },
+  property: { assets: PROPERTY_ASSETS, debts: PROPERTY_DEBTS, free: [3, 16] },
+} as const;
+
+/**
+ * 貸借対照表（4 ページ）。元入金は「期首の資産の総額 − 期首の負債の総額」（様式の注）。
+ *
+ * @param o.form 様式（一般用か不動産所得用か）
+ * @param o.excluded 帳簿では費用だが、決算書では経費にしない額。事業主貸に足して、左右を合わせる
+ */
+export function balanceSheet(i: SoleStatementInput, byId: ReadonlyMap<string, BkAccount>, before: number, o: { form?: keyof typeof SHEETS; excluded?: number } = {}): { table: BkSoleTable; notes: string[] } {
   const bs = i.trial.rows.filter((r) => bkIsBalance(r.section));
   const notes: string[] = [];
   const used = new Set<string>();
@@ -418,11 +465,12 @@ function balanceSheet(i: SoleStatementInput, byId: ReadonlyMap<string, BkAccount
   };
   const isAsset = (a: BkAccount) => a.section === 'current-asset' || a.section === 'fixed-asset';
   const isDebt = (a: BkAccount) => a.section === 'current-liability' || a.section === 'fixed-liability';
+  const form = SHEETS[o.form ?? 'business'];
   const ownerDraw = sumOf((a) => roleOf(a, 'owner-draw'));
   const ownerLoan = sumOf((a) => roleOf(a, 'owner-loan'));
   sumOf((a) => roleOf(a, 'retained'));
-  const assetRows: BkSoleRow[] = BS_ASSETS.map((s) => {
-    const bank = s.no === 'G04' ? (a: BkAccount) => isAsset(a) && (i.banks.has(a.id) || s.name!.test(a.name)) : (a: BkAccount) => isAsset(a) && slotOf(a, [s]) !== null;
+  const assetRows: BkSoleRow[] = form.assets.map((s) => {
+    const bank = s.no === 'P02' ? (a: BkAccount) => isAsset(a) && (s.name!.test(a.name) || (i.banks.has(a.id) && !/定期|当座|貯蓄/.test(a.name))) : s.label === 'その他の預金' ? (a: BkAccount) => isAsset(a) && (i.banks.has(a.id) || s.name!.test(a.name)) : (a: BkAccount) => isAsset(a) && slotOf(a, [s]) !== null;
     const x = sumOf(bank);
     return { no: s.no, label: s.label, open: x.open, close: x.close };
   });
@@ -430,11 +478,11 @@ function balanceSheet(i: SoleStatementInput, byId: ReadonlyMap<string, BkAccount
   for (const r of moreAssets) used.add(r.accountId);
   const fold = (list: typeof bs, n: number) => (list.length <= n ? list.map((r) => ({ label: r.name, open: r.opening, close: r.closing }))
     : [...list.slice(0, n - 1).map((r) => ({ label: r.name, open: r.opening, close: r.closing })), { label: `その他（${list.slice(n - 1).map((r) => r.name).join('・')}）`, open: list.slice(n - 1).reduce((s, r) => s + r.opening, 0), close: list.slice(n - 1).reduce((s, r) => s + r.closing, 0) }]);
-  const assetsAll = [...assetRows, ...fold(moreAssets, BS_ASSET_FREE).map((x, n) => ({ no: `G${17 + n}`, ...x })), { no: 'G48', label: '事業主貸', open: null, close: ownerDraw.close }];
-  const debtRows: BkSoleRow[] = BS_LIABILITIES.map((s) => { const x = sumOf((a) => isDebt(a) && slotOf(a, [s]) !== null); return { no: s.no, label: s.label, open: x.open, close: x.close }; });
+  const assetsAll = [...assetRows, ...fold(moreAssets, form.free[0]).map((x, n) => ({ no: `G${form.assets.length + 1 + n}`, ...x })), { no: 'G48', label: '事業主貸', open: null, close: ownerDraw.close + (o.excluded ?? 0) }];
+  const debtRows: BkSoleRow[] = form.debts.map((s) => { const x = sumOf((a) => isDebt(a) && slotOf(a, [s]) !== null); return { no: s.no, label: s.label, open: x.open, close: x.close }; });
   const moreDebts = bs.filter((r) => !used.has(r.accountId) && isDebt(byId.get(r.accountId)!) && (r.opening !== 0 || r.closing !== 0));
   for (const r of moreDebts) used.add(r.accountId);
-  const debtsAll = [...debtRows, ...fold(moreDebts, BS_LIABILITY_FREE).map((x, n) => ({ no: `G${56 + n}`, ...x })), { no: 'G63', label: '貸倒引当金', open: 0, close: 0 }];
+  const debtsAll = [...debtRows, ...fold(moreDebts, form.free[1]).map((x, n) => ({ no: `G${50 + form.debts.length + n}`, ...x })), ...(o.form === 'property' ? [] : [{ no: 'G63', label: '貸倒引当金', open: 0, close: 0 }])];
   const total = (list: BkSoleRow[], k: 'open' | 'close') => list.reduce((n, r) => n + Number(r[k] ?? 0), 0);
   const assetOpen = total(assetsAll, 'open');
   const debtOpen = total(debtsAll, 'open');
@@ -461,10 +509,12 @@ function balanceSheet(i: SoleStatementInput, byId: ReadonlyMap<string, BkAccount
 }
 
 /** 決算書の欄の値を、表計算ソフトで開ける CSV にする（作成コーナーに写すときに使う）。 */
-export function soleStatementCsv(v: Pick<BkSoleStatementView, 'title' | 'pages'>): string {
+export function soleStatementCsv(v: Pick<BkSoleStatementView, 'title' | 'pages'> & Partial<Pick<BkSoleStatementView, 'property'>>): string {
   const q = (x: unknown) => { const s = x === null || x === undefined ? '' : String(x); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
-  const out: string[] = [q(v.title)];
-  for (const p of v.pages) {
+  const out: string[] = [];
+  // 事業と不動産の両方がある人は、事業の次に不動産用を続ける
+  for (const p of [...v.pages.map((x, n) => ({ ...x, head: n === 0 ? v.title : '' })), ...(v.property?.pages ?? []).map((x, n) => ({ ...x, head: n === 0 ? v.property!.title : '' }))]) {
+    if (p.head) out.push(...(out.length > 0 ? [''] : []), q(p.head));
     out.push('', q(`${p.no} ページ ${p.title}`));
     if (p.fields.length > 0) out.push('欄,項目,金額', ...p.fields.map((f) => [f.no, f.label, f.no ? f.amount : ''].map(q).join(',')));
     for (const t of p.tables) {

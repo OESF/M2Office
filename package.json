@@ -92,6 +92,7 @@
     "eval:accounting-budget": "node --env-file-if-exists=.env scripts/eval-accounting-budget.mjs",
     "eval:accounting-cash": "node --env-file-if-exists=.env scripts/eval-accounting-cash.mjs",
     "eval:accounting-parties": "node --env-file-if-exists=.env scripts/eval-accounting-parties.mjs",
+    "eval:accounting-rentals": "node --env-file-if-exists=.env scripts/eval-accounting-rentals.mjs",
     "eval:law-triage": "node --env-file-if-exists=.env scripts/eval-law-triage.mjs",
     "eval:income-proofs": "node --env-file-if-exists=.env scripts/eval-income-proofs.mjs",
     "eval:prior-return": "node --env-file-if-exists=.env scripts/eval-prior-return.mjs",

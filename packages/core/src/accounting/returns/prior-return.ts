@@ -112,5 +112,8 @@ export function remind(out: PriorReturn, x: { salaries: string[]; pensions: stri
   if (x.gifts.length > 0) say(`寄附の控除を受けています${few(x.gifts) ? `（${few(x.gifts)}）` : ''}`, '寄附金の証明書');
   if (x.medical) out.check.push('前の年は、医療費の控除を受けています。今年の医療費も、「医療費」に入れてください');
   if (x.housing) say('住宅ローン控除を受けています', '税務署の控除証明書と、銀行の残高の証明書');
-  if (x.incomes.length > 0) out.check.push(`前の年の申告には、${few(x.incomes)}があります。今年もあるなら、「当てはまるもの」を確かめてください`);
+  const rents = x.incomes.filter((k) => k.startsWith('不動産'));
+  const others = x.incomes.filter((k) => !k.startsWith('不動産'));
+  if (rents.length > 0) out.check.push('前の年の申告には、不動産の収入があります。今年も貸しているなら、「不動産」に物件を入れてください（前の年の、不動産所得用の決算書は読みません）');
+  if (others.length > 0) out.check.push(`前の年の申告には、${few(others)}があります。今年もあるなら、「当てはまるもの」を確かめてください`);
 }

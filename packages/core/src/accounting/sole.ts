@@ -7,14 +7,16 @@
  */
 
 import {
-  BK_CLOSING_LABELS, BK_SOLE_LIMITS, DEFAULT_SOLE_ANSWERS, bkSoleOf,
-  type BkAccount, type BkAsset, type BkEntry, type BkShare, type BkShareHint, type BkSoleAnswers, type BkSoleChecks, type BkSoleSettings, type BkSoleStatementView,
+  BK_CLOSING_LABELS, BK_SOLE_LIMITS, DEFAULT_SOLE_ANSWERS, bkShiftMonth, bkSoleOf,
+  type BkAccount, type BkPropertyStatement, type BkRentalResult, type BkRentCheck, type BkAsset, type BkEntry, type BkShare, type BkShareHint, type BkSoleAnswers, type BkSoleChecks, type BkSoleSettings, type BkSoleStatementView,
 } from '@m2office/shared';
-import { trialBalance } from './calc.js';
+import { accountOf, isExcluded, trialBalance } from './calc.js';
 import type { AccountingClosing, ClosingBooks } from './closing-service.js';
 import { withheldGap } from './posting.js';
 import { shareFor } from './shares.js';
-import { soleStatement, soleStatementCsv } from './sole-statement.js';
+import { isRentalSales } from './rentals.js';
+import { bothStatements, rentalResults, rentGaps, type PropertyInput, type PropertySplit } from './sole-property.js';
+import { soleStatementCsv, type SoleStatementInput } from './sole-statement.js';
 import { soleStatementPdf } from './returns/pdf.js';
 import type { AccountingStore } from './store.js';
 
@@ -57,6 +59,8 @@ export interface SoleChecksInput {
   shares: BkShare[];
   assets: BkAsset[];
   sole: BkSoleSettings;
+  /** 貸している物件の分と決まった仕訳。自宅との按分を聞かない（第61.22.5節） */
+  rented?: ReadonlySet<string>;
 }
 
 /** 確かめの一覧（第61.7〜61.9節）。決まった見分け方だけで作り、推論は使わない（聞くのは秘書）。 */
@@ -73,7 +77,7 @@ export function soleChecks(i: SoleChecksInput): BkSoleChecks {
   // ---- 按分の要りそうな支払い ----
   const hints = new Map<string, BkShareHint>();
   for (const e of now) {
-    if (e.source === 'share') continue;
+    if (e.source === 'share' || i.rented?.has(e.id)) continue;
     for (const l of e.lines) {
       if (l.side !== 'debit' || !isCost(l.accountId)) continue;
       const a = byId.get(l.accountId)!;
@@ -142,6 +146,8 @@ export function soleChecks(i: SoleChecksInput): BkSoleChecks {
 export function mergeSoleAnswers(cur: BkSoleAnswers, p: Record<string, unknown>): BkSoleAnswers {
   const next = { ...cur };
   for (const k of ['etax', 'goodBooks'] as const) if (Object.hasOwn(p, k)) next[k] = p[k] === true;
+  if (['auto', 'business', 'small'].includes(p['rentalScale'] as string)) next.rentalScale = p['rentalScale'] as BkSoleAnswers['rentalScale'];
+  if (['auto', 'only', 'both'].includes(p['rentalOnly'] as string)) next.rentalOnly = p['rentalOnly'] as BkSoleAnswers['rentalOnly'];
   if (Object.hasOwn(p, 'notes')) next.notes = typeof p['notes'] === 'string' ? p['notes'].replace(/\r\n/g, '\n').trim().slice(0, BK_SOLE_LIMITS.notesChars) : '';
   return next;
 }
@@ -171,7 +177,7 @@ export class AccountingSole {
     const [made, checks, shares, assets] = await Promise.all([this.build(c, year), this.check(c, year), this.deps.store.listShares(c.tenantId), this.deps.store.listAssets(c.tenantId)]);
     const interest = shareFor(shares, 'interest-expense', '', year);
     const homeUse = [...assets.filter((a) => a.kind === 'building' && a.businessPct !== null && a.businessPct < 100).map((a) => ({ label: a.name, pct: a.businessPct! })), ...(interest ? [{ label: interest.label, pct: interest.businessPct }] : [])];
-    return { ...made, withheld: checks.withholding, homeUse };
+    return { statement: made.statement, partial: made.partial, founded: made.founded, withheld: checks.withholding, homeUse };
   }
 
   /**
@@ -185,22 +191,53 @@ export class AccountingSole {
     return { undeclared: checks.familyUndeclared, over: checks.family.length > 0, founded: closings.some((a) => a?.founded === true) };
   }
 
-  private async build(c: ClosingBooks, year: unknown): Promise<{ statement: BkSoleStatementView; partial: boolean; founded: boolean }> {
+  /**
+   * 不動産の、物件ごとの収支・家賃の足りない人・決まっていない仕訳（第61.22.5節）。
+   *
+   * @remarks 権限を確かめない。呼ぶ側（不動産の処理）が先に確かめる
+   */
+  async forRentals(c: ClosingBooks, year: number): Promise<{ year: number; results: BkRentalResult[]; gaps: BkRentCheck[]; loose: BkEntry[]; property: BkPropertyStatement | null; answers: BkSoleAnswers }> {
+    const { statement, split, input } = await this.build(c, year);
+    return { year: statement.year, results: rentalResults(input.rentals, split), gaps: rentGaps(input, split), loose: split.loose, property: statement.property, answers: statement.answers };
+  }
+
+  /** 不動産の分けるもとを集める。答えが指す仕訳のうち、この年の外にあるものも読む。 */
+  private async propertyInput(c: ClosingBooks, b: Awaited<ReturnType<AccountingClosing['build']>>, base: SoleStatementInput): Promise<PropertyInput> {
+    const { store } = this.deps;
+    const to = b.view.to;
+    const [rentals, marks, prior, loans] = await Promise.all([store.listRentals(c.tenantId), store.listRentalMarks(c.tenantId), store.getClosing(c.tenantId, bkShiftMonth(to, -12)), store.listLoans(c.tenantId)]);
+    const closing = { accruals: b.view.answers.accruals, prepaids: b.view.answers.prepaids };
+    const before = { accruals: prior?.accruals ?? [], prepaids: prior?.prepaids ?? [] };
+    const have = new Set(base.entries.map((e) => e.id));
+    const ids = rentals.length === 0 ? [] : [...new Set([...closing.accruals, ...closing.prepaids, ...before.accruals, ...before.prepaids].map((x) => x.entryId))].filter((id) => !have.has(id));
+    const since = bkShiftMonth(b.began, -12);
+    const shop = new Set(c.accounts.filter((x) => x.section === 'sales' && !isRentalSales(x)).map((x) => x.id));
+    const soldBefore = b.ledger.totals.some((t) => t.month >= since && t.month < b.began && t.side === 'credit' && t.amount > 0 && shop.has(t.accountId));
+    const outside = (await Promise.all(ids.map((id) => store.getEntry(c.tenantId, id)))).filter((e): e is BkEntry => !!e);
+    const { accounts } = b.books;
+    return { ...base, settings: b.books.settings, table: c.table, owner: { draw: accountOf(accounts, 'owner-draw'), loan: accountOf(accounts, 'owner-loan') }, openMonth: c.open, rentals, marks, closing, before, outside, soldBefore, loans, today: this.today().slice(0, 7) };
+  }
+
+  private async build(c: ClosingBooks, year: unknown): Promise<{ statement: BkSoleStatementView; partial: boolean; founded: boolean; split: PropertySplit; input: PropertyInput }> {
     const y = typeof year === 'number' || (typeof year === 'string' && /^\d{4}$/.test(year)) ? `${year}-12` : undefined;
     const b = await this.deps.closing.build(c, y);
     const { view } = b;
     const to = view.to;
     const [answers, shares] = await Promise.all([this.answers(c.tenantId, to), this.deps.store.listShares(c.tenantId)]);
     const s = bkSoleOf(c.settings);
-    const made = soleStatement({
-      year: Number(to.slice(0, 4)), from: b.began, to, filing: s.filing, answers, accounts: b.books.accounts, trial: trialBalance(b.ledger, b.began, to, true), totals: b.ledger.totals.filter((t) => t.month >= b.began && t.month <= to),
+    // 税抜で付けている会社は、月別の売上と仕入れも、消費税を除いた額で見せる（決算書の売上と合わせる）
+    const ex = isExcluded(b.books.settings);
+    const base: SoleStatementInput = {
+      year: Number(to.slice(0, 4)), from: b.began, to, filing: s.filing, answers, accounts: b.books.accounts, trial: trialBalance(b.ledger, b.began, to, true), totals: b.ledger.totals.filter((t) => t.month >= b.began && t.month <= to).map((t) => (ex ? { ...t, amount: t.amount - t.taxPaid - t.taxReceived } : t)),
       entries: b.entries.filter((e) => !e.voidedAt), assets: view.assets, shares, family: s.family, banks: new Set(c.banks.map((x) => x.accountId)),
-    });
+    };
+    const input = await this.propertyInput(c, b, base);
+    const { split, made } = bothStatements(input);
     const left = [
       ...(to >= this.today().slice(0, 7) ? ['この年は、まだ終わっていません'] : to >= c.open && !view.locked ? [`${monthText(c.open)}から 12 月までを締めてください`] : []),
       ...view.steps.filter((x) => x.state === 'todo' || x.state === 'stale').map((x) => `決算の「${BK_CLOSING_LABELS[x.kind]}」`),
     ];
-    return { statement: { ...made, ready: left.length === 0, left }, partial: view.partial, founded: view.answers.founded };
+    return { statement: { ...made, ready: left.length === 0, left }, partial: view.partial, founded: view.answers.founded, split, input };
   }
 
   /** 決算書（経理の担当だけ）。`year` を省けば、決算の画面と同じ年。 */
@@ -245,9 +282,9 @@ export class AccountingSole {
   }
 
   private async check(c: ClosingBooks, y: number): Promise<BkSoleChecks> {
-    const [entries, shares, assets] = await Promise.all([
-      this.deps.store.listEntries(c.tenantId, { from: `${y - 1}-01-01`, to: `${y}-12-31`, asc: true }), this.deps.store.listShares(c.tenantId), this.deps.store.listAssets(c.tenantId),
+    const [entries, shares, assets, marks] = await Promise.all([
+      this.deps.store.listEntries(c.tenantId, { from: `${y - 1}-01-01`, to: `${y}-12-31`, asc: true }), this.deps.store.listShares(c.tenantId), this.deps.store.listAssets(c.tenantId), this.deps.store.listRentalMarks(c.tenantId),
     ]);
-    return soleChecks({ year: y, accounts: c.accounts, entries, shares, assets, sole: bkSoleOf(c.settings) });
+    return soleChecks({ rented: new Set(marks.filter((m) => m.target && m.pct === 100).map((m) => m.entryId)), year: y, accounts: c.accounts, entries, shares, assets, sole: bkSoleOf(c.settings) });
   }
 }

@@ -4,13 +4,15 @@
  * 様式の行に収まる小さな例と、どの一覧も次のページに続く大きな例を持つ。国税庁のスキーマに照らす確かめ（リポジトリの外で行う）でも、同じ例を使う。
  */
 
-import { BK_HOUSING_PART, DEFAULT_INCOME_ANSWERS, DEFAULT_SOLE_ANSWERS, bkDefaultAccounts, type BkAsset, type BkAssetYear, type BkEntry, type BkFiler, type BkIncomeAnswers, type BkIncomeBooks, type BkIncomeHousing, type BkIncomeLoss, type BkIncomeRelative, type BkLine, type BkSoleStatementView } from '@m2office/shared';
+import { BK_HOUSING_PART, DEFAULT_INCOME_ANSWERS, DEFAULT_SOLE_ANSWERS, bkDefaultAccounts, BK_RENTAL_ACCOUNTS, type BkAccount, type BkAsset, type BkAssetYear, type BkEntry, type BkFiler, type BkIncomeAnswers, type BkIncomeBooks, type BkIncomeHousing, type BkIncomeLoss, type BkLease, type BkRental, type BkRentalMark, TAX_RATE_TABLE, type BkIncomeRelative, type BkLine, type BkSoleStatementView } from '@m2office/shared';
 import { totalsOf, trialBalance } from '../src/accounting/calc.js';
 import { incomeTaxRules } from '../src/accounting/law/income-tax-2026.js';
 import { line } from '../src/accounting/posting.js';
+import { incomeBooks } from '../src/accounting/returns/income-service.js';
 import { payersOf } from '../src/accounting/returns/income-sheets.js';
 import { calcIncomeTax } from '../src/accounting/returns/income-tax.js';
 import type { IncomeXtxInput } from '../src/accounting/returns/income-xtx.js';
+import { bothStatements, type PropertyInput } from '../src/accounting/sole-property.js';
 import { soleStatement } from '../src/accounting/sole-statement.js';
 
 const range = <T>(n: number, f: (i: number) => T): T[] => Array.from({ length: n }, (_, i) => f(i + 1));
@@ -49,7 +51,52 @@ export function statementOf(filing: 'blue' | 'white', many: boolean): BkSoleStat
     year: 2026, from: '2026-01', to: '2026-12', filing, answers: { ...DEFAULT_SOLE_ANSWERS, etax: true, notes: '架空の店を <移転> した' }, accounts, trial: trialBalance(books, '2026-01', '2026-12', true), totals: books.totals,
     entries: entries.filter((e) => e.source !== 'opening'), assets: range(n, asset), shares: [], family: filing === 'white' ? WORKERS(many).map((w) => ({ name: w.name, relation: w.relation, monthly: 80_000, bonus: 0 })) : [], banks: new Set(),
   });
-  return { ...s, ready: true, left: [] };
+  return { ...s, business: true, property: null, ready: true, left: [] };
+}
+
+/** 家賃の科目を足した、個人事業の科目の一覧。 */
+export const RENTAL_ACCOUNTS: BkAccount[] = [...bkDefaultAccounts('sole'), ...BK_RENTAL_ACCOUNTS.map((a, n) => ({ ...a, active: true, sort: 900 + n }))];
+
+/**
+ * 事業をしながらアパートを貸している人（`only` は不動産だけの人）の、決算書のもと。
+ *
+ * @param o.many どの内訳も様式の行より多い例。`o.loss` は、土地を買ったローンの利息で赤字になる例
+ */
+export function rentalInput(filing: 'blue' | 'white', o: { only?: boolean; many?: boolean; loss?: boolean } = {}): PropertyInput {
+  const rooms = o.many ? 18 : 2;
+  const leases = range(rooms, (i): BkLease => ({ id: `l${i}`, tenant: `架空 借主${i}`, room: `${100 + i}`, use: i === 2 ? 'other' : 'home', area: 30.25, from: '2024-04', to: '2028-03', rents: [{ from: '2024-04', amount: 50_000 }, ...(i === 1 ? [{ from: '2026-07', amount: 60_000 }] : [])], keyMoney: 0, deposit: 100_000 }));
+  const rental: BkRental = { id: 'r1', name: '架空ハイツ', kind: 'apartment', address: '東京都架空区 10-1', count: rooms, leases, assetIds: ['b1'], loan: { total: 40_000_000, building: 30_000_000 }, active: true, sort: 1 };
+  const marks: BkRentalMark[] = [];
+  const mark = (e: BkEntry, leaseId = '', target = 'r1', pct = 100) => { marks.push({ entryId: e.id, by: 'user', target, leaseId, pct, why: '', updatedBy: 'acc', updatedAt: '' }); return e; };
+  const entries = [
+    move('2025-12-31', '', 'cash', 'owner-capital', 5_000_000, { source: 'opening' }), move('2025-12-31', '', 'cash', 'deposit-held', rooms * 100_000, { source: 'opening' }), move('2025-12-31', '', 'building', 'owner-capital', 20_000_000, { source: 'opening' }),
+    ...range(rooms, (i) => mark(move(`2026-06-${String(i).padStart(2, '0')}`, `架空 借主${i}`, 'cash', 'rental-income', i === 1 ? 660_000 : 600_000), `l${i}`)),
+    mark(move('2026-04-02', '架空 借主1', 'cash', 'rental-key-money', 50_000), 'l1'), mark(move('2026-04-03', '架空 借主2', 'cash', 'rental-other', 12_000), 'l2'),
+    mark(move('2026-05-01', '架空市役所', 'taxes', 'cash', 90_000)), mark(move('2026-05-02', '架空損保', 'insurance', 'cash', 30_000)), mark(move('2026-08-02', '架空工務店', 'repair', 'cash', 150_000, { memo: '屋根の修理' })),
+    mark(move('2026-12-27', '架空銀行', 'interest-expense', 'cash', o.loss ? 2_000_000 : 200_000)), mark(move('2026-09-01', '架空管理', 'fee', 'cash', 60_000)), ...range(o.many ? 7 : 1, (i) => mark(move(`2026-10-0${i}`, `架空の店${i}`, ['misc', 'utilities', 'communication', 'travel', 'advertising', 'supplies', 'outsourcing'][i - 1]!, 'cash', 10_000 * i))),
+    move('2026-12-31', '', 'depreciation', 'building', 440_000, { source: 'closing', sourceId: '2026-12:assets', adjusting: true }),
+    ...(o.only ? [] : [move('2026-03-10', '架空商事', 'cash', 'sales', 6_000_000), move('2026-03-12', '架空問屋', 'purchase', 'cash', 1_000_000), mark(move('2026-04-10', '架空電力', 'utilities', 'cash', 100_001), '', 'r1', 30)]),
+  ];
+  const building = { id: 'b1', name: '架空ハイツの建物', kind: 'building', accountId: 'building', entryId: null, bookedAccountId: null, acquiredOn: '2016-04-01', serviceOn: '2016-04-01', cost: 20_000_000, method: 'straight', lifeYears: 47, usedMonths: null, businessPct: null, disposal: null, year: { opening: 20_000_000, added: 0, amount: 440_000, removed: 0, closing: 19_560_000, months: 12, how: '' } } as unknown as BkAsset & { year: BkAssetYear };
+  const accounts = RENTAL_ACCOUNTS;
+  const settings = { taxpayer: 'exempt' as const, taxMethod: 'included' as const, fiscalStartMonth: 1 };
+  const books = { accounts, totals: totalsOf(entries), settings };
+  return {
+    year: 2026, from: '2026-01', to: '2026-12', filing, answers: { ...DEFAULT_SOLE_ANSWERS }, accounts, trial: trialBalance(books, '2026-01', '2026-12', true), totals: books.totals, entries: entries.filter((e) => e.source !== 'opening'), assets: [building], shares: [],
+    family: [], banks: new Set(), settings, table: TAX_RATE_TABLE, owner: { draw: 'owner-draw', loan: 'owner-loan' }, openMonth: '2027-01', rentals: [rental], marks, closing: { accruals: [], prepaids: [] }, before: { accruals: [], prepaids: [] }, outside: [], loans: [], today: '2027-02',
+  };
+}
+
+/** 不動産のある人の、申告のデータの材料。 */
+export function rentalCase(filing: 'blue' | 'white', o: Parameters<typeof rentalInput>[1] = {}): IncomeXtxInput {
+  const statement: BkSoleStatementView = { ...bothStatements(rentalInput(filing, o)).made, ready: true, left: [] };
+  return { ...caseOf(filing, false), statement, ...caseBooks(statement, answersOf(false)) };
+}
+
+/** 決算書から、申告書のもとになる額と計算の結果を作る（画面の処理と同じ関数を使う）。 */
+function caseBooks(statement: BkSoleStatementView, answers: BkIncomeAnswers): Pick<IncomeXtxInput, 'books' | 'result'> {
+  const books: BkIncomeBooks = { ...incomeBooks(statement), withheld: [], workers: [] };
+  return { books, result: calcIncomeTax({ law: incomeTaxRules(2026)!, answers, business: books, withheld: 0, losses: [], blue: statement.filing === 'blue' }) };
 }
 
 const WORKERS = (many: boolean) => range(many ? 5 : 1, (i) => ({ name: `架空 花子${i}`, relation: i === 1 ? '妻' : '子' }));

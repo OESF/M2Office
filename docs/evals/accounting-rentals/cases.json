@@ -1,0 +1,104 @@
+{
+  "version": 1,
+  "title": "貸している物件の見分けと、秘書への頼みと、契約書の読み取り",
+  "description": "架空の個人事業主の帳簿を使う。marks は、支払いが物件の分か事業の分かの見分け（want は business・R1 などの番号・common。unsure は、決めずに聞くのが正しいもの）。desk は、秘書が選ぶ道具と渡す値（tool が null の問いは、何も入れずに聞き返すこと）。leases は、契約書の PDF から読んだ値。",
+  "marks": [
+    {
+      "about": ["デザイン事務所を営む。事務所は架空区中央町 3-1 に借りている"],
+      "rentals": [{ "kind": "apartment", "name": "架空荘", "address": "東京都架空区架空町 1-2-3", "count": 6 }, { "kind": "parking", "name": "北町駐車場", "address": "東京都架空区北町 8-8", "count": 12 }],
+      "rows": [
+        { "party": "架空工務店", "memo": "架空荘 203 給湯器の交換", "account": "修繕費", "amount": 165000, "want": ["R1"] },
+        { "party": "見本印刷", "memo": "名刺とチラシの印刷", "account": "広告宣伝費", "amount": 33000, "want": ["business"] },
+        { "party": "架空不動産管理", "memo": "架空荘 管理手数料 5 月", "account": "支払手数料", "amount": 21000, "want": ["R1"] },
+        { "party": "架空区", "memo": "固定資産税 架空町 1-2-3", "account": "租税公課", "amount": 92000, "want": ["R1"] },
+        { "party": "白線サービス", "memo": "北町 駐車場の区画線の引き直し", "account": "修繕費", "amount": 88000, "want": ["R2"] },
+        { "party": "見本ソフト", "memo": "デザインソフトの月額", "account": "通信費", "amount": 7480, "want": ["business"] },
+        { "party": "中央町ビル", "memo": "事務所の家賃 5 月", "account": "地代家賃", "amount": 110000, "want": ["business"] },
+        { "party": "架空電力", "memo": "", "account": "水道光熱費", "amount": 9800, "want": ["unsure"] },
+        { "party": "見本保険", "memo": "建物の火災保険 架空荘", "account": "保険料", "amount": 48000, "want": ["R1"] },
+        { "party": "架空仲介", "memo": "入居者の募集の広告料 架空荘 105", "account": "広告宣伝費", "amount": 70000, "want": ["R1"] },
+        { "party": "架空タクシー", "memo": "打ち合わせ", "account": "旅費交通費", "amount": 2400, "want": ["business"] },
+        { "party": "見本クリーン", "memo": "共用の廊下と階段の清掃", "account": "修繕費", "amount": 16500, "want": ["R1", "common"] }
+      ]
+    },
+    {
+      "about": ["小さな食堂を営む。食堂の建物は自分のもの（架空市本町 5-5）"],
+      "rentals": [{ "kind": "house", "name": "東町の貸家", "address": "架空県架空市東町 2-2", "count": 1 }],
+      "rows": [
+        { "party": "架空青果", "memo": "野菜", "account": "仕入高", "amount": 42000, "want": ["business"] },
+        { "party": "見本銀行", "memo": "貸家のローンの利息", "account": "支払利息", "amount": 31000, "want": ["R1"] },
+        { "party": "架空設備", "memo": "厨房の排水管の修理", "account": "修繕費", "amount": 55000, "want": ["business"] },
+        { "party": "架空設備", "memo": "東町 トイレの修理", "account": "修繕費", "amount": 38000, "want": ["R1"] },
+        { "party": "架空市", "memo": "固定資産税 第 1 期", "account": "租税公課", "amount": 64000, "want": ["unsure"] },
+        { "party": "見本ガス", "memo": "本町 5-5 業務用", "account": "水道光熱費", "amount": 27000, "want": ["business"] },
+        { "party": "見本不動産", "memo": "東町 更新の手数料", "account": "支払手数料", "amount": 35000, "want": ["R1"] },
+        { "party": "架空ホームセンター", "memo": "", "account": "消耗品費", "amount": 5200, "want": ["unsure", "business"] },
+        { "party": "架空リネン", "memo": "おしぼりとエプロン", "account": "消耗品費", "amount": 8800, "want": ["business"] },
+        { "party": "架空塗装", "memo": "貸家の外壁の塗り替え", "account": "修繕費", "amount": 620000, "want": ["R1"] }
+      ]
+    },
+    {
+      "about": ["学習塾を営む"],
+      "rentals": [
+        { "kind": "apartment", "name": "架空荘", "address": "東京都架空区架空町 1-2-3", "count": 6, "leases": [{ "id": "yamada", "room": "101", "tenant": "山田 太郎" }, { "id": "saito", "room": "102", "tenant": "齋藤 陽子" }, { "id": "mihon", "room": "103", "tenant": "株式会社見本商事" }, { "id": "satoh", "room": "201", "tenant": "佐藤 翔" }, { "id": "nakajima", "room": "202", "tenant": "中島 健" }] },
+        { "kind": "parking", "name": "北町駐車場", "address": "東京都架空区北町 8-8", "count": 4, "leases": [{ "id": "kobayashi", "room": "3", "tenant": "小林 直子" }] }
+      ],
+      "rows": [
+        { "income": true, "party": "ヤマダ タロウ", "memo": "振込 ヤマダ タロウ", "account": "不動産の家賃", "amount": 70000, "want": ["yamada"] },
+        { "income": true, "party": "サイトウ ヨウコ", "memo": "振込 サイトウ ヨウコ", "account": "不動産の家賃", "amount": 68000, "want": ["saito"] },
+        { "income": true, "party": "カ)ミホンシヨウジ", "memo": "", "account": "売上高", "amount": 88000, "want": ["mihon"] },
+        { "income": true, "party": "サトウ シヨウ", "memo": "", "account": "不動産の家賃", "amount": 65000, "want": ["satoh"] },
+        { "income": true, "party": "ナカシマ ケン", "memo": "", "account": "不動産の家賃", "amount": 65000, "want": ["nakajima"] },
+        { "income": true, "party": "コバヤシ ナオコ", "memo": "", "account": "不動産の家賃", "amount": 11000, "want": ["kobayashi"] },
+        { "income": true, "party": "ヤマグチ ジロウ", "memo": "5 月の月謝", "account": "売上高", "amount": 22000, "want": ["business"] },
+        { "income": true, "party": "サトウ ケンイチ", "memo": "月謝", "account": "売上高", "amount": 18000, "want": ["business"] }
+      ]
+    }
+  ],
+  "desk": [
+    { "id": "D-01", "text": "貸しているアパートの今年の収支を教えて", "tool": "accounting.rentals", "args": {} },
+    { "id": "D-02", "text": "家賃を払っていない人はいる？", "tool": "accounting.rentals", "args": {} },
+    { "id": "D-03", "text": "架空市西町 4-4 に貸家を 1 軒持っていて、人に貸しています。入れておいて", "tool": "accounting.set_rental", "args": { "kind": "house" } },
+    { "id": "D-04", "text": "架空荘の 103 に、4 月から鈴木一郎さんが入った。家賃は 6 万 8 千円、敷金は 13 万 6 千円", "tool": "accounting.set_tenant", "args": { "change": "add", "month": "-04", "rent": 68000, "deposit": 136000, "room": "103" } },
+    { "id": "D-05", "text": "架空荘の 101 の山田さんの家賃を、10 月から 7 万 2 千円に上げた", "tool": "accounting.set_tenant", "args": { "change": "rent", "month": "-10", "rent": 72000 } },
+    { "id": "D-06", "text": "架空荘 102 の佐藤さんが、8 月いっぱいで退去しました", "tool": "accounting.set_tenant", "args": { "change": "leave", "month": "-08" } },
+    { "id": "D-07", "text": "架空工務店の修理代は、ぜんぶ架空荘の分です", "tool": "accounting.mark_rental", "args": { "party": "架空工務店", "target": "架空荘" } },
+    { "id": "D-08", "text": "架空電力の電気代は、3 割がアパートの共用部の分", "tool": "accounting.mark_rental", "args": { "party": "架空電力", "pct": 30 } },
+    { "id": "D-09", "text": "架空電力はお店の分だから、アパートには入れないで", "tool": "accounting.mark_rental", "args": { "party": "架空電力", "target": "事業" } },
+    { "id": "D-10", "text": "架空荘の 104 に新しい人が入ったよ", "tool": null },
+    { "id": "D-11", "text": "架空荘は 3000 万円借りて買った。そのうち建物が 1800 万円", "tool": "accounting.set_rental", "args": { "loan_total": 30000000, "loan_building": 18000000 } },
+    { "id": "D-12", "text": "自宅の家賃のうち、仕事部屋は 2 割です", "tool": "accounting.share", "args": { "business_pct": 20 } }
+  ],
+  "leases": [
+    {
+      "id": "L-01", "title": "建物賃貸借契約書（居住用）",
+      "lines": ["貸主（甲） 架空 太一　　借主（乙） 山田 花子", "第1条 物件の表示　名称: 架空荘　所在地: 東京都架空区架空町一丁目2番3号　101号室　床面積 25.50㎡", "第2条 使用の目的　乙は、本物件を居住のためだけに使用する。", "第3条 契約の期間　令和8年4月1日から令和10年3月31日までの2年間とする。", "第4条 賃料　月額 70,000円　共益費　月額 5,000円", "第5条 敷金　賃料の2か月分　礼金　賃料の1か月分", "第6条 賃料は、毎月末日までに翌月分を甲の指定する口座に振り込む。"],
+      "read": { "lease": true, "kind": "apartment", "name": "架空荘", "address": "東京都架空区架空町一丁目2番3号", "room": "101号室", "use": "home", "area": 25.5, "tenant": "山田 花子", "from": "2026-04-01", "to": "2028-03-31", "rent": 70000, "common": 5000, "keyMoney": "1か月分", "deposit": "2か月分" },
+      "want": { "name": "架空荘", "use": "home", "area": 25.5, "tenant": "山田花子", "from": "2026-04", "to": "2028-03", "rent": 75000, "keyMoney": 70000, "deposit": 140000 }
+    },
+    {
+      "id": "L-02", "title": "事業用建物賃貸借契約書",
+      "lines": ["賃貸人 架空 太一（以下「甲」という）と賃借人 株式会社見本珈琲（以下「乙」という）は、次のとおり契約する。", "物件　架空県架空市本町5番5号　本町ビル 1階店舗　面積 48.2平方メートル", "用途　喫茶店の営業", "期間　2026年6月1日から2031年5月31日まで", "賃料　月額 220,000円（消費税込み）　管理費　なし", "保証金　1,320,000円（契約の終了のときに返還する）　権利金　なし"],
+      "read": { "lease": true, "kind": "shop", "name": "本町ビル", "address": "架空県架空市本町5番5号", "room": "1階店舗", "use": "other", "area": 48.2, "tenant": "株式会社見本珈琲", "from": "2026-06-01", "to": "2031-05-31", "rent": 220000, "common": null, "keyMoney": 0, "deposit": 1320000 },
+      "want": { "kind": "shop", "use": "other", "area": 48.2, "tenant": "株式会社見本珈琲", "from": "2026-06", "to": "2031-05", "rent": 220000, "deposit": 1320000 }
+    },
+    {
+      "id": "L-03", "title": "駐車場使用契約書",
+      "lines": ["貸主 架空 太一　　借主 佐藤 次郎", "駐車場の名称　北町駐車場　所在地　東京都架空区北町8-8　区画番号 7番", "使用期間　令和8年1月1日から令和8年12月31日まで", "使用料　1か月 11,000円（税込）　敷金 11,000円"],
+      "read": { "lease": true, "kind": "parking", "name": "北町駐車場", "address": "東京都架空区北町8-8", "room": "7番", "use": "other", "area": null, "tenant": "佐藤 次郎", "from": "2026-01-01", "to": "2026-12-31", "rent": 11000, "common": null, "keyMoney": null, "deposit": 11000 },
+      "want": { "kind": "parking", "tenant": "佐藤次郎", "from": "2026-01", "to": "2026-12", "rent": 11000, "deposit": 11000 }
+    },
+    {
+      "id": "L-04", "title": "賃貸借契約の更新に関する覚書",
+      "lines": ["貸主（甲）架空 太一と借主（乙）山田 花子は、架空荘 101号室（東京都架空区架空町1-2-3）の賃貸借契約を、次のとおり更新する。", "更新後の期間　2028年4月1日から2030年3月31日まで", "更新後の賃料　月額 72,000円　共益費 5,000円", "敷金は、いま預かっている額のまま変えない。"],
+      "read": { "lease": true, "kind": "apartment", "name": "架空荘", "address": "東京都架空区架空町1-2-3", "room": "101号室", "use": "home", "area": null, "tenant": "山田 花子", "from": "2028-04-01", "to": "2030-03-31", "rent": 72000, "common": 5000, "keyMoney": null, "deposit": null },
+      "want": { "tenant": "山田花子", "from": "2028-04", "to": "2030-03", "rent": 77000, "keyMoney": null, "deposit": null }
+    },
+    {
+      "id": "L-05", "title": "業務委託契約書",
+      "lines": ["委託者 架空 太一　受託者 見本デザイン事務所", "業務の内容　看板のデザイン", "委託料　165,000円", "期間　2026年4月1日から2026年5月31日まで"],
+      "read": { "lease": false },
+      "want": null
+    }
+  ]
+}

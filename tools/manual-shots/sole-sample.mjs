@@ -24,8 +24,27 @@ export const MIHON_HOME = {
   loans: [{ scope: 'both', lender: '見本銀行 本店', address: '見本県見本市本町 2-1', original: 30_000_000, borrowedOn: '2024-05-15', from: '2024-06', to: '2059-05', balance: 28_060_000, certifiedOn: '2026-10-20', refinanced: null, direct: false }],
 };
 
-/** 見本の店を作り、画面からの要求に答える関数を返す。`answers` は、確定申告の答えに足すもの。 */
-export async function soleShop(answers = {}) {
+/** 貸している物件（架空のアパートと駐車場）。 */
+const lease = (id, room, tenant, amount, use = 'home') => ({
+  id, room, tenant, use, area: use === 'home' ? 24.5 : null, from: '2025-04', to: null, rents: [{ from: '2025-04', amount }], keyMoney: 0, deposit: use === 'home' ? amount * 2 : 0,
+});
+const RENTALS = [
+  { kind: 'apartment', name: 'みどり荘', address: '東京都見本区見本町 4-5-6', count: 4, leases: [lease('l1', '101', '山田 太郎', 68_000), lease('l2', '102', '佐藤 花子', 66_000), lease('l3', '201', '鈴木 一郎', 70_000)] },
+  { kind: 'parking', name: '北町駐車場', address: '東京都見本区北町 7-8', count: 3, leases: [lease('p1', '1', '高橋 直子', 11_000, 'other')] },
+];
+/** 見分けの見本の答え（AI は使わない）。「見本設備」だけは、どちらの分か分からないと答える。 */
+const split = async (r) => {
+  const rows = r.messages[0].content.split('\n').filter((l) => l.startsWith('{"n"')).map((l) => JSON.parse(l));
+  return { tokensUsed: 1, text: JSON.stringify({ rows: rows.map((x) => ({ n: x.n, target: x.party === '見本設備' ? null : /みどり荘/.test(x.memo) ? 'R1' : 'business', why: '見本' })) }) };
+};
+
+/**
+ * 見本の店を作り、画面からの要求に答える関数を返す。
+ *
+ * @param answers 確定申告の答えに足すもの
+ * @param rental アパートと駐車場も貸している店にする
+ */
+export async function soleShop(answers = {}, rental = false) {
   const settings = {
     ...DEFAULT_TENANT_SETTINGS, company: { ...DEFAULT_TENANT_SETTINGS.company, businessForm: 'sole', legalName: '見本文具店' },
     accounting: { ...DEFAULT_TENANT_SETTINGS.accounting, enabled: true, officerUserIds: [ME.id], startMonth: '2026-01', taxpayer: 'exempt', taxRule: null, taxMethod: 'included', sole: { ...DEFAULT_TENANT_SETTINGS.accounting.sole, filing: 'blue' } },
@@ -38,10 +57,10 @@ export async function soleShop(answers = {}) {
   const store = new MemoryAccountingStore();
   const service = new AccountingService({
     store, repo, now: () => new Date(NOW_FILING), files: { put: async () => undefined, get: async () => null, remove: async () => undefined }, expenses: { listItems: async () => [] }, payroll: { listRuns: async () => [], listSlips: async () => [] },
-    employees: { listEmployees: async () => [] }, sales: { listDocs: async () => [], listOrders: async () => [] }, llmFor: async () => ({ name: 'gemini', complete: async () => { throw new Error('AI は使わない'); } }),
+    employees: { listEmployees: async () => [] }, sales: { listDocs: async () => [], listOrders: async () => [] }, llmFor: async () => ({ name: 'gemini', complete: rental ? split : async () => { throw new Error('AI は使わない'); } }),
   });
   await store.saveAccounts(T, bkDefaultAccounts('sole'));
-  const add = (date, party, debit, credit, amount) => store.addEntry(T, { date, party, memo: '', source: 'manual', sourceId: '', decided: 'user', reason: '', lines: [...line('debit', debit, amount), ...line('credit', credit, amount)] }, ME.id);
+  const add = (date, party, debit, credit, amount, memo = '') => store.addEntry(T, { date, party, memo, source: 'manual', sourceId: '', decided: 'user', reason: '', lines: [...line('debit', debit, amount), ...line('credit', credit, amount)] }, ME.id);
   for (let m = 1; m <= 12; m += 1) {
     const day = (d) => `2026-${String(m).padStart(2, '0')}-${d}`;
     await add(day('28'), '店の売上', 'cash', 'sales', 780_000 + ((m * 37) % 11) * 14_000);
@@ -49,6 +68,16 @@ export async function soleShop(answers = {}) {
     await add(day('25'), '見本不動産', 'rent', 'cash', 88_000);
     await add(day('26'), '見本電力', 'utilities', 'cash', 12_400 + ((m * 13) % 5) * 1_100);
     await add(day('27'), '見本通信', 'communication', 'cash', 7_800);
+  }
+  if (rental) {
+    for (const r of RENTALS) ok(await service.rentals.save(who, r));
+    const paid = [['山田 太郎', 68_000], ['佐藤 花子', 66_000], ['鈴木 一郎', 70_000], ['高橋 直子', 11_000]];
+    for (let m = 1; m <= 12; m += 1) for (const [name, amount] of paid) if (!(name === '佐藤 花子' && m === 12)) await add(`2026-${String(m).padStart(2, '0')}-27`, name, 'cash', 'rental-income', amount);
+    await add('2026-06-10', '見本区', 'taxes', 'cash', 184_000, 'みどり荘の固定資産税');
+    await add('2026-08-03', '見本工務店', 'repair', 'cash', 132_000, 'みどり荘 201 のエアコンの交換');
+    await add('2026-10-12', '見本損保', 'insurance', 'cash', 38_000, 'みどり荘の火災保険');
+    await add('2026-09-08', '見本設備', 'repair', 'cash', 27_500, '水漏れの修理');
+    await service.sync(T);
   }
   for (let m = 1; m <= 12; m += 1) { const month = `2026-${String(m).padStart(2, '0')}`; await store.closeMonth(T, { month, status: 'closed', closedBy: ME.id, closedAt: '2027-01-10T00:00:00Z' }, await store.fingerprint(T, month)); }
   for (const k of BK_SOLE_CLOSING_KINDS) ok(await service.closing.act(who, '2026-12', k, 'none'));
@@ -65,6 +94,7 @@ export async function soleShop(answers = {}) {
   await add('2027-01-26', '見本電力', 'utilities', 'cash', 13_500);
   await add('2027-01-27', '見本通信', 'communication', 'cash', 7_800);
   await add('2027-01-29', '見本損保', 'insurance', 'cash', 5_600);
+  if (rental) await service.sync(T);
   ok(await service.setShare(who, { accountId: 'utilities', party: '見本電力', label: '自宅の電気', basis: '家 60 平方メートルのうち、仕事部屋が 12 平方メートル', business: 12, total: 60, fromYear: 2027 }));
   ok(await service.setShare(who, { accountId: 'rent', party: '見本不動産', label: '店の家賃', basis: '全額を事業に使う', businessPct: 100, fromYear: 2026 }));
   const app = new Hono();

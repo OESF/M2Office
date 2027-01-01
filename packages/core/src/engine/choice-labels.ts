@@ -6,7 +6,7 @@
  * 並べ忘れは `test/describe-choices.test.ts` が見つける。
  */
 
-import { COMPANY_RULE_LABELS, CRM_ACCOUNT_STATUS_LABELS, CRM_LOST_REASON_LABELS, CRM_RELATION_LABELS, DECISION_CHOICE_LABELS, LIBRARY_SHARE_LABELS, PROJECT_STATUS_LABELS } from '@m2office/shared';
+import { BK_RENTAL_KINDS, BK_RENTAL_USES, COMPANY_RULE_LABELS, CRM_ACCOUNT_STATUS_LABELS, CRM_LOST_REASON_LABELS, CRM_RELATION_LABELS, DECISION_CHOICE_LABELS, LIBRARY_SHARE_LABELS, PROJECT_STATUS_LABELS } from '@m2office/shared';
 
 /** お客様から見て、相手の会社が何に当たるか。 */
 const CRM_RELATION_NAMES: Record<string, string> = Object.fromEntries(Object.entries(CRM_RELATION_LABELS).map(([k, v]) => [k, v.label]));
@@ -52,6 +52,9 @@ const LABELS: Record<string, Record<string, string>> = {
   'accounting.add_repeat.amount_kind': { monthly: '毎月の額', whole: '全体の額' },
   'accounting.set_unit.action': { add: '足すか直す', stop: 'やめる' },
   'accounting.mark_unit.kind': { party: '相手', account: '科目' },
+  'accounting.set_rental.kind': BK_RENTAL_KINDS,
+  'accounting.set_tenant.change': { add: '借りている人を足す', rent: '家賃を変える', leave: '出た月を入れる' },
+  'accounting.set_tenant.use': BK_RENTAL_USES,
   'accounting.budget_edit.change': { more: '増やす', less: '減らす', set: 'その額にする' },
   'accounting.budget_edit.measure': { percent: '割合', yen_monthly: '毎月の額', yen_whole: '期間の全体の額' },
   'accounting.sole_settings.filing': { blue: '青色申告', white: '白色申告' },

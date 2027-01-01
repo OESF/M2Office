@@ -93,7 +93,7 @@ test('見本の帳簿の間は、会社の記録を入れず、知らせも AI �
 
 const OWNER = process.env['DATABASE_OWNER_URL'] ?? 'postgres://m2office:m2office@localhost:3105/m2office';
 const APP = process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office';
-const TABLES = ['bk_units', 'bk_unit_marks', 'bk_unit_rules', 'bk_budgets', 'bk_repeats', 'bk_party_names', 'bk_opening_parts', 'bk_accounts', 'bk_vouchers', 'bk_entries', 'bk_lines', 'bk_bank_accounts', 'bk_bank_files', 'bk_bank_rows', 'bk_rules', 'bk_periods', 'bk_events', 'bk_advice', 'bk_notes', 'bk_state', 'bk_assets', 'bk_closings', 'bk_filers', 'bk_returns', 'bk_outlooks', 'bk_tax_answers', 'bk_deadlines', 'bk_loans', 'bk_cash_plans', 'bk_moves'];
+const TABLES = ['bk_units', 'bk_unit_marks', 'bk_unit_rules', 'bk_budgets', 'bk_repeats', 'bk_party_names', 'bk_opening_parts', 'bk_accounts', 'bk_vouchers', 'bk_entries', 'bk_lines', 'bk_bank_accounts', 'bk_bank_files', 'bk_bank_rows', 'bk_rules', 'bk_periods', 'bk_events', 'bk_advice', 'bk_notes', 'bk_state', 'bk_assets', 'bk_closings', 'bk_filers', 'bk_returns', 'bk_outlooks', 'bk_tax_answers', 'bk_deadlines', 'bk_loans', 'bk_cash_plans', 'bk_moves', 'bk_rentals', 'bk_rental_marks', 'bk_rental_rules'];
 
 dbTest('見本の帳簿（PostgreSQL）: 空の帳簿にだけ入り、印のある帳簿だけが消え、前の状態に戻る', { url: OWNER, migration: 259, ready: (c) => c.query('select sample from bk_state limit 0') }, async () => {
   const owner = new pg.Client({ connectionString: OWNER });

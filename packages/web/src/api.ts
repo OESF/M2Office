@@ -8,7 +8,7 @@
  */
 
 import type { CompanyDesignView, LawGap, MailOverview, OnsiteLawWatchView, MailThreadDetail, SiteEditView, SlideDesign,
-  BkAccount, BkAccountFile, BkAccountItem, BkAccountPlan, BkListRow, BkAdvice, BkAsset, BkAssetGuess, BkAssetOption, BkBankAccount, BkBankRow, BkCashTried, BkCashView, BkPlan, BkLoanView, BkLoanReading, BkCheck, BkClosingAnswers, BkClosingKind, BkClosingView, BkCorpAnswers, BkCorpFormat, BkCorpView, BkIncomeAnswers, BkIncomeClosed, BkIncomeFormat, BkIncomeRead, BkPriorRead, BkPriorUndo, BkIncomeView, BkCtAnswers, BkDeadlineView, BkOutlookDeals, BkOutlookView, BkPlanDraft, BkFiler, BkReturnFormat, BkReturnView, BkEntry, BkExportFormat, BkMonthResult, BkNote, BkPeriod, BkRule, BkLateView, BkRepeatView, BkBudgetSums, BkBudgetView, BkBankView, BkMoveView, BkStoryPart, BkBreakdown, BkPartyName, BkOpeningPart, BkShare, BkSlipDraft, BkStatements, BkSection, BkTaxRecord, BkTrial, BkUnit, BkUnitResult, BkUnitRule, BkUnitShare, BkVoucher, BkWhatIf, BkWhatIfResult, AccountingSettings, BkSampleMark,
+  BkAccount, BkAccountFile, BkAccountItem, BkAccountPlan, BkListRow, BkAdvice, BkAsset, BkAssetGuess, BkAssetOption, BkBankAccount, BkBankRow, BkCashTried, BkCashView, BkPlan, BkLoanView, BkLoanReading, BkCheck, BkClosingAnswers, BkClosingKind, BkClosingView, BkCorpAnswers, BkCorpFormat, BkCorpView, BkIncomeAnswers, BkIncomeClosed, BkIncomeFormat, BkIncomeRead, BkPriorRead, BkPriorUndo, BkIncomeView, BkCtAnswers, BkDeadlineView, BkOutlookDeals, BkOutlookView, BkPlanDraft, BkFiler, BkReturnFormat, BkReturnView, BkEntry, BkExportFormat, BkMonthResult, BkNote, BkPeriod, BkRule, BkLateView, BkRepeatView, BkBudgetSums, BkBudgetView, BkBankView, BkMoveView, BkStoryPart, BkBreakdown, BkPartyName, BkOpeningPart, BkShare, BkSlipDraft, BkStatements, BkSection, BkTaxRecord, BkTrial, BkUnit, BkUnitResult, BkUnitRule, BkLease, BkPropertyStatement, BkRental, BkRentalResult, BkRentalRule, BkRentCheck, BkUnitShare, BkVoucher, BkWhatIf, BkWhatIfResult, AccountingSettings, BkSampleMark,
 } from '@m2office/shared';
 import type { SiteChatAiField, SiteChatConfig, SiteChatQa, SiteChatState } from '@m2office/shared';
 import type { ReceptionCheckinView, ReceptionDevice, ReceptionDeviceRole, ReceptionPurpose, ReceptionResponseKind, ReceptionLanguage, ReceptionSettings, ReceptionSummary, ReceptionVisitView } from '@m2office/shared';
@@ -620,6 +620,8 @@ export interface AccountingOverview {
   settings: AccountingSettings;
   /** 確定申告のタブを出すか（個人事業。第61.13節） */
   income: boolean;
+  /** 貸している物件の数と、不動産の分か決まっていない仕訳の数（個人事業の、経理の担当だけ。第61.22.5節） */
+  rentals: { count: number; loose: number } | null;
   /** 見本の帳簿の印（第58.29節）。本物の帳簿では `null` */
   sample: BkSampleMark | null;
   fiscalStartMonth: number;
@@ -641,6 +643,20 @@ export interface AccountingOverview {
   aiReady: boolean;
 }
 
+/** 「不動産」の画面の中身（第61.22.5節）。額はサーバーが計算したもの。 */
+export interface AccountingRentalsView {
+  year: number;
+  rentals: BkRental[];
+  /** 物件に付けられる、固定資産の台帳の資産 */
+  assets: { id: string; name: string }[];
+  rules: (BkRentalRule & { text: string })[];
+  results: BkRentalResult[];
+  gaps: BkRentCheck[];
+  loose: { id: string; date: string; party: string; memo: string; account: string; amount: number }[];
+  property: Omit<BkPropertyStatement, 'pages'> | null;
+  answers: Pick<BkSoleAnswers, 'rentalScale' | 'rentalOnly'>;
+}
+
 /** 仕訳 1 つと、直すときに使うもの（第58.6節）。 */
 export interface AccountingEntryDetail {
   entry: BkEntry;
@@ -649,6 +665,8 @@ export interface AccountingEntryDetail {
   events: { label: string; by: string; at: string }[];
   /** 部門（使っていないか、売上と費用の行が無ければ `null`） */
   units: { units: { id: string; name: string }[]; mark: { shares: BkUnitShare[]; rows: string[] | null } | null; text: string; by: string; rule: boolean } | null;
+  /** 不動産の分か、事業の分か（貸している物件が無いか、売上と費用の行が無ければ `null`） */
+  rental: { options: { id: string; name: string; leases: { id: string; name: string }[] }[]; target: string | null; leaseId: string; pct: number; by: string; text: string; why: string } | null;
   /** つなげる相手（請求書・書類・立替え・給与） */
   open: { ref: string; accountId: string; amount: number; party: string; date: string }[];
   /** 同じ支払いかもしれない明細の仕訳 */
@@ -3048,6 +3066,13 @@ export const api = {
     unitLoose: (from: string, to: string) => call<{ entries: BkEntry[] }>(`/accounting/unit-loose?from=${from}&to=${to}`),
     /** 仕訳 1 つに部門を付ける（締めた月でもよい）。 */
     markUnit: (id: string, input: { shares?: BkUnitShare[]; rows?: string[]; remember?: boolean }) => call<{ text: string; more: number }>(`/accounting/entries/${encodeURIComponent(id)}/unit`, { method: 'PUT', body: JSON.stringify(input) }),
+    rentals: (year?: number) => call<{ rentals: AccountingRentalsView }>(`/accounting/rentals${year ? `?year=${year}` : ''}`),
+    saveRental: ({ id, ...input }: Partial<BkRental>) => call<{ rental: BkRental; marked: number }>(`/accounting/rentals${id ? `/${encodeURIComponent(id)}` : ''}`, { method: id ? 'PUT' : 'POST', body: JSON.stringify(input) }),
+    deleteRental: (id: string) => call<{ ok: true; kept: boolean }>(`/accounting/rentals/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    readLease: (file: File) => call<{ rental: BkRental; lease: BkLease; added: boolean; asks: string[]; marked: number }>('/accounting/rentals/contract', { method: 'POST', body: file, headers: { 'content-type': file.type || 'application/octet-stream' } }),
+    forgetRental: (key: string) => call<{ ok: true }>(`/accounting/rental-rules?key=${encodeURIComponent(key)}`, { method: 'DELETE' }),
+    /** 仕訳が、どの物件の分か、事業の分か（`target` は空で事業、`all` で不動産の共通） */
+    markRental: (id: string, input: { target: string; leaseId?: string; pct?: number; remember?: boolean }) => call<{ text: string; more: number }>(`/accounting/entries/${encodeURIComponent(id)}/rental`, { method: 'PUT', body: JSON.stringify(input) }),
     setPayrollUnits: (units: boolean) => call<{ linked: boolean }>('/accounting/payroll', { method: 'PUT', body: JSON.stringify({ units }) }),
     budget: (year?: string, version?: number) => call<{ budget: BkBudgetView }>(`/accounting/budget?${new URLSearchParams({ ...(year ? { year } : {}), ...(version === undefined ? {} : { version: String(version) }) })}`),
     draftBudget: (year: string) => call<{ budget: BkBudgetView }>('/accounting/budget/draft', { method: 'POST', body: JSON.stringify({ year }) }),

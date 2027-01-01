@@ -19,7 +19,7 @@ export function AccountingSoleStatement({ o, changeKey, onTab }: { o: Accounting
   const [year, setYear] = useState<number | undefined>();
   const [note, setNote] = useState<ExpenseNote>(null);
   const [busy, setBusy] = useState(false);
-  const [page, setPage] = useState(1);
+  const [page, setPage] = useState('');
   const load = useCallback((y?: number) => api.accounting.soleStatement(y).then((r) => { setV(r.statement); setYear(r.statement.year); }).catch((e) => setNote({ kind: 'error', text: describeError(e, '読めませんでした') })), []);
   useEffect(() => { void load(year); }, [load, year, changeKey, o.open]);
   if (!v) return <><ExpenseNoteText note={note} />{!note && <p className="muted">読み込み中…</p>}</>;
@@ -33,12 +33,16 @@ export function AccountingSoleStatement({ o, changeKey, onTab }: { o: Accounting
   };
   const first = Number((o.settings.startMonth ?? today()).slice(0, 4));
   const years = Array.from({ length: Math.max(1, Number(today().slice(0, 4)) - first + 1) }, (_, k) => first + k).reverse();
-  const shown = v.pages.find((p) => p.no === page) ?? v.pages[0]!;
+  const rent = v.property;
+  // 事業と不動産の両方がある人は、事業の次に不動産用のページを続ける
+  const pages = [...v.pages.map((p) => ({ key: `b${p.no}`, label: rent ? `事業 ${p.no}` : `${p.no} ページ`, p })), ...(rent?.pages ?? []).map((p) => ({ key: `r${p.no}`, label: `不動産 ${p.no}`, p }))];
+  const shown = pages.find((x) => x.key === page) ?? pages[0];
+  const notes = [...v.notes, ...(rent?.notes ?? [])];
   const blue = v.filing === 'blue';
   return (
     <div className="exp-review bk-closing">
       <div className="row wrap exp-bar">
-        <label>年<select value={v.year} onChange={(e) => { setPage(1); setYear(Number(e.target.value)); }}>{years.map((y) => <option key={y} value={y}>{y} 年</option>)}</select></label>
+        <label>年<select value={v.year} onChange={(e) => { setPage(''); setYear(Number(e.target.value)); }}>{years.map((y) => <option key={y} value={y}>{y} 年</option>)}</select></label>
         <span className="exp-name">{v.title}</span>
         <span className="muted small">{v.ready ? '' : '下書き'}</span>
         <span className="grow" />
@@ -56,8 +60,10 @@ export function AccountingSoleStatement({ o, changeKey, onTab }: { o: Accounting
         </section>
       )}
       <section className="card exp-form">
-        <h3>所得金額 {yen(v.income)}</h3>
-        {blue && <p className="small">青色申告特別控除 {yen(v.deduction.amount)}　<span className="muted">{v.deduction.why}</span></p>}
+        {v.business && <h3>{rent ? '事業の' : ''}所得金額 {yen(v.income)}</h3>}
+        {rent && <h3>不動産の所得金額 {yen(rent.income)}{rent.declared !== rent.income && <span className="muted small">（申告書に書く額 {yen(rent.declared)}）</span>}</h3>}
+        {rent && <p className="small muted">{rent.scale.why}</p>}
+        {blue && <p className="small">青色申告特別控除 {yen(v.deduction.amount + (rent?.deduction ?? 0))}　<span className="muted">{v.deduction.why}</span></p>}
         {blue && (
           <>
             <label className="exp-check"><input type="checkbox" checked={v.answers.etax} disabled={busy} onChange={(e) => void save({ etax: e.target.checked })} />確定申告を e-Tax で送る</label>
@@ -66,9 +72,10 @@ export function AccountingSoleStatement({ o, changeKey, onTab }: { o: Accounting
         )}
         <Notes value={v.answers.notes} busy={busy} onSave={(notes) => void save({ notes })} />
       </section>
-      {v.notes.length > 0 && <ul className="bk-checks" aria-label="確かめること">{v.notes.map((n) => <li key={n} className="is-warn">{n}</li>)}</ul>}
-      <div className="segmented" role="group" aria-label="ページ">{v.pages.map((p) => <button key={p.no} className={shown.no === p.no ? 'on' : ''} aria-pressed={shown.no === p.no} onClick={() => setPage(p.no)}>{p.no} ページ</button>)}</div>
-      <Page p={shown} />
+      {rent && rent.lacks.length > 0 && <ul className="bk-checks" aria-label="不動産で入れること">{rent.lacks.map((n) => <li key={n} className="is-warn">{n}</li>)}</ul>}
+      {notes.length > 0 && <ul className="bk-checks" aria-label="確かめること">{notes.map((n) => <li key={n} className="is-warn">{n}</li>)}</ul>}
+      <div className="segmented" role="group" aria-label="ページ">{pages.map((x) => <button key={x.key} className={shown?.key === x.key ? 'on' : ''} aria-pressed={shown?.key === x.key} onClick={() => setPage(x.key)}>{x.label}</button>)}</div>
+      {shown && <Page p={shown.p} />}
     </div>
   );
 }
@@ -105,7 +112,7 @@ function Table({ t }: { t: BkSoleTable }) {
       <thead><tr>{t.columns.map((c) => <th key={c.key} className={c.money ? 'num' : ''}>{c.label}</th>)}</tr></thead>
       <tbody>
         {t.rows.length === 0 && <tr><td colSpan={t.columns.length} className="muted small">ありません</td></tr>}
-        {t.rows.map((r, n) => <tr key={n}>{t.columns.map((c) => <td key={c.key} className={c.money ? 'num' : ''}>{cell(r, c.key, c.money)}</td>)}</tr>)}
+        {t.rows.map((r, n) => <tr key={n}>{t.columns.map((c) => <td key={c.key} className={c.money ? 'num' : String(r[c.key] ?? '').length <= 8 ? 'bk-nowrap' : ''}>{cell(r, c.key, c.money)}</td>)}</tr>)}
         {t.total && <tr className="bk-total">{t.columns.map((c, n) => <td key={c.key} className={c.money ? 'num' : ''}>{n === 0 && !t.total![c.key] ? '計' : cell(t.total!, c.key, c.money)}</td>)}</tr>}
       </tbody>
     </table></div>

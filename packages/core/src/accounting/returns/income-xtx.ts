@@ -145,7 +145,7 @@ function secondPages(i: IncomeXtxInput): FormItem[] {
   const a: BkIncomeAnswers = r.loss.sheet ? { ...i.answers, social: [], small: [], life: [], earthquake: [], gifts: [], slips: i.answers.slips.map((s) => ({ ...s, social: 0, life: 0, earthquake: 0 })) } : i.answers;
   const b = r.boxes;
   const incomes = [
-    ...payersOf(a, books).map((p) => ({ kind: '事業(営業等)', item: '', ...p, name: p.party })),
+    ...payersOf(a, books).map((p) => ({ kind: books.property?.only ? '不動産' : '事業(営業等)', item: '', ...p, name: p.party })),
     ...a.slips.map((s) => ({ kind: s.kind === 'salary' ? '給与' : '雑(公的年金等)', item: s.kind === 'salary' ? '給料' : '', address: s.address, name: s.payer, pay: s.pay, tax: s.tax })),
   ];
   const slip = (k: 'social' | 'life' | 'earthquake') => a.slips.reduce((n, s) => n + s[k], 0);
@@ -178,7 +178,7 @@ function secondPages(i: IncomeXtxInput): FormItem[] {
   const widow = (b['17'] ?? 0) > 0;
   const other = a.slips.some((s) => s.kind === 'salary') || b['7'] !== undefined;
   return pages({
-    withheld: sumOf(b['49'] ?? 0), ...(late.length > 0 ? { restName: REST, restTax: sumOf(late.reduce((n, x) => n + x.tax, 0)) } : {}),
+    rentBefore: books.property?.special ? sumOf(books.property.special) : undefined, rentDeduction: money(books.property?.deduction), withheld: sumOf(b['49'] ?? 0), ...(late.length > 0 ? { restName: REST, restTax: sumOf(late.reduce((n, x) => n + x.tax, 0)) } : {}),
     ...paid(BK_INCOME_LIFE, a.life, slip('life'), 'newGeneral'), ...paid(BK_INCOME_QUAKE, a.earthquake, slip('earthquake'), 'quake'),
     clause: cut(clauseText(a, r), 100), ...(deducted.length > 0 ? { giftAddress: cut(deducted[0]!.address, 60), giftName: cut(`${deducted[0]!.to}${deducted.length > 1 ? 'ほか' : ''}`, 40), gifts: money(add(deducted)) } : {}),
     widow: mark(widow && a.widow === 'widow'), widowBy: widow && a.widow === 'widow' && a.widowBy ? own('kubun_CD', Object.keys(BK_INCOME_WIDOW).indexOf(a.widowBy) + 1) : undefined, singleParent: mark(widow && a.widow === 'single-parent'),
@@ -198,8 +198,9 @@ export function buildIncomeXtx(i: IncomeXtxInput): string {
   const b = r.boxes;
   const blue = statement.filing === 'blue';
   const sheet = statementValues({ statement, address: i.filer.address, place: i.place, phone: i.filer.phone, openedOn: a.openedOn, closedOn: a.closedOn, workers: workersOf(a, i.books), parties: i.parties });
+  const books = statement.answers.goodBooks ? '1' : '2';
   const others: Record<string, string | undefined> = {
-    nextYear: gen('era', 5) + gen('yy', year + 1 - 2018), blue: mark(blue), books: statement.answers.goodBooks ? '1' : '2', adjusted: r.adjusted > 0 ? String(r.adjusted) : undefined, self: a.medical.kind === 'self' && (b['28'] ?? 0) > 0 ? '1' : undefined,
+    nextYear: gen('era', 5) + gen('yy', year + 1 - 2018), blue: mark(blue), ...(statement.business ? { books } : {}), ...(statement.property ? { rentBooks: books } : {}), adjusted: r.adjusted > 0 ? String(r.adjusted) : undefined, self: a.medical.kind === 'self' && (b['28'] ?? 0) > 0 ? '1' : undefined,
     single: a.widow === 'single-parent' && (b['17'] ?? 0) > 0 ? '1' : undefined, spouseSpecial: r.counts.spouse === 'special' ? '1' : undefined, specificCount: money(r.counts.specificRelative),
     loss: mark(r.loss.sheet), yearEnd: (b['35'] ?? 0) > 0 && !r.housing ? '1' : undefined,
   };
@@ -222,5 +223,5 @@ export function buildIncomeXtx(i: IncomeXtxInput): string {
     const n = b[key];
     return n === undefined || (n === 0 && !ZERO_TOO.has(key)) ? undefined : String(n);
   };
-  return wrapReturn('shotoku', INCOME_PROCEDURE, it, writeForms(incomeForms(blue), { it, today: i.today, name: i.filer.name, value, list: (name) => lists[name] ?? [] }));
+  return wrapReturn('shotoku', INCOME_PROCEDURE, it, writeForms(incomeForms(blue, { business: statement.business, property: !!statement.property }), { it, today: i.today, name: i.filer.name, value, list: (name) => lists[name] ?? [] }));
 }

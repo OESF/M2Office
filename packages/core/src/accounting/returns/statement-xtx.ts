@@ -6,7 +6,8 @@
  */
 
 import type { BkSoleRow, BkSoleStatementView, BkSoleTable } from '@m2office/shared';
-import { cut, gen, monthDay, day, own, phoneOf, type FormItem } from './etax.js';
+import { cut, monthDay, day, own, phoneOf, yearMonth, type FormItem } from './etax.js';
+import { propertyValues } from './property-xtx.js';
 
 /** 専従者 1 人の、決算書に書くこと。 */
 export interface StatementWorker { name: string; relation: string; birthDate: string | null; months: number; amount: number | null }
@@ -44,8 +45,78 @@ export function pages(first: FormItem, lists: Record<string, [items: FormItem[],
   return Array.from({ length: count }, (_, i) => ({ ...(i === 0 ? first : {}), ...Object.fromEntries(parts.map(([k, p]) => [k, p[i] ?? []])) }));
 }
 
-/** 決算書の値（1 つだけの欄と、くり返しの一覧）を作る。 */
+/** 生まれた日から、年の終わりの年齢。 */
+export const age = (birth: string | null, year: number): string | undefined => (birth ? String(Math.max(1, year - Number(birth.slice(0, 4)))) : undefined);
+
+/** 表の「2026 年 4 月」を、様式の年月にする。 */
+export const rowMonth = (t: unknown): string | undefined => { const m = /(\d+) 年 (\d+) 月/.exec(String(t)); return m ? yearMonth(`${m[1]}-${m[2]!.padStart(2, '0')}-28`) : undefined; };
+
+/** 内訳の表の相手の、名前と所在地（分かっているときだけ）。 */
+export const partyOf = (known: StatementInput['parties']) => (r: BkSoleRow): { name: string | undefined; address?: string } => {
+  const address = cut(known.get(String(r['party']))?.address ?? '', 100);
+  return { name: /^（相手の名前なし）$/.test(String(r['party'])) ? undefined : cut(String(r['party'] ?? ''), 30), ...(address ? { address } : {}) };
+};
+
+const n0 = (v: unknown) => Number(v ?? 0);
+
+/** 減価償却費の計算の行と、計・次葉合計。 */
+export function assetItems(owned: readonly BkSoleRow[], size: number): { items: FormItem[]; sums: FormItem } {
+  const add = (l: readonly BkSoleRow[], k: string) => money(l.reduce((n, r) => n + n0(r[k]), 0));
+  const items = owned.map((r): FormItem => ({
+    name: cut(String(r['name']), 16), acquired: rowMonth(r['acquired']), cost: money(r['cost']), base: money(r['base']), method: cut(String(r['method'] ?? ''), 10), life: n0(r['life']) >= 2 ? String(r['life']) : undefined, rate: r['rate'] ? n0(r['rate']).toFixed(3) : undefined,
+    months: n0(r['months']) >= 1 ? String(r['months']) : undefined, normal: money(r['normal']), extra: money(r['extra']), total: money(r['total']), pct: String(r['pct'] ?? 100), necessary: money(r['necessary']), left: money(r['left']), note: cut(String(r['note'] ?? ''), 15),
+  }));
+  const over = owned.slice(size);
+  return {
+    items, sums: owned.length === 0 ? {} : {
+      normal: add(owned, 'normal'), total: add(owned, 'total'), necessary: add(owned, 'necessary'), left: add(owned, 'left'),
+      ...(over.length > 0 ? { assetRest: '次葉合計', restNormal: add(over, 'normal'), restTotal: add(over, 'total'), restNecessary: add(over, 'necessary'), restLeft: add(over, 'left') } : {}),
+    },
+  };
+}
+
+/** 空いた行に入りきらない科目を、最後の行の「その他」にまとめる。 */
+function fold(list: { label: string; open: number; close: number }[], max: number): FormItem[] {
+  const kept = list.length <= max ? list : [...list.slice(0, max - 1), list.slice(max - 1).reduce((x, r) => ({ label: 'その他', open: x.open + r.open, close: x.close + r.close }), { label: '', open: 0, close: 0 })];
+  return kept.map((r) => ({ name: cut(r.label, 10), open: money(r.open), close: money(r.close) }));
+}
+
+/**
+ * 貸借対照表の値。
+ *
+ * @param size 様式に名前の書いてある行の数と、空いた行の数
+ * @returns `values` は行の順の値（`ao`・`ac` は資産の期首と期末、`do`・`dc` は負債）と合計
+ */
+export function balanceItems(t: BkSoleTable, size: { assets: number; debts: number; moreAssets: number; moreDebts: number }) {
+  const side = (r: BkSoleRow, k: 'asset' | 'debt') => ({ label: String(r[`${k}Label`]), open: n0(r[`${k}Open`]), close: n0(r[`${k}Close`]) });
+  const draws = t.rows.findIndex((r) => r['assetLabel'] === '事業主貸');
+  // 負債の終わり。一般用は貸倒引当金の行、不動産所得用は事業主借の行の前まで
+  const ends = ['貸倒引当金', '事業主借'].map((x) => t.rows.findIndex((r) => r['debtLabel'] === x)).find((n) => n >= 0)!;
+  const own = (label: string) => t.rows.slice(ends).map((r) => side(r, 'debt')).find((r) => r.label === label);
+  const values: Record<string, string | undefined> = {};
+  for (let n = 0; n < size.assets; n++) { const r = side(t.rows[n]!, 'asset'); values[`ao${n}`] = money(r.open); values[`ac${n}`] = money(r.close); }
+  for (let n = 0; n < size.debts; n++) { const r = side(t.rows[n]!, 'debt'); values[`do${n}`] = money(r.open); values[`dc${n}`] = money(r.close); }
+  Object.assign(values, { aoSum: sumOf(n0(t.total?.['assetOpen'])), acSum: sumOf(n0(t.total?.['assetClose'])), doSum: sumOf(n0(t.total?.['debtOpen'])), dcSum: sumOf(n0(t.total?.['debtClose'])) });
+  return {
+    values, draw: money(side(t.rows[draws]!, 'asset').close), loan: money(own('事業主借')?.close), capitalOpen: sumOf(own('元入金')?.open ?? 0), capital: sumOf(own('元入金')?.close ?? 0), before: sumOf(own('青色申告特別控除前の所得金額')?.close ?? 0),
+    moreAssets: fold(t.rows.slice(size.assets, draws).map((r) => side(r, 'asset')), size.moreAssets), moreDebts: fold(t.rows.slice(size.debts, ends).map((r) => side(r, 'debt')), size.moreDebts),
+  };
+}
+
+/** 決算書の値（1 つだけの欄と、くり返しの一覧）を作る。事業の決算書に、不動産用の決算書を足す。 */
 export function statementValues(i: StatementInput): { values: Record<string, string | undefined>; lists: Record<string, FormItem[]> } {
+  const s = i.statement;
+  const began = i.openedOn ?? `${s.from}-01`;
+  const start = began.startsWith(String(s.year)) ? began : `${s.year}-01-01`;
+  const end = i.closedOn?.startsWith(String(s.year)) ? i.closedOn : `${s.year}-12-31`;
+  const span = { from: monthDay(start), to: monthDay(end), start, end: day(end) };
+  const own = s.business ? businessValues(i, span) : { values: { from: span.from, to: span.to }, lists: {} };
+  const rent = s.property ? propertyValues(i, s.property, span) : { values: {}, lists: {} };
+  return { values: { ...own.values, ...rent.values }, lists: { ...own.lists, ...rent.lists } };
+}
+
+/** 事業の決算書の値。 */
+function businessValues(i: StatementInput, span: { from: string; to: string; end: string }): { values: Record<string, string | undefined>; lists: Record<string, FormItem[]> } {
   const s = i.statement;
   const blue = s.filing === 'blue';
   const fields = s.pages[0]?.fields ?? [];
@@ -53,25 +124,21 @@ export function statementValues(i: StatementInput): { values: Record<string, str
   const rows = (id: string): BkSoleRow[] => table(id)?.rows ?? [];
   const num = (v: unknown) => Number(v ?? 0);
   const add = (l: readonly BkSoleRow[], k: string) => l.reduce((n, r) => n + num(r[k]), 0);
-  const month = (from: string) => (from.slice(0, 4) === String(s.year) ? from : `${s.year}-01-01`);
-  const start = month(i.openedOn ?? `${s.from}-01`);
-  const end = i.closedOn?.startsWith(String(s.year)) ? i.closedOn : `${s.year}-12-31`;
 
   // ---- 1 ページ ----
   // 計算のもとと合計の欄は、0 でも書く
   const zero = new Set(blue ? '①⑥⑦㉜㉝㊸㊹㊺' : '①④⑨⑩⑱⑲㉑');
   const values: Record<string, string | undefined> = Object.fromEntries(fields.filter((f) => f.no).map((f) => [f.no, f.amount !== 0 || zero.has(f.no) ? String(f.amount) : undefined]));
-  Object.assign(values, { address: cut(i.address, 100), place: cut(i.place, 100), phone: phoneOf(i.phone) || undefined, from: monthDay(start), to: monthDay(end), end: day(end) });
+  Object.assign(values, { address: cut(i.address, 100), place: cut(i.place, 100), phone: phoneOf(i.phone) || undefined, ...span });
   const free = fields.filter((f) => (blue ? '㉕㉖㉗㉘㉙㉚' : '㋾㋻㋕㋵㋟').includes(f.no) && f.amount !== 0 && f.no).map((f): FormItem => ({ name: cut(f.label, 10), amount: money(f.amount) }));
 
   // ---- 内訳 ----
   const wage = rows('wages')[0];
   const wages: FormItem = wage ? { salary: money(wage['salary']), bonus: money(wage['bonus']), wages: money(wage['total']), wageTax: money(wage['tax']) } : {};
-  const known = (party: unknown) => { const p = i.parties.get(String(party)); const digits = p?.number?.replace(/\D/g, ''); return { address: cut(p?.address ?? '', 100), number: digits?.length === 13 ? digits : undefined }; };
-  const party = (r: BkSoleRow) => { const k = known(r['party']); return { name: /^（相手の名前なし）$/.test(String(r['party'])) ? undefined : cut(String(r['party'] ?? ''), 30), ...(k.address ? { address: k.address } : {}) }; };
+  const number = (party: unknown) => { const digits = i.parties.get(String(party))?.number?.replace(/\D/g, ''); return digits?.length === 13 ? digits : undefined; };
+  const party = partyOf(i.parties);
   const family = (blue ? i.workers : i.workers.filter((w) => w.months > 0));
-  const age = (birth: string | null) => (birth ? String(Math.max(1, s.year - Number(birth.slice(0, 4)))) : undefined);
-  const familyRows = family.map((w): FormItem => ({ name: cut(w.name, 30), relation: cut(w.relation, 5), age: age(w.birthDate), months: money(w.months), total: money(w.amount) }));
+  const familyRows = family.map((w): FormItem => ({ name: cut(w.name, 30), relation: cut(w.relation, 5), age: age(w.birthDate, s.year), months: money(w.months), total: money(w.amount) }));
   const perPage = blue ? 4 : 3;
   const late = family.slice(perPage);
   const familySum: FormItem = family.length === 0 ? {} : {
@@ -85,7 +152,7 @@ export function statementValues(i: StatementInput): { values: Record<string, str
   const dealings = (id: string) => {
     const [all, total] = [rows(id).slice(0, -1), num(table(id)?.total?.['amount'])];
     const top = all.slice(0, 3);
-    return { items: top.map((r): FormItem => ({ ...party(r), number: known(r['party']).number, amount: money(r['amount']) })), other: money(total - add(top, 'amount')), total };
+    return { items: top.map((r): FormItem => ({ ...party(r), number: number(r['party']), amount: money(r['amount']) })), other: money(total - add(top, 'amount')), total };
   };
   const [sold, bought] = [dealings('sales-detail'), dealings('purchase-detail')];
   const misc = blue ? num(rows('monthly').find((r) => r['month'] === '雑収入')?.['sales']) : 0;
@@ -97,16 +164,7 @@ export function statementValues(i: StatementInput): { values: Record<string, str
   // ---- 減価償却費 ----
   const owned = rows('depreciation');
   const size = blue ? 7 : 6;
-  const ym = (t: unknown) => { const m = /(\d+) 年 (\d+) 月/.exec(String(t)); return m ? day(`${m[1]}-${m[2]!.padStart(2, '0')}-28`).replace(/<gen:dd>.*$/, '') : undefined; };
-  const assets = owned.map((r): FormItem => ({
-    name: cut(String(r['name']), 16), acquired: ym(r['acquired']), cost: money(r['cost']), base: money(r['base']), method: cut(String(r['method'] ?? ''), 10), life: num(r['life']) >= 2 ? String(r['life']) : undefined, rate: r['rate'] ? num(r['rate']).toFixed(3) : undefined,
-    months: num(r['months']) >= 1 ? String(r['months']) : undefined, normal: money(r['normal']), extra: money(r['extra']), total: money(r['total']), pct: String(r['pct'] ?? 100), necessary: money(r['necessary']), left: money(r['left']), note: cut(String(r['note'] ?? ''), 15),
-  }));
-  const over = owned.slice(size);
-  const assetSum: FormItem = owned.length === 0 ? {} : {
-    normal: money(add(owned, 'normal')), total: money(add(owned, 'total')), necessary: money(add(owned, 'necessary')), left: money(add(owned, 'left')),
-    ...(over.length > 0 ? { assetRest: '次葉合計', restNormal: money(add(over, 'normal')), restTotal: money(add(over, 'total')), restNecessary: money(add(over, 'necessary')), restLeft: money(add(over, 'left')) } : {}),
-  };
+  const { items: assets, sums: assetSum } = assetItems(owned, size);
   const notes = cut(s.answers.notes, blue ? 275 : 500);
 
   if (!blue) {
@@ -123,26 +181,16 @@ export function statementValues(i: StatementInput): { values: Record<string, str
   const months: FormItem = Object.fromEntries(monthly.rows.slice(0, 12).flatMap((r, n) => [[`sales${n + 1}`, money(r['sales'])], [`purchase${n + 1}`, money(r['purchase'])]]));
   const deduction = s.deduction.amount;
   const before = Math.max(0, fields.find((f) => f.no === '㊸')?.amount ?? 0);
-  const balance = table('balance')!;
-  const [capitals, draws] = [balance.rows.findIndex((r) => r['debtLabel'] === '貸倒引当金'), balance.rows.findIndex((r) => r['assetLabel'] === '事業主貸')];
-  const side = (r: BkSoleRow, k: 'asset' | 'debt') => ({ label: String(r[`${k}Label`]), open: num(r[`${k}Open`]), close: num(r[`${k}Close`]) });
-  /** 空いた行に入りきらない科目を、最後の行の「その他」にまとめる。 */
-  const fold = (list: ReturnType<typeof side>[], max: number): FormItem[] => {
-    const kept = list.length <= max ? list : [...list.slice(0, max - 1), list.slice(max - 1).reduce((x, r) => ({ label: 'その他', open: x.open + r.open, close: x.close + r.close }), { label: '', open: 0, close: 0 })];
-    return kept.map((r) => ({ name: cut(r.label, 10), open: money(r.open), close: money(r.close) }));
-  };
-  const debt = (label: string) => balance.rows.slice(capitals).map((r) => side(r, 'debt')).find((r) => r.label === label);
-  for (let n = 0; n < 16; n++) { const r = side(balance.rows[n]!, 'asset'); values[`ao${n}`] = money(r.open); values[`ac${n}`] = money(r.close); }
-  for (let n = 0; n < 6; n++) { const r = side(balance.rows[n]!, 'debt'); values[`do${n}`] = money(r.open); values[`dc${n}`] = money(r.close); }
-  const debts = fold(balance.rows.slice(6, capitals).map((r) => side(r, 'debt')), 12);
-  Object.assign(values, {
-    draw: money(side(balance.rows[draws]!, 'asset').close), aoSum: sumOf(num(balance.total?.['assetOpen'])), acSum: sumOf(num(balance.total?.['assetClose'])), doSum: sumOf(num(balance.total?.['debtOpen'])), dcSum: sumOf(num(balance.total?.['debtClose'])),
-    loan: money(debt('事業主借')?.close), capitalOpen: sumOf(debt('元入金')?.open ?? 0), capital: sumOf(debt('元入金')?.close ?? 0), before: sumOf(debt('青色申告特別控除前の所得金額')?.close ?? 0),
-  });
+  const line = (no: string) => num(rows('deduction').find((r) => r['no'] === no)?.['amount']);
+  const big = s.deduction.max > 100_000;
+  // 不動産の所得は、ある人だけが書く
+  const shared: FormItem = s.property ? { rentBefore: sumOf(line('⑥')), [big ? 'rent65' : 'rent10']: sumOf(line('⑧')) } : {};
+  const b = balanceItems(table('balance')!, { assets: 16, debts: 6, moreAssets: 5, moreDebts: 12 });
+  Object.assign(values, b.values, { draw: b.draw, loan: b.loan, capitalOpen: b.capitalOpen, capital: b.capital, before: b.before });
   return {
     values, lists: {
-      free, moreAssets: fold(balance.rows.slice(16, draws).map((r) => side(r, 'asset')), 5), moreDebts1: debts.slice(0, 7), moreDebts2: debts.slice(7),
-      blue2: pages({ ...months, misc: money(misc), sales: sumOf(num(monthly.total?.['sales'])), purchase: money(monthly.total?.['purchase']), ...wages, ...familySum, before: sumOf(before), ...(deduction > 100_000 ? { deduction65: sumOf(deduction) } : { deduction10: sumOf(deduction) }) },
+      free, moreAssets: b.moreAssets, moreDebts1: b.moreDebts.slice(0, 7), moreDebts2: b.moreDebts.slice(7),
+      blue2: pages({ ...months, misc: money(misc), sales: sumOf(num(monthly.total?.['sales'])), purchase: money(monthly.total?.['purchase']), ...wages, ...familySum, before: sumOf(before), ...shared, [big ? 'deduction65' : 'deduction10']: sumOf(deduction) },
         { family: [familyRows, 4], rents: [rents, 2] }),
       blue3: pages({ ...deal, ...assetSum, notes }, { salesTo: [sold.items, 3], buyFrom: [bought.items, 3], assets: [assets, size], interests: [interests, 2], fees: [fees, 2] }),
     },

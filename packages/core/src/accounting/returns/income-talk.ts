@@ -21,7 +21,7 @@ export const INCOME_TALK_ITEMS = {
   medical_notice: '「医療費のお知らせ」の合計', medical_bill: '医療費の領収書の分（人と支払先ごと）', slip: '給与か公的年金の源泉徴収票', spouse: '配偶者', relative: '扶養している家族',
   worker: '家族の従業員（専従者）の生年月日・働いた月数・額', payer: '報酬から税金を引いた相手の所在地と、支払調書の額', prepaid: '予定納税で納めた額', me: '本人のこと（生年月日・職業・屋号・障害・寡婦とひとり親・開業した日など）',
   housing_balance: '住宅ローンの年末の残高（控除が 2 年目から）', loss: '前の年から繰り越した、青色申告の赤字', gift_way: '政党・認定 NPO 法人・公益法人などへの寄附の引き方（所得からか、税額からか）',
-  special: '当てはまるもの（不動産・株・売却など）', checked: '当てはまるものは無いと確かめた',
+  special: '当てはまるもの（株・売却・農業など）', checked: '当てはまるものは無いと確かめた',
 } as const;
 /** 秘書が扱える答えの種類の名前。 */
 export type IncomeTalkItem = keyof typeof INCOME_TALK_ITEMS;
