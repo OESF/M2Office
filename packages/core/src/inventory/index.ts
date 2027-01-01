@@ -17,7 +17,9 @@ export { INVENTORY_AGENTS, INVENTORY_RECORD, INVENTORY_SLIP, INVENTORY_ORDER, IN
 export { renderShelfLabels, shelfUrl, shelfKeyOf, MOBILE_INVENTORY_PATH } from './labels.js';
 export { forecastItem, sortForecast, USAGE_DAYS, COVER_DAYS, EXPIRY_NOTICE_DAYS } from './forecast.js';
 export type { ForecastRow, OrderProposal, ExpiringLot } from './forecast.js';
-export { InventoryWatch, proposalLine, statusLine, type InventoryWatchDeps } from './watch.js';
+export { planTransfers, groupTransfers, TRANSFER_SHORT_DAYS, TRANSFER_UNSURE_MAX } from './transfer-plan.js';
+export type { TransferGroup, TransferLine, TransferPart, TransferStock, TransferItemInput } from './transfer-plan.js';
+export { InventoryWatch, proposalLine, statusLine, transferLine, type InventoryWatchDeps } from './watch.js';
 export { readSlip, parseSlipReading, matchLine, SLIP_PROMPT, type SlipLine, type SlipReading } from './slip.js';
 export {
   InventoryBookings, STANDARD_BOOKING_MAPPING, BOOKING_PAYLOAD_MAX_BYTES, hookHash, menuKey, pick, toInstant, toBookingEvent, skeleton,

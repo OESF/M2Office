@@ -30,10 +30,13 @@ function initialCatalog(items: InventoryItemView[]): InventoryCatalogScope {
 const RISK_LABEL: Record<RiskLevel, string> = { read: '読むだけ', draft: '下書きまで', 'write-internal': '社内に書き込む', 'external-send': '社外に送る（承認は本人の画面）', financial: 'お金' };
 
 /** 機能ごとの設定のはじめの値。 */
-const EMPTY_EXTRA: Required<Omit<AppSettings, 'catalog'>> = {
+const EMPTY_EXTRA: Required<Omit<AppSettings, 'catalog' | 'inventoryPlace'>> & Pick<AppSettings, 'inventoryPlace'> = {
   notices: { all: false, groupIds: [] }, reservations: { all: true, itemIds: [] }, knowledgeRules: { compartments: [] }, jobs: { agentIds: [], maxRisk: 'read' },
   signage: { all: true, screenIds: [] }, deliveries: { maxRecipients: DELIVERY_MAX_RECIPIENTS },
 };
+
+/** 在庫の数を動かす機能（販売・入庫を知らせる）を選んでいるか。 */
+const movesStock = (functions: AppFunctionId[]) => functions.includes('inventory.sales') || functions.includes('inventory.receipts');
 
 /** 選んだ機能の設定だけを残す（承認に送る形）。 */
 function settingsFor(functions: AppFunctionId[], catalog: InventoryCatalogScope, extra: typeof EMPTY_EXTRA): AppSettings {
@@ -45,6 +48,8 @@ function settingsFor(functions: AppFunctionId[], catalog: InventoryCatalogScope,
     ...(functions.includes('jobs.run') ? { jobs: extra.jobs } : {}),
     // サイネージの 2 つの機能は、使ってよい画面を一緒に決める（第13.4.3節）
     ...(functions.some((f) => f.startsWith('signage.')) ? { signage: extra.signage } : {}),
+    // 在庫の機能で動かす倉庫（第29.25.3節）
+    ...(movesStock(functions) && extra.inventoryPlace ? { inventoryPlace: extra.inventoryPlace } : {}),
     // 配信を頼む（第13.4.4節）: 1 回の上限と、結果を返してよい場所
     ...(functions.includes('deliveries.send') ? { deliveries: extra.deliveries } : {}),
   };
@@ -278,6 +283,19 @@ function AppEditor({ app: initial, functions, items, options, onKey, onChanged }
         ))}
       </ul>
       {chosen.includes('inventory.catalog') && <CatalogEditor scope={catalog} items={items} onChange={setCatalog} />}
+      {movesStock(chosen) && (options.warehouses ?? []).length > 1 && (
+        <div className="app-setting">
+          <label className="small">在庫を動かす倉庫
+            <select value={extra.inventoryPlace?.warehouse ?? ''} onChange={(e) => {
+              const { inventoryPlace: _before, ...rest } = extra;
+              setExtra(e.target.value ? { ...rest, inventoryPlace: { warehouse: e.target.value } } : rest);
+            }}>
+              <option value="">今ある場所</option>
+              {[...new Set([...(options.warehouses ?? []), ...(extra.inventoryPlace ? [extra.inventoryPlace.warehouse] : [])])].map((w) => <option key={w} value={w}>{w}</option>)}
+            </select>
+          </label>
+        </div>
+      )}
       {chosen.includes('notices.post') && (
         <PickList title="お知らせを出してよい宛先" allLabel="全員" all={extra.notices.all} chosen={extra.notices.groupIds} choices={options.groups}
           onChange={(all, ids) => setExtra({ ...extra, notices: { all, groupIds: ids } })} />

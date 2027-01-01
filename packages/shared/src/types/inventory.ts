@@ -245,6 +245,12 @@ export interface InventoryLocation {
   labelKey: string;
 }
 
+/**
+ * 記録の場所の決め方（第29.25.3節）。`chosen` は人・スマホで開いた棚・アプリの設定で選んだ、`last` はその人が前に選んだ倉庫、
+ * `only` は倉庫が 1 つの会社、`guessed` は推し量った場所。
+ */
+export type InventoryPlaceBy = 'chosen' | 'last' | 'only' | 'guessed';
+
 /** 入出庫の種類（第29.9節）。`open` は開封（元のロットから開封品へ 1 つ分を移す。第29.8.1節）で、人が直接は選ばない。 */
 export type InventoryMoveKind = 'in' | 'out' | 'transfer' | 'adjust' | 'open';
 
@@ -274,6 +280,8 @@ export function defaultOutPurpose(item: Pick<InventoryItemView, 'kind'>, last?: 
 /** 入出庫の記録。追記のみ。 */
 export interface InventoryMove {
   id: string;
+  /** 場所をどう決めたか（第29.25.3節）。倉庫が 2 つ以上の会社で、倉庫ごとの使う速さを数えるために残す。前の版の記録は `null`。 */
+  placeBy?: InventoryPlaceBy | null;
   kind: InventoryMoveKind;
   itemId: string;
   itemName?: string;

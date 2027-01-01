@@ -453,6 +453,8 @@ export function inventoryRoute(deps: AppDeps) {
       kind, itemId: str(b['itemId']) ?? '', qty: typeof b['qty'] === 'number' ? b['qty'] : Number(b['qty']),
       unit: b['unit'] === 'pack' ? 'pack' : 'unit',
       ...(str(b['locationId']) ? { locationId: str(b['locationId'])! } : {}),
+      // 棚を開いていないスマホは、最後に開いた棚の倉庫だけを送る（第29.25.3節）
+      ...(str(b['warehouse']) ? { warehouse: str(b['warehouse'])! } : {}),
       ...(str(b['toLocationId']) ? { toLocationId: str(b['toLocationId'])! } : {}),
       ...(str(b['lot']) ? { lot: str(b['lot'])!, ...(b['lotScanned'] === true ? { lotScanned: true } : {}) } : {}),
       ...(str(b['expiresOn']) ? { expiresOn: str(b['expiresOn'])! } : {}),
@@ -719,6 +721,40 @@ export function inventoryRoute(deps: AppDeps) {
   app.get('/forecast', async (c) => {
     const { tenant } = c.get('ctx');
     return c.json({ rows: await service.forecast(tenant.id) });
+  });
+
+  // ---- 拠点の間の移動の案（第29.25.3節） ----
+
+  /** 移動の案（渡す倉庫と受け取る倉庫の組ごと）と、「この間では移さない」にした組。倉庫が 1 つの会社ではいつも空。 */
+  app.get('/transfers', async (c) => {
+    const { tenant } = c.get('ctx');
+    return c.json(await service.transferPlan(tenant.id));
+  });
+
+  /**
+   * 案のとおりに「移した」と記録する。`lines` は直した数（使う単位）、`since` は案を出した時刻。
+   * 取り消しは `POST /moves/:id/undo`（答えの `moveId`。組ごと戻る）。
+   */
+  app.post('/transfers', async (c) => {
+    const { tenant, user } = c.get('ctx');
+    const b = await c.req.json().catch(() => ({})) as Record<string, unknown>;
+    const lines = Array.isArray(b['lines']) ? b['lines'].flatMap((l) => {
+      const o = (l ?? {}) as Record<string, unknown>;
+      return typeof o['itemId'] === 'string' ? [{ itemId: o['itemId'], qty: Number(o['qty']) }] : [];
+    }) : undefined;
+    const res = await service.recordTransfers(tenant.id, user.id, {
+      from: str(b['from']) ?? '', to: str(b['to']) ?? '', ...(lines ? { lines } : {}), ...(str(b['since']) ? { since: str(b['since'])! } : {}),
+    });
+    return res.ok ? c.json({ ok: true, moveId: res.moveId }, 201) : c.json({ error: res.error }, 400);
+  });
+
+  /** 倉庫の組を「この間では移さない」にする（`skip` が false なら戻す）。 */
+  app.put('/transfers/skip', async (c) => {
+    const { tenant, user } = c.get('ctx');
+    const b = await c.req.json().catch(() => ({})) as Record<string, unknown>;
+    if (typeof b['skip'] !== 'boolean') return c.json({ error: 'skip を true か false で入れてください' }, 400);
+    const res = await service.skipTransfer(tenant.id, user.id, { from: str(b['from']) ?? '', to: str(b['to']) ?? '' }, b['skip']);
+    return 'error' in res ? c.json(res, 400) : c.json(res);
   });
 
   /** スマホ用のページを開く QR（SVG。パソコンの画面の「スマホで開く」。第29.11.1節）。 */

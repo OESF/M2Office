@@ -1727,6 +1727,9 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
 .m-file { display: flex; align-items: center; justify-content: center; box-sizing: border-box; }
 .order-panel .order-group + .order-group { margin-top: 14px; }
 .order-head { margin-bottom: 6px; }
+/* 拠点の間の移動の案（第29.25.3節）。下の発注の案と線で分ける */
+.transfer-plan { padding-bottom: 14px; margin-bottom: 14px; border-bottom: 1px solid var(--line); }
+.transfer-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0 0; }
 .order-qty { white-space: nowrap; }
 .order-contact pre { white-space: pre-wrap; font: inherit; background: var(--subtle-bg); padding: 8px; border-radius: 8px; }
 .slip-result .row.wrap { margin-top: 6px; }

@@ -181,6 +181,8 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   'inventory.publication.delete': '在庫の Web への公開を削除した',
   'inventory.item.resume': '在庫の品目を使うに戻した',
   'inventory.location.remove': '在庫の場所を外した',
+  'inventory.transfer.skip': '移動の案を出さない倉庫の組を決めた',
+  'inventory.transfer.unskip': '移動の案をまた出すようにした',
   'inventory.count.start': '棚卸しを始めた',
   'inventory.count.close': '棚卸しを確定した',
   'inventory.count.cancel': '棚卸しをやめた',

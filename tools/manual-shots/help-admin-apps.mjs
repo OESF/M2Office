@@ -57,12 +57,12 @@ const stock = (id, name, category, unit, price, available, sku) => ({
 });
 const ITEMS = [stock('i1', 'ハンドクリーム（ゆず）', '化粧品', '個', 1320, 42, 'HC-01'), stock('i2', '石けん（ラベンダー）', '化粧品', '個', 660, 0, 'SP-02'), stock('i3', '緑茶 100g', '食品', '袋', 864, 18, 'TE-01')];
 const CATALOG = { itemIds: ['i1', 'i2', 'i3'], showCount: true, price: true, employeePrice: false, rule: { kinds: ['sale'], categories: [], excluded: [] } };
-const POS = app('a1', 'レジ', ['inventory.catalog', 'inventory.sales'], { catalog: CATALOG });
+const POS = app('a1', 'レジ', ['inventory.catalog', 'inventory.sales'], { catalog: CATALOG, inventoryPlace: { warehouse: '店頭' } });
 const MED = app('a2', 'M2Medical', ['accounts.link', 'knowledge.search'], {});
 const CALL = app('a3', 'M2Medical', ['deliveries.send'], { deliveries: { maxRecipients: 300, from: 'info@mihon-shoji.example' } });
 const NEW = app('a4', '受付のシステム', [], {}, { approvedBy: null, approvedByName: undefined, approvedAt: null, lastUsedAt: null, callsLast7Days: 0 });
 const OPTIONS = {
-  groups: [{ id: 'g1', name: '管理職' }, { id: 'g2', name: '技術部' }], reservableItems: [], compartments: ['hr'], agents: [{ id: 'minutes', name: agentName('minutes'), risk: 'write-internal' }], signageScreens: [], mailboxSendAs: ['info@mihon-shoji.example', 'news@mihon-shoji.example'],
+  groups: [{ id: 'g1', name: '管理職' }, { id: 'g2', name: '技術部' }], reservableItems: [], compartments: ['hr'], agents: [{ id: 'minutes', name: agentName('minutes'), risk: 'write-internal' }], signageScreens: [], warehouses: ['倉庫', '店頭'], mailboxSendAs: ['info@mihon-shoji.example', 'news@mihon-shoji.example'],
 };
 const apps = (...items) => ({ '/admin/apps': ({ method }) => (method === 'POST' ? { app: NEW, key: 'm2oa_mihon_0000000000000000000000' } : { items, max: 20, functions: APP_FUNCTIONS, options: OPTIONS }) });
 const DELIVERIES = { total: 2, items: [

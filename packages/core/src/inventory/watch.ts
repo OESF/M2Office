@@ -14,6 +14,7 @@ import { dateIn } from '../cards/service.js';
 import type { InventoryService } from './service.js';
 import type { InventoryBookings } from './bookings.js';
 import { EXPIRY_NOTICE_DAYS, type ForecastRow } from './forecast.js';
+import type { TransferGroup } from './transfer-plan.js';
 
 /** 知らせる相手を探す期間（日）。 */
 const RECENT_DAYS = 30;
@@ -47,6 +48,11 @@ export const inventoryItemPath = (itemId: string): string => `/inventory/${encod
 
 /** 知らせの文に書く品名。押すと、その品目の画面が開く。 */
 const nameLink = (r: Pick<ForecastRow, 'itemId' | 'name'>): string => `[${r.name.replace(/\[/g, '【').replace(/\]/g, '】')}](${inventoryItemPath(r.itemId)})`;
+
+/** 移動の案の 1 行（「倉庫 → 本店: 手袋 5 箱・ガーゼ 2 箱」）。20 品目を超えた分は数だけを書く。 */
+export function transferLine(g: TransferGroup): string {
+  return `${g.from} → ${g.to}: ${g.lines.slice(0, 20).map((l) => `${nameLink(l)} ${qty(l, l.qty)}`).join('・')}${g.lines.length > 20 ? `・ほか ${g.lines.length - 20} 品目` : ''}`;
+}
 
 /** 品目 1 つの状況の 1 行。 */
 export function statusLine(r: ForecastRow): string {
@@ -135,6 +141,11 @@ export class InventoryWatch {
     // 見直す日（`now` の日本時間の日付）で数える。実の今日で数えると、期限までの日数が見直す日とずれる
     const rows = await this.deps.service.forecast(tenantId, dateIn('Asia/Tokyo', now));
     const short = rows.filter((r) => r.runningOut || r.low);
+    // 拠点の間の移動の案（第29.25.3節）。出せなくても、ほかの知らせは送る
+    const transfers = await this.deps.service.transferPlan(tenantId, dateIn('Asia/Tokyo', now)).then((p) => p.groups, (err) => {
+      this.log.warn('移動の案を出せませんでした', { tenantId, error: String(err) });
+      return [] as TransferGroup[];
+    });
     // 予約との引き当て（第29.13節）: 日を過ぎても取り置いたままの予約と、使う品目の分からないメニュー
     let overdue: string[] = [];
     let unknownMenus: string[] = [];
@@ -162,7 +173,7 @@ export class InventoryWatch {
     const review = await this.deps.service.taxReview(tenantId, dateIn('Asia/Tokyo', now));
     const reviewDays = review ? Math.round((Date.parse(review.on) - Date.parse(dateIn('Asia/Tokyo', now))) / 86_400_000) : null;
     const taxLines = review && [30, 7, 0].includes(reviewDays!) ? review : null;
-    if (!taxLines && short.length === 0 && expiring.length === 0 && overdue.length === 0 && unknownMenus.length === 0 && unmatched.count === 0 && lateLines.length === 0) return 0;
+    if (!taxLines && transfers.length === 0 && short.length === 0 && expiring.length === 0 && overdue.length === 0 && unknownMenus.length === 0 && unmatched.count === 0 && lateLines.length === 0) return 0;
     const day = dateIn('Asia/Tokyo', now);
     const title = `在庫の見張り（${day.slice(5).replace('-', '/')}）`;
     // 見出しごとに段落を分け、1 行に 1 つの箇条書きにする（お知らせの画面は Markdown の箇条書きを出す）。20 件を超えた分は数だけを書く
@@ -170,6 +181,8 @@ export class InventoryWatch {
       [`**${head}**`, ...items.map((l) => `- ${l}`), ...(total > items.length ? [`- ほか ${total - items.length} 件`] : [])].join('\n');
     const body = [
       ...(taxLines ? [section(`${Number(taxLines.on.slice(5, 7))} 月 ${Number(taxLines.on.slice(8))} 日から消費税率が ${taxLines.before}% → ${taxLines.after}% になります。税込で入れた販売価格は自動で変わらないので、見直してください（${taxLines.items.length} 件）`, taxLines.items.slice(0, 20).map((i) => i.name), taxLines.items.length)] : []),
+      // 先に移動の案を出す。会社の全体で足りない分は、下の発注の案に出る
+      ...(transfers.length ? [section('ほかの拠点から移すもの（移したら、在庫管理の「発注の案」で「移した」を押すか、秘書に伝えてください）', transfers.map(transferLine))] : []),
       ...(short.length ? [[`**足りなくなりそうなもの**`, ...short.slice(0, 20).flatMap((r) => [`- ${statusLine(r)}`, ...(proposalLine(r) ? [`  - ${proposalLine(r)}`] : [])]),
         ...(short.length > 20 ? [`- ほか ${short.length - 20} 件`] : [])].join('\n')] : []),
       ...(lateLines.length ? [section('届いていない発注（届いたら入庫、やめたなら在庫管理の「発注の案」の入荷待ちで取り消し）', lateLines, late.length)] : []),

@@ -51,7 +51,7 @@ export const SECRETARY_LOOKUP: AgentDefinition = {
   // 読むだけのツールに限る（第10.11.4節）。送信・登録・作成のツールは持たせない。
   // Web の調べものと本人の予定・ToDo は、出張の行程のような依頼に答えるため（第 0.124.0 版、ADR-0033）
   // メールを探す依頼（第10.9.6節「メールを探す」）は、Gmail の検索と、ナレッジの整理（メールのやり取りの要約・資料）を読む
-  tools: ['file.read_text', 'file.compare', 'sheet.read', 'pdf.extract', 'knowledge.search', 'web.research', 'calendar.list', 'calendar.freebusy', 'tasks.list', 'profile.read', 'quote.search', 'inventory.market', 'inventory.check_market', 'inventory.orders', 'inventory.use_order', 'sales.documents', 'sales.orders', 'gmail.search', 'library.search', 'library.read', 'law.notices'],
+  tools: ['file.read_text', 'file.compare', 'sheet.read', 'pdf.extract', 'knowledge.search', 'web.research', 'calendar.list', 'calendar.freebusy', 'tasks.list', 'profile.read', 'quote.search', 'inventory.market', 'inventory.check_market', 'inventory.orders', 'inventory.use_order', 'inventory.transfer_plan', 'sales.documents', 'sales.orders', 'gmail.search', 'library.search', 'library.read', 'law.notices'],
   knowledge: { collections: ['internal-rules', 'minutes'] },
   steps: [
     {
@@ -75,6 +75,7 @@ export const SECRETARY_LOOKUP: AgentDefinition = {
           + '「相場を調べて」と頼まれたら inventory.check_market で調べる。価格を変えることはしない（値付けは会社が決める）。まだ調べていない品目は、そう答える。'
           + '「〇〇は発注済み？」「届いていない発注は？」は inventory.orders で答える（発注番号・仕入先・届く予定の日・遅れた日数）。'
           + '「古いほうから使えてる？」「期限の順に使っている？」は inventory.use_order で答える（残っているロットと場所・使用期限）。だれが使ったかは分からないので、推し量らない。'
+          + '「支店に回せるものある？」「倉庫から出しておくものは？」は inventory.transfer_plan で答える（渡す所と受け取る所・品目・数・理由）。移したら「移した」と言えば記録できると添える。'
           + '仕入れの値段の相場（「〇〇の仕入れ値は高い？」「高く仕入れている品目は？」）は kind に purchase を渡す（在庫管理の管理者だけが使える。使えなければ、そう答える）。',
         '「先月〇〇社に出した請求書は？」「未請求の納品書は？」のように販売の書類を尋ねられたら sales.documents（取引先・日付の範囲・金額・種類・unbilled）で、「納品していない受注は？」「〇〇社の注文の納期は？」は sales.orders で答える（使えるときだけ）。入金済みかは分からない（M2Office は入金を扱わない）と答える。',
         '制度の変更（「制度の変更は？」「〇〇の税率のこと、詳しく」「制度の変更の知らせ「…」を詳しく」）を尋ねられたら law.notices で答える。'

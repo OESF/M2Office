@@ -99,6 +99,8 @@ export interface ExternalAppsDeps {
   signageScreens?: (tenantId: string) => Promise<{ id: string; name: string }[]>;
   /** 窓口のアカウントの送信元（配信を頼む機能の差出人を選ぶため。第33.24節）。 */
   mailboxSendAs?: (tenantId: string) => Promise<string[]>;
+  /** 使っている倉庫の名前（販売・入庫を知らせる機能の倉庫を選ぶため。第29.25.3節）。 */
+  warehouses?: (tenantId: string) => Promise<string[]>;
 }
 
 /**
@@ -134,15 +136,16 @@ export class ExternalApps {
 
   /** 機能ごとの設定を選ぶための候補（宛先のグループ・予約できるもの・権限区画・業務）。 */
   async settingOptions(tenantId: string): Promise<AppSettingOptions> {
-    const [groups, compartments, items, agents, screens, sendAs] = await Promise.all([
+    const [groups, compartments, items, agents, screens, sendAs, warehouses] = await Promise.all([
       this.deps.repo.listGroups(tenantId), this.deps.repo.listCompartments(tenantId),
       this.deps.reservableItems ? this.deps.reservableItems(tenantId) : Promise.resolve([]), this.deps.agents ? this.deps.agents(tenantId) : Promise.resolve([]),
       this.deps.signageScreens ? this.deps.signageScreens(tenantId) : Promise.resolve([]),
       this.deps.mailboxSendAs ? this.deps.mailboxSendAs(tenantId).catch(() => [] as string[]) : Promise.resolve([] as string[]),
+      this.deps.warehouses ? this.deps.warehouses(tenantId) : Promise.resolve([] as string[]),
     ]);
     return {
       groups: groups.map((g) => ({ id: g.id, name: g.name })), reservableItems: items, compartments: compartments.map((c) => c.name),
-      agents: agents.filter((a) => APP_JOB_RISKS.includes(a.risk)), signageScreens: screens, mailboxSendAs: sendAs.map((a) => a.toLowerCase()),
+      agents: agents.filter((a) => APP_JOB_RISKS.includes(a.risk)), signageScreens: screens, mailboxSendAs: sendAs.map((a) => a.toLowerCase()), warehouses,
     };
   }
 
@@ -379,6 +382,12 @@ export class ExternalApps {
       const from = (d.from ?? '').trim().toLowerCase();
       if (from && !(options.mailboxSendAs ?? []).includes(from)) return { error: '「配信を頼む」の差出人は、窓口のアカウントの送信元（Gmail で確認の済んだアドレス）から選んでください' };
       out.deliveries = { maxRecipients: max, ...(from ? { from } : {}) };
+    }
+    // 在庫の機能（第29.25.3節）: 売る・入れる倉庫。選ばなくてもよい
+    const warehouse = functions.includes('inventory.sales') || functions.includes('inventory.receipts') ? input.inventoryPlace?.warehouse : undefined;
+    if (warehouse) {
+      if (!(await this.deps.warehouses?.(tenantId) ?? []).includes(warehouse)) return { error: '在庫を動かす倉庫が見つかりません' };
+      out.inventoryPlace = { warehouse };
     }
     return out;
   }

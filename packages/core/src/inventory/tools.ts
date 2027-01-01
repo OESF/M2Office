@@ -153,6 +153,16 @@ function resolvePlace(locs: InventoryLocation[], words: string): InventoryLocati
   return hits.length === 1 ? hits[0]! : null;
 }
 
+/** 言葉から倉庫（場所の 1 段目）を 1 つに決める。決まらなければ `null`。 */
+function resolveWarehouse(locs: InventoryLocation[], words: string): string | null {
+  const flat = (s: string) => s.normalize('NFKC').replace(/\s/g, '');
+  const w = flat(words);
+  const names = [...new Set(locs.map((l) => l.warehouse))];
+  const exact = names.filter((n) => flat(n) === w);
+  const hits = exact.length ? exact : w ? names.filter((n) => flat(n).includes(w) || w.includes(flat(n))) : [];
+  return hits.length === 1 ? hits[0]! : null;
+}
+
 /**
  * 品目と、使える数・在庫・引き当て・ロットを探す（第29.15節）。
  *
@@ -383,7 +393,9 @@ export const inventoryMove: Tool = {
     const locs = await inv.service.locations(ctx.tenantId);
     const from = resolvePlace(locs, str(args['place']));
     const to = resolvePlace(locs, str(args['to']));
-    if (from === null) return { available: false, recorded: false, reason: `場所「${str(args['place'])}」が 1 つに決まりません。場所: ${locs.map(placeName).join('・')}` };
+    // 倉庫の名前だけを言われたとき（棚がいくつもある倉庫）。入庫と出庫は、倉庫が分かれば記録できる（第29.25.3節）
+    const warehouse = from === null && (kind === 'in' || kind === 'out') ? resolveWarehouse(locs, str(args['place'])) : null;
+    if (from === null && !warehouse) return { available: false, recorded: false, reason: `場所「${str(args['place'])}」が 1 つに決まりません。場所: ${locs.map(placeName).join('・')}` };
     if (kind === 'transfer' && !to) return { available: false, recorded: false, reason: `移動の先が決まりません。場所: ${locs.map(placeName).join('・')}` };
     if (kind === 'open') {
       // 使わずに開けた（第29.8.1節）。開けた 1 つの期限を返す
@@ -401,7 +413,7 @@ export const inventoryMove: Tool = {
     const res = await inv.service.recordMove(ctx.tenantId, ctx.userId, {
       kind: kind as 'in' | 'out' | 'transfer', itemId: hit.item.id, qty,
       unit: str(args['unit']) === 'pack' ? 'pack' : 'unit',
-      ...(from ? { locationId: from.id } : {}),
+      ...(from ? { locationId: from.id } : warehouse ? { warehouse } : {}),
       ...(to ? { toLocationId: to.id } : {}),
       ...(str(args['lot']) ? { lot: str(args['lot']) } : {}),
       ...(toDate(str(args['expiresOn'])) ? { expiresOn: toDate(str(args['expiresOn']))! } : {}),
@@ -900,6 +912,140 @@ export const inventoryUseOrder: Tool = {
   },
 };
 
+/** 倉庫の名前が決まらなかったときの答え。 */
+const unknownPair = (locs: InventoryLocation[]) => ({ available: false, reason: `倉庫が決まりません。倉庫: ${[...new Set(locs.map((l) => l.warehouse))].join('・')}` });
+
+/**
+ * 拠点の間の移動の案を答える（第29.25.3節）。「支店に回せるものある？」「倉庫から出しておくものは？」に使う。
+ *
+ * @remarks 危険度 `read`。推論を使わない決まった計算。記録はしない
+ */
+export const inventoryTransferPlan: Tool = {
+  name: 'inventory.transfer_plan',
+  risk: 'read',
+  activityLabel: '拠点の間で移すとよいものを調べています',
+  helpText: '足りない店や倉庫へ、余っている所から移すとよい品目と数を調べます。見るだけです',
+  description: '「支店に回せるものある？」「倉庫から出しておくものは？」に答える。足りない倉庫（店・拠点）へ、余っている倉庫から移すとよい品目・数・理由を、渡す所（from）と受け取る所（to）の組ごとに返す。空なら、いま移すものは無い',
+  args: { properties: {} },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: {
+    properties: {
+      groups: rArr(rObj({
+        from: rStr('渡す倉庫'),
+        to: rStr('受け取る倉庫'),
+        lines: rArr(rObj({
+          itemId: rStr('品目の ID'),
+          name: rStr('品名', { label: true }),
+          path: rStr('品目の画面の場所'),
+          qty: qtyText('移す数'),
+          reason: rStr('理由'),
+        }, '品目 1 つ'), '移すもの（50 件まで）'),
+        count: rNum('移すものの数'),
+      }, '渡す倉庫と受け取る倉庫の 1 組'), '移動の案'),
+      skipped: opt(rArr(rObj({ from: rStr('渡す倉庫'), to: rStr('受け取る倉庫') }, '1 組'), '「この間では移さない」と決めている組')),
+      ...common('untrusted', 'note'),
+    },
+  },
+  async invoke(_args, ctx) {
+    const inv = await inventoryOf(ctx);
+    if (!inv) return UNAVAILABLE;
+    if (new Set((await inv.service.locations(ctx.tenantId)).map((l) => l.warehouse)).size < 2) return { available: false, reason: '倉庫が 1 つだけなので、移動の案はありません' };
+    const plan = await inv.service.transferPlan(ctx.tenantId);
+    return {
+      available: true, untrusted: true,
+      groups: plan.groups.map((g) => ({
+        from: g.from, to: g.to, count: g.lines.length,
+        lines: g.lines.slice(0, 50).map((l) => ({ itemId: l.itemId, name: l.name, path: inventoryItemPath(l.itemId), qty: formatQty(l, l.qty), reason: l.reason })),
+      })),
+      ...(plan.skips.length ? { skipped: plan.skips } : {}),
+      ...(plan.groups.length === 0 ? { note: 'いま、拠点の間で移すとよいものはありません' } : {}),
+    };
+  },
+};
+
+/**
+ * 移動の案のとおりに移したことを記録する（第29.25.3節）。
+ *
+ * @remarks 危険度 `write-internal`。社内の数の記録だけで、承認を挟まない。案に無い移動は `inventory.move` で記録する
+ */
+export const inventoryTransferDone: Tool = {
+  name: 'inventory.transfer_done',
+  risk: 'write-internal',
+  activityLabel: '移したことを記録しています',
+  helpText: '移動の案のとおりに移したことを在庫に記録します。社内の記録に足すだけで、誰にも送りません',
+  description: '移動の案（inventory.transfer_plan）のとおりに「移した」「届いた」と言われたとき、その組（from → to）の分をまとめて移動として記録する。品目や数を言われたとき（「手袋だけ 3 箱移した」）は、これではなく inventory.move の transfer を使う',
+  args: {
+    properties: {
+      from: { type: 'string', description: '渡した倉庫（inventory.transfer_plan の from）' },
+      to: { type: 'string', description: '受け取った倉庫（inventory.transfer_plan の to）' },
+    },
+    required: ['from', 'to'],
+  },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: {
+    properties: {
+      recorded: rBool('記録したか。false なら available も false で、理由は reason'),
+      from: opt(rStr('渡した倉庫')),
+      to: opt(rStr('受け取った倉庫')),
+      lines: opt(rArr(rObj({ itemId: rStr('品目の ID'), name: rStr('品名', { label: true }), qty: qtyText('移した数') }, '品目 1 つ'), '記録した移動')),
+      ...common(),
+    },
+  },
+  async invoke(args, ctx) {
+    const inv = await inventoryOf(ctx);
+    if (!inv) return UNAVAILABLE;
+    const locs = await inv.service.locations(ctx.tenantId);
+    const from = resolveWarehouse(locs, str(args['from']));
+    const to = resolveWarehouse(locs, str(args['to']));
+    if (!from || !to) return { recorded: false, ...unknownPair(locs) };
+    const res = await inv.service.recordTransfers(ctx.tenantId, ctx.userId, { from, to, source: 'secretary' });
+    if (!res.ok) return { available: false, recorded: false, reason: res.error };
+    return { recorded: true, from, to, lines: res.lines.map((l) => ({ itemId: l.item.id, name: l.item.name, qty: formatQty(l.item, l.qty) })) };
+  },
+};
+
+/**
+ * 倉庫の組を「この間では移さない」にする・戻す（第29.25.3節）。
+ *
+ * @remarks 危険度 `write-internal`。案の出し方を変えるだけで、在庫の数は動かさない
+ */
+export const inventoryTransferSkip: Tool = {
+  name: 'inventory.transfer_skip',
+  risk: 'write-internal',
+  activityLabel: '移動の案の出し方を直しています',
+  helpText: '決めた店や倉庫の間では、移動の案を出さないようにします。また出すようにも戻せます',
+  description: '「倉庫から支店へは移さない」「支店への案はもう出さないで」と言われたとき、その組（from → to）の移動の案を出さないようにする（skip は true）。「また出して」なら skip を false にして戻す。数は動かさない',
+  args: {
+    properties: {
+      from: { type: 'string', description: '渡す倉庫' },
+      to: { type: 'string', description: '受け取る倉庫' },
+      skip: { type: 'boolean', description: '案を出さないなら true、また出すなら false' },
+    },
+    required: ['from', 'to', 'skip'],
+  },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: {
+    properties: {
+      saved: rBool('決めたことを残したか。false なら available も false で、理由は reason'),
+      from: opt(rStr('渡す倉庫')),
+      to: opt(rStr('受け取る倉庫')),
+      skip: opt(rBool('案を出さないなら true')),
+      ...common(),
+    },
+  },
+  async invoke(args, ctx) {
+    const inv = await inventoryOf(ctx);
+    if (!inv) return UNAVAILABLE;
+    if (typeof args['skip'] !== 'boolean') return { available: false, saved: false, reason: 'skip を true か false で入れてください' };
+    const locs = await inv.service.locations(ctx.tenantId);
+    const from = resolveWarehouse(locs, str(args['from']));
+    const to = resolveWarehouse(locs, str(args['to']));
+    if (!from || !to) return { saved: false, ...unknownPair(locs) };
+    const res = await inv.service.skipTransfer(ctx.tenantId, ctx.userId, { from, to }, args['skip']);
+    return 'error' in res ? { available: false, saved: false, reason: res.error } : { saved: true, from, to, skip: args['skip'] };
+  },
+};
+
 /**
  * 発注の記録を答える（第29.14.4節）。入荷待ち・届いていない発注・品目の発注。
  *
@@ -986,4 +1132,4 @@ export const inventoryRecordOrder: Tool = {
   },
 };
 
-export const INVENTORY_TOOLS: Tool[] = [inventoryUseOrder, inventorySearch, inventoryHistory, inventoryMove, inventoryForecast, inventoryReadSlip, inventoryReceiveSlip, inventoryReserve, inventoryMarket, inventoryCheckMarket, inventoryMarkDiscontinued, inventoryOrders, inventoryRecordOrder];
+export const INVENTORY_TOOLS: Tool[] = [inventoryUseOrder, inventoryTransferPlan, inventoryTransferDone, inventoryTransferSkip, inventorySearch, inventoryHistory, inventoryMove, inventoryForecast, inventoryReadSlip, inventoryReceiveSlip, inventoryReserve, inventoryMarket, inventoryCheckMarket, inventoryMarkDiscontinued, inventoryOrders, inventoryRecordOrder];

@@ -23,7 +23,7 @@ import type { LlmProvider } from '../src/llm/provider.js';
 /** 担当の道具（第54.4.4節の B2 のうち、名刺・在庫・契約・会員）。 */
 const NAMES = [
   'contacts.save', 'contacts.google_push',
-  'inventory.move', 'inventory.record_order', 'inventory.reserve', 'inventory.receive_slip', 'inventory.mark_discontinued',
+  'inventory.move', 'inventory.transfer_done', 'inventory.transfer_skip', 'inventory.record_order', 'inventory.reserve', 'inventory.receive_slip', 'inventory.mark_discontinued',
   'contracts.register', 'contracts.update', 'members.points',
 ];
 const TOOLS = new Map<string, Tool>([...CARD_TOOLS, ...INVENTORY_TOOLS, ...CONTRACT_TOOLS, ...MEMBER_TOOLS].map((t) => [t.name, t]));
@@ -344,6 +344,41 @@ test('inventory.record_order: 発注を記録し・取り消す。品目は ID �
   }
   s.turnOff();
   assert.equal((await call('inventory.record_order', { itemId: s.paperA.id, qty: 1 }, s.ctx))['available'], false);
+});
+
+test('inventory.transfer_done・inventory.transfer_skip: 案のとおりに移したと記録し、移さない組を決める。行えなければ理由を返す（第29.25.3節）', async () => {
+  const s = await inventorySetup();
+  const main = (await s.service.locations('t1'))[0]!;
+  const shop = await s.service.addLocation('t1', '本店', '棚1');
+  assert.ok('id' in shop);
+  await s.service.addLocation('t1', '本店', '棚2');
+  await s.service.recordMove('t1', 'u1', { kind: 'in', itemId: s.paperB.id, qty: 200, locationId: main.id });
+  await s.service.recordMove('t1', 'u1', { kind: 'in', itemId: s.paperB.id, qty: 28, locationId: shop.id });
+  await s.service.recordMove('t1', 'u1', { kind: 'out', itemId: s.paperB.id, qty: 28, locationId: shop.id, purpose: 'internal' });
+  const pair = { from: main.warehouse, to: '本店' };
+  const skipped = await call('inventory.transfer_skip', { ...pair, skip: true }, s.ctx);
+  assert.equal(skipped['saved'], true, skipped['reason']);
+  const nothing = await call('inventory.transfer_done', pair, s.ctx);
+  assert.deepEqual([nothing['recorded'], nothing['available']], [false, false]);
+  assert.match(nothing['reason'], /移動の案はありません/);
+  assert.equal((await call('inventory.transfer_skip', { ...pair, skip: false }, s.ctx))['skip'], false);
+  const done = await call('inventory.transfer_done', pair, s.ctx);
+  assert.equal(done['recorded'], true, done['reason']);
+  assert.deepEqual(done['lines'].map((l: { itemId: string; qty: string }) => [l.itemId, l.qty.split(' ')[0]]), [[s.paperB.id, '14']]);
+  // 倉庫の名前だけでも、出庫を記録できる（棚が 2 つある本店）
+  const out = await call('inventory.move', { kind: 'out', itemId: s.paperB.id, qty: 1, place: '本店' }, s.ctx);
+  assert.equal(out['recorded'], true, out['reason']);
+  assert.equal(out['places'][0].from, '本店 棚1');
+  for (const [name, args, key] of [
+    ['inventory.transfer_done', { from: '無い店', to: '本店' }, 'recorded'], ['inventory.transfer_skip', { from: '無い店', to: '本店', skip: true }, 'saved'], ['inventory.transfer_skip', pair, 'saved'],
+  ] as const) {
+    const r = await call(name, args, s.ctx);
+    assert.deepEqual([r[key], r['available']], [false, false], name);
+    assert.ok(r['reason']);
+  }
+  s.turnOff();
+  assert.equal((await call('inventory.transfer_done', pair, s.ctx))['available'], false);
+  assert.equal((await call('inventory.transfer_skip', { ...pair, skip: true }, s.ctx))['available'], false);
 });
 
 test('inventory.reserve: 取り置き・使った・メニューを覚える。品目は ID でも指せ、決まらなければ共通の候補を返す', async () => {

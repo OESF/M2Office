@@ -108,6 +108,10 @@ function answer({ path, method }) {
   if (p === '/inventory/usage') return json({ rows: usages });
   if (p === '/inventory/suppliers') return json({ suppliers });
   if (p === '/inventory/forecast') return json({ rows: plans });
+  if (p === '/inventory/transfers') return json({ at: '2026-12-21T00:00:00Z', skips: [], groups: [{ from: '倉庫', to: '店頭', lines: [
+    { itemId: 'i1', name: CREAM.name, unit: '個', packUnit: '', packSize: null, qty: 18, reason: '店頭はあと 3 日分（1 日 1.6 個）' },
+    { itemId: 'i2', name: TEA.name, unit: '袋', packUnit: '', packSize: null, qty: 6, reason: '倉庫では 1/12 の期限までに使い切れない' },
+  ] }] });
   if (p === '/inventory/orders') return json({ orders, total: orders.length, pending: [{ id: 'po2', number: 'PO-202612-004', supplierId: 's2' }] });
   if (p === '/inventory/counts') return json({ open: count, recent: [] });
   if (p === '/inventory/counts/n1/explain') return json({ text: 'ハンドクリーム（ゆず）: 昨日、倉庫から店頭へ 10 個動かしています。店頭で売れた 2 個の出庫が、まだ記録されていないのかもしれません。' });
@@ -137,7 +141,8 @@ const SHOTS = [
   ['inventory-item', screen('i1'), [hide('.back-btn', '.inv-photo', '.market-section ~ *', '.inventory .danger'), marks([['1', '.inventory-figures'], ['2', '.inventory-move'], ['3', '.inventory-stock'], ['4', '.usage-svg'], ['5', '.market-section']])]],
   ['inventory-usage', screen(), ["click('減り具合')", WAIT, GUTTER, CLOSE, marks([['1', '.inventory-filter'], ['2', '.inventory-usage th', 'あと', 'top'], ['3', '.inventory-usage th', '次の 4 週', 'top'], ['4', '.inventory-usage th', '予測', 'top']])], WIDE],
   ['inventory-market', screen(), ["click('価格の比較')", WAIT, GUTTER, CLOSE, hide('.inventory-filter'), marks([['1', '.inventory-market .seg'], ['2', '.inventory-market .btn', 'まとめて調べる', 'after'], ['3', '.inventory-market th', '相場', 'top'], ['4', '.inventory-market th', '位置', 'top']])], WIDE],
-  ['inventory-orders', screen(), ["click('発注の案')", WAIT, CLOSE, hide('.pager'), marks([['1', '.order-head'], ['2', '.order-qty input', '', 'top'], ['3', '.order-group .btn', '発注のメールを作る', 'after'], ['4', '.order-head strong', '発注待ち'], ['5', '.order-actions .btn', '発注完了', 'top'], ['6', '.order-head strong', '入荷待ち'], ['7', '.order-actions .btn', '残りを入庫する', 'top']])]],
+  ['inventory-transfer', screen(), ["click('発注の案')", WAIT, GUTTER, CLOSE, hide('.transfer-plan ~ *'), marks([['1', '.transfer-plan .order-head'], ['2', '.transfer-plan .order-qty input', '', 'top'], ['3', '.transfer-actions .btn', '移した'], ['4', '.transfer-actions .btn', 'この間では移さない', 'after']])], WIDE],
+  ['inventory-orders', screen(), ["click('発注の案')", WAIT, "document.querySelector('.transfer-plan').remove();", CLOSE, hide('.pager'), marks([['1', '.order-head'], ['2', '.order-qty input', '', 'top'], ['3', '.order-group .btn', '発注のメールを作る', 'after'], ['4', '.order-head strong', '発注待ち'], ['5', '.order-actions .btn', '発注完了', 'top'], ['6', '.order-head strong', '入荷待ち'], ['7', '.order-actions .btn', '残りを入庫する', 'top']])]],
   ['inventory-count', screen(), ["click('棚卸し')", WAIT, "click('差の一覧')", WAIT, hide('.back-btn'), marks([['1', '.segmented'], ['2', '.stocktake-diff tbody td']])]],
 ];
 const names = process.argv.slice(2);

@@ -504,7 +504,7 @@ function ListView({ onOpen, onStocktake }: { onOpen: (id: string, note?: string 
       )}
       {working && <BackButton label="品目の一覧" onClick={closeWork} />}
       {panel === 'places' && list && <Places locations={list.locations} admin={list.admin} onChanged={load} />}
-      {panel === 'orders' && <OrderPanel onOpenItem={(id) => onOpen(id)} />}
+      {panel === 'orders' && <OrderPanel onOpenItem={(id) => onOpen(id)} onMoved={load} />}
       {panel === 'suppliers' && <SuppliersPanel />}
       {panel === 'bookings' && list && <BookingsPanel items={list.items} onChanged={load} />}
       {panel === 'publish' && list && <PublishPanel items={list.items} />}
@@ -919,7 +919,7 @@ function ItemView({ id, onBack, userId, initialMessage = null, onDeleted }: {
                 <span>{m.reversalOf ? '取り消し' : KIND_LABELS[m.kind]}</span>
                 <span className="num">{m.kind === 'transfer' ? qtyText(item, m.delta) : `${m.delta > 0 ? '+' : ''}${qtyText(item, m.delta)}`}</span>
                 <span className="small muted grow">
-                  {m.kind === 'transfer' ? `${placeName(locs.get(m.fromLocationId ?? ''))} → ${placeName(locs.get(m.toLocationId ?? ''))}` : placeName(locs.get((m.toLocationId ?? m.fromLocationId) ?? ''))}
+                  {m.kind === 'transfer' ? `${placeName(locs.get(m.fromLocationId ?? ''))} → ${placeName(locs.get(m.toLocationId ?? ''))}` : placeName(locs.get((m.toLocationId ?? m.fromLocationId) ?? ''))}{m.placeBy === 'guessed' ? '（場所は推測）' : ''}
                   {m.purpose ? ` ${inventoryPurposeLabel(m.purpose)}` : ''}{m.lot ? ` ロット ${m.lot}` : ''}{m.reason && m.kind !== 'open' ? ` ${m.reason}` : ''} {m.createdByName ?? ''}
                 </span>
                 {canUndo(m) && <button className="link small" onClick={() => void undo(m.id)}>取り消す</button>}

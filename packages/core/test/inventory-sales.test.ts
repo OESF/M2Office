@@ -25,7 +25,8 @@ function setup(inventoryOn = true) {
   const inv = new MemoryInventoryStore();
   const service = new InventoryService({ store: inv, repo });
   const appStore = new MemoryAppStore();
-  const apps = new ExternalApps({ store: appStore, repo, activeItemIds: async (t) => (await inv.listItems(t)).map((i) => i.id) });
+  const apps = new ExternalApps({ store: appStore, repo, activeItemIds: async (t) => (await inv.listItems(t)).map((i) => i.id),
+    warehouses: async (t) => [...new Set((await inv.listLocations(t)).map((l) => l.warehouse))] });
   const store = new MemorySalesStore(inv);
   const sales = new InventorySales({ store, service, repo, apps });
   return { service, sales, apps, appStore, audits };
@@ -94,6 +95,38 @@ test('外部のアプリ: 機能ごとに呼べる道が決まり、管理者と
   for (let i = 0; i < APP_RATE_PER_MINUTE; i++) assert.ok(apps.allowHit('A', 1000));
   assert.equal(apps.allowHit('A', 1000), false);
   assert.ok(apps.allowHit('A', 62_000), '1 分たてば戻る');
+});
+
+test('アプリに倉庫を選ぶと、販売・返品はその倉庫から動かす。選ばなければ推し量ったと印を付ける（第29.25.3節）', async () => {
+  const { service, sales, apps } = setup();
+  const a = await item(service, 'ハンドクリーム', { codes: ['4901234567894'] });
+  const depot = (await service.detail('t1', a.id))!.stock[0]!.locationId;
+  const shop = await service.addLocation('t1', '本店');
+  assert.ok('id' in shop);
+  await service.recordMove('t1', 'u1', { kind: 'transfer', itemId: a.id, qty: 4, locationId: depot, toLocationId: shop.id });
+  const made = await apps.create('t1', 'u-admin', 'レジ');
+  assert.ok('key' in made);
+  const allow = (settings: Record<string, unknown>) => apps.approve('t1', 'u-admin', made.app.id, { functions: ['inventory.sales'], settings });
+  const sell = async (n: number, status: 'sold' | 'returned' = 'sold', sale = `S${n}`) => {
+    const r = await sales.postEvent('t1', made.app.id, { eventId: `E${n}`, saleId: sale, status, occurredAt: new Date().toISOString(), lines: [{ barcode: '4901234567894', quantity: 1 }] });
+    assert.equal(r.status, 200, JSON.stringify(r));
+    await new Promise((resolve) => { setTimeout(resolve, 3); });
+    return (await service.history('t1', { itemId: a.id, limit: 1 }))[0]!;
+  };
+  assert.ok(!('error' in await allow({})));
+  const guessed = await sell(1);
+  assert.deepEqual([guessed.fromLocationId, guessed.placeBy], [depot, 'guessed'], 'いちばん多い場所から');
+  assert.deepEqual(await allow({ inventoryPlace: { warehouse: '無い店' } }), { error: '在庫を動かす倉庫が見つかりません' });
+  const ok = await allow({ inventoryPlace: { warehouse: '本店' } });
+  assert.ok(!('error' in ok));
+  assert.deepEqual(ok.settings.inventoryPlace, { warehouse: '本店' });
+  const sold = await sell(2);
+  assert.deepEqual([sold.fromLocationId, sold.placeBy], [shop.id, 'chosen']);
+  const back = await sell(3, 'returned', 'S2');
+  assert.deepEqual([back.toLocationId, back.placeBy], [shop.id, 'chosen']);
+  // 在庫の機能を外せば、倉庫の設定も残らない
+  const off = await apps.approve('t1', 'u-admin', made.app.id, { functions: ['company.profile'], settings: { inventoryPlace: { warehouse: '本店' } } });
+  assert.ok(!('error' in off) && !off.settings.inventoryPlace);
 });
 
 test('商品の一覧: 承認した範囲だけを返し、分類で絞り、変わった品目だけを返し、止めた・分類を変えた・範囲から外した品目は active: false', async () => {

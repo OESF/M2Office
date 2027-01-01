@@ -639,6 +639,12 @@ export class InventorySales {
     }));
   }
 
+  /** そのアプリに管理者が選んだ倉庫（第29.25.3節）。選んでいなければ空（いまある場所から決める）。 */
+  private async place(tenantId: string, appId: string): Promise<{ warehouse?: string }> {
+    const warehouse = (await this.deps.apps.settingsOf(tenantId, appId))?.inventoryPlace?.warehouse;
+    return warehouse ? { warehouse } : {};
+  }
+
   /**
    * 照らせなかった行に品目を選び、その時点で記録する（取り置き・使用・入庫）。
    *
@@ -654,7 +660,7 @@ export class InventorySales {
       const receipt = u.receiptId ? await this.deps.store.getReceiptById(tenantId, u.receiptId) : null;
       if (!receipt) return { error: '入荷が見つかりません' };
       if (receipt.status !== 'received') return { error: 'この入荷は取り消されています' };
-      const res = await this.deps.service.recordMove(tenantId, userId, { kind: 'in', itemId: item.id, qty: u.qty, reason: '入荷', source: 'app', sourceId: receipt.id });
+      const res = await this.deps.service.recordMove(tenantId, userId, { kind: 'in', itemId: item.id, qty: u.qty, reason: '入荷', source: 'app', sourceId: receipt.id, ...await this.place(tenantId, u.appId) });
       if (!res.ok) return { error: res.error };
       receipt.moves.push(res.moves[0]!.id);
       receipt.updatedAt = at;
@@ -670,7 +676,7 @@ export class InventorySales {
       sale.holdIds.push(holdId);
     } else {
       const res = await this.deps.service.recordMove(tenantId, userId, {
-        kind: u.action === 'use' ? 'out' : 'in', itemId: item.id, qty: u.qty, reason: u.action === 'use' ? '販売' : '返品', source: 'sales', sourceId: sale.id,
+        kind: u.action === 'use' ? 'out' : 'in', itemId: item.id, qty: u.qty, reason: u.action === 'use' ? '販売' : '返品', source: 'sales', sourceId: sale.id, ...await this.place(tenantId, u.appId),
       });
       if (!res.ok) return { error: res.error };
       if (u.action === 'use') sale.soldMoves.push(res.moves[0]!.id);
@@ -804,6 +810,7 @@ export class InventorySales {
     // 入庫の記録より先に入荷を残す（照らせなかった行が入荷を指すため）
     await this.deps.store.saveReceipt(tenantId, receipt);
     const views = await this.deps.service.list(tenantId, { includeStopped: true });
+    const place = await this.place(tenantId, appId);
     const unmatched: UnmatchedRecord[] = [];
     const miss = (i: number, line: ReceiptLineInput, reason: string) => {
       lines.push({ index: i, itemId: null, result: 'unmatched', reason });
@@ -816,7 +823,7 @@ export class InventorySales {
       const m = this.match(line, views);
       if ('reason' in m) { miss(i, line, m.reason); continue; }
       const res = await this.deps.service.recordMove(tenantId, actor, {
-        kind: 'in', itemId: m.item.id, qty: line.quantity, unit: line.unit === 'purchase' ? 'pack' : 'unit', reason: '入荷', source: 'app', sourceId: receipt.id,
+        kind: 'in', itemId: m.item.id, qty: line.quantity, unit: line.unit === 'purchase' ? 'pack' : 'unit', reason: '入荷', source: 'app', sourceId: receipt.id, ...place,
         ...(line.lot ? { lot: line.lot } : {}), ...(line.expiresOn ? { expiresOn: line.expiresOn } : {}),
       });
       if (!res.ok) { miss(i, line, res.error); continue; }
@@ -873,6 +880,7 @@ export class InventorySales {
     const actor = ExternalApps.actorOf(appId);
     const granted = await this.deps.apps.catalogScope(tenantId, appId);
     const views = await this.deps.service.list(tenantId, { includeStopped: true });
+    const place = await this.place(tenantId, appId);
     let sale = await this.deps.store.getSale(tenantId, appId, e.saleId);
     const fresh = !sale;
     if (!sale) sale = { id: randomUUID(), appId: appId, saleRef: e.saleId, status: e.status === 'cancelled' ? 'cancelled' : 'ordered', holdIds: [], soldMoves: [], createdAt: at, updatedAt: at };
@@ -895,7 +903,7 @@ export class InventorySales {
       for (const [i, line] of e.lines.entries()) {
         const m = this.match(line, views);
         if ('reason' in m) { miss(i, line, 'return', m.reason); continue; }
-        const res = await this.deps.service.recordMove(tenantId, actor, { kind: 'in', itemId: m.item.id, qty: line.quantity, reason: '返品', source: 'sales', sourceId: sale.id });
+        const res = await this.deps.service.recordMove(tenantId, actor, { kind: 'in', itemId: m.item.id, qty: line.quantity, reason: '返品', source: 'sales', sourceId: sale.id, ...place });
         if (!res.ok) { miss(i, line, 'return', res.error); continue; }
         lines.push({ index: i, itemId: m.item.id, result: 'returned', available: null });
         touched.add(m.item.id);
@@ -921,7 +929,7 @@ export class InventorySales {
       for (const [i, line] of e.lines.entries()) {
         const m = this.match(line, views);
         if ('reason' in m) { miss(i, line, 'use', m.reason); continue; }
-        const res = await this.deps.service.recordMove(tenantId, actor, { kind: 'out', itemId: m.item.id, qty: line.quantity, reason: '販売', source: 'sales', sourceId: sale.id });
+        const res = await this.deps.service.recordMove(tenantId, actor, { kind: 'out', itemId: m.item.id, qty: line.quantity, reason: '販売', source: 'sales', sourceId: sale.id, ...place });
         if (!res.ok) { miss(i, line, 'use', res.error); continue; }
         sale.soldMoves.push(res.moves[0]!.id);
         lines.push({ index: i, itemId: m.item.id, result: 'used', available: null });

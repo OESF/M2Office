@@ -92,7 +92,7 @@ export const WEEKDAY_MIN_AGE_DAYS = 56;
 /** 曜日の重みを見る期間（週）。 */
 export const WEEKDAY_WEEKS = 12;
 /** 先の日を数える上限（日）。 */
-const HORIZON_DAYS = 90;
+export const HORIZON_DAYS = 90;
 
 /**
  * 品目の曜日の重みを出す（第29.14.3節）。営業日 1 日あたりの平均に対する、曜日ごとの比。営業しない曜日は 0。
@@ -138,6 +138,40 @@ export function daysBetween(from: string, to: string): number {
   return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
 }
 
+/** 品目の使う速さ（需要の予測の倍率と曜日の波を入れたもの）。 */
+export interface UsePace {
+  /** 1 日に使う数（平らにならしたもの）。 */
+  dailyUse: number;
+  /** 曜日の重み。無ければ平らに数える。 */
+  weights: number[] | null;
+  /** 明日から k 日目（0 が明日）に使う見込み。 */
+  on(k: number): number;
+  /** 明日から n 日に使う見込みの合計。 */
+  within(n: number): number;
+}
+
+/**
+ * 過去 4 週に使った数から、使う速さを出す。会社の全体（発注の案）と倉庫ごと（移動の案。第29.25.3節）で同じ数え方をする。
+ *
+ * @param used 過去 4 週に使った数（使う単位）
+ */
+export function usePace(item: Pick<InventoryItemView, 'forecast'>, used: number, settings: Pick<InventorySettings, 'features'>, calendar?: ForecastCalendar): UsePace {
+  // 需要の予測の倍率（次の 4 週の見込み）。切っている会社と、予測の無い品目は 1
+  const factor = settings.features.forecast !== false ? item.forecast?.factor ?? 1 : 1;
+  const dailyUse = round2((Math.max(0, used) / USAGE_DAYS) * factor);
+  // 曜日の波（第29.14.3節）。重みのある品目は、明日から日ごとに曜日の量を引いて数える。無ければ平らに割る
+  const weights = calendar && settings.features.forecast !== false && item.forecast?.weekdays?.length === 7 ? item.forecast.weekdays : null;
+  const perOpen = weights && calendar ? (Math.max(0, used) / Math.max(1, calendar.openLast28)) * factor : 0;
+  const on = (k: number) => (weights && calendar ? (calendar.open[k] ? perOpen * weights[calendar.dows[k]!]! : 0) : dailyUse);
+  const within = (n: number) => {
+    if (!weights) return dailyUse * Math.max(0, n);
+    let sum = 0;
+    for (let k = 0; k < Math.min(n, HORIZON_DAYS); k++) sum += on(k);
+    return sum;
+  };
+  return { dailyUse, weights, on, within };
+}
+
 /**
  * 品目 1 つの見張りの結果を出す。
  *
@@ -149,21 +183,9 @@ export function forecastItem(
   item: InventoryItemView, used: number, lots: { lot: string | null; expiresOn: string | null; qty: number; openedAt?: string | null; expiresAt?: string | null; newerFirst?: boolean }[],
   supplier: InventorySupplier | null, settings: InventorySettings, today: string, calendar?: ForecastCalendar,
 ): ForecastRow {
-  // 需要の予測の倍率（次の 4 週の見込み）。切っている会社と、予測の無い品目は 1
   const factor = settings.features.forecast !== false ? item.forecast?.factor ?? 1 : 1;
-  const dailyUse = round2((Math.max(0, used) / USAGE_DAYS) * factor);
+  const { dailyUse, weights, on: useOn, within: useWithin } = usePace(item, used, settings, calendar);
   const leadDays = item.leadDays ?? supplier?.leadDays ?? settings.leadDaysDefault;
-  // 曜日の波（第29.14.3節）。重みのある品目は、明日から日ごとに曜日の量を引いて数える。無ければ平らに割る
-  const weights = calendar && settings.features.forecast !== false && item.forecast?.weekdays?.length === 7 ? item.forecast.weekdays : null;
-  const perOpen = weights && calendar ? (Math.max(0, used) / Math.max(1, calendar.openLast28)) * factor : 0;
-  const useOn = (k: number) => (weights && calendar ? (calendar.open[k] ? perOpen * weights[calendar.dows[k]!]! : 0) : dailyUse);
-  /** 明日から n 日に使う見込みの合計。 */
-  const useWithin = (n: number) => {
-    if (!weights) return dailyUse * Math.max(0, n);
-    let sum = 0;
-    for (let k = 0; k < Math.min(n, HORIZON_DAYS); k++) sum += useOn(k);
-    return sum;
-  };
   // 入荷待ちの数は使える数に足して見る（発注してから届くまで「足りなくなりそう」を出さない。第29.14.4節）
   const onOrder = Math.max(0, item.onOrder ?? 0);
   const supply = item.available + onOrder;

@@ -966,6 +966,8 @@ export interface InventoryMoveRequest {
   qty: number;
   unit?: 'unit' | 'pack';
   locationId?: string;
+  /** 棚を開いていないときの、最後に開いた棚の倉庫（第29.25.3節）。 */
+  warehouse?: string;
   toLocationId?: string;
   lot?: string;
   /** バーコードから読んだロットか（出庫。第29.25.2節）。 */
@@ -974,6 +976,20 @@ export interface InventoryMoveRequest {
   reason?: string;
   /** 出庫の用途（第29.9.1節）。省けば品目の既定。 */
   purpose?: InventoryOutPurpose;
+}
+
+/** 拠点の間の移動の案（第29.25.3節）。渡す倉庫と受け取る倉庫の組ごと。 */
+export interface InventoryTransferGroup {
+  from: string;
+  to: string;
+  lines: { itemId: string; name: string; unit: string; packUnit: string; packSize: number | null; qty: number; reason: string }[];
+}
+
+/** 移動の案の全部。`at` は案を出した時刻（記録するときに返すと、二重に記録しない）。 */
+export interface InventoryTransferPlan {
+  groups: InventoryTransferGroup[];
+  skips: { from: string; to: string }[];
+  at: string;
 }
 
 /** バーコードを読んで品目を登録した結果（第29.11.2節）。 */
@@ -3744,6 +3760,13 @@ export const api = {
       call<{ supplier: InventorySupplier }>('/inventory/suppliers', { method: 'POST', body: JSON.stringify(s) }),
     /** 見張りの結果（無くなる見込み・残りわずか・使用期限・発注の案。急ぐ順。第29.14節）。 */
     forecast: () => call<{ rows: InventoryForecastRow[] }>('/inventory/forecast'),
+    /** 拠点の間の移動の案（第29.25.3節）。倉庫が 1 つの会社ではいつも空。 */
+    transfers: () => call<InventoryTransferPlan>('/inventory/transfers'),
+    /** 案のとおりに「移した」と記録する。答えの `moveId` を `undo` に渡すと、その日のうちは組ごと戻せる。 */
+    recordTransfer: (input: { from: string; to: string; lines: { itemId: string; qty: number }[]; since: string }) =>
+      call<{ ok: true; moveId: string }>('/inventory/transfers', { method: 'POST', body: JSON.stringify(input) }),
+    /** 倉庫の組を「この間では移さない」にする（`skip` が false なら戻す）。 */
+    skipTransfer: (from: string, to: string, skip: boolean) => call<{ ok: true }>('/inventory/transfers/skip', { method: 'PUT', body: JSON.stringify({ from, to, skip }) }),
     /** 発注を始める。メールの仕入先なら「発注の下書き」を起こす（送るのは承認のあと）。 */
     order: (supplierId: string, lines: { itemId: string; qty: number }[]) =>
       call<InventoryOrderResult>('/inventory/orders', { method: 'POST', body: JSON.stringify({ supplierId, lines }) }),

@@ -624,6 +624,7 @@ export function buildDeps(): AppDeps {
   const apps = new ExternalApps({
     store: new PostgresAppStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'), repo,
     activeItemIds: async (tenantId) => (await inventoryService.store.listItems(tenantId)).map((i) => i.id),
+    warehouses: async (tenantId) => [...new Set((await inventoryService.locations(tenantId)).map((l) => l.warehouse))],
     // 機能ごとの設定の候補（第13.4.2節）。予約できるものは止めていないもの、業務は無効にしていないメニューの業務
     reservableItems: async (tenantId) => (await reservations.service.items({ tenantId, userId: 'system' }))
       .filter((i) => i.status === 'active').map((i) => ({ id: i.id, name: i.name })),

@@ -4267,6 +4267,38 @@ console.log('\n■ 60. 在庫管理（内蔵の拡張。第29章、ADR-0045）')
       ? ok('止めた公開と知らない鍵は同じ 404 で、承認と停止は監査ログに残る')
       : ng('止めた公開が出ている', `${pubStop.status} ${goneP.status} ${goneJ.status} ${badKeyP.status} ${JSON.stringify(pubAudit)}`);
 
+    // 拠点の間の移動の案（第29.25.3節）。倉庫を 2 つに分けた品目で、案 → 直した数で記録 → 二重は断る → 取り消し → 移さない組
+    const branch = `${place}支店`;
+    const shop = (await call('a', '/v1/inventory/locations', { method: 'POST', body: JSON.stringify({ warehouse: branch, shelf: '' }) })).body?.location;
+    const spread = (await call('a', '/v1/inventory/items', { method: 'POST', body: JSON.stringify({ name: `${tag} 配る品`, unit: '個' }) }, 'member')).body?.item?.id;
+    const record = (b) => call('a', '/v1/inventory/moves', { method: 'POST', body: JSON.stringify({ itemId: spread, ...b }) }, 'member');
+    await record({ kind: 'in', qty: 200, locationId: shelfA?.id });
+    await record({ kind: 'in', qty: 30, locationId: shop?.id });
+    await record({ kind: 'out', qty: 27, locationId: shop?.id, purpose: 'internal' });
+    const again1 = await record({ kind: 'out', qty: 1, purpose: 'internal' });
+    again1.body?.moves?.[0]?.fromLocationId === shop?.id && again1.body.moves[0].placeBy === 'last'
+      ? ok('場所を選ばない出庫は、その人が前に選んだ倉庫から減らす') : ng('減らす倉庫が違う', JSON.stringify(again1.body?.moves));
+    const mine = (r) => (r.body?.groups ?? []).find((g) => g.from === place && g.to === branch)?.lines.find((l) => l.itemId === spread);
+    const plan = await call('a', '/v1/inventory/transfers', {}, 'member');
+    mine(plan)?.qty === 12 && /2 日分/.test(mine(plan).reason) ? ok('足りない倉庫へ、余っている倉庫から移す案を出す（14 日分まで）') : ng('移動の案が違う', JSON.stringify(plan.body));
+    const body = { from: place, to: branch, lines: [{ itemId: spread, qty: 20 }], since: plan.body?.at };
+    const carried = await call('a', '/v1/inventory/transfers', { method: 'POST', body: JSON.stringify(body) }, 'member');
+    const twice = await call('a', '/v1/inventory/transfers', { method: 'POST', body: JSON.stringify(body) });
+    const spreadAt = async (loc) => ((await call('a', `/v1/inventory/items/${spread}`, {}, 'member')).body.stock ?? []).filter((s) => s.locationId === loc).reduce((a, s) => a + s.qty, 0);
+    carried.status === 201 && twice.status === 400 && await spreadAt(shop?.id) === 22 && await spreadAt(shelfA?.id) === 180
+      ? ok('「移した」で、直した数をまとめて移動として記録し、二重には記録しない') : ng('移動の記録が違う', JSON.stringify([carried.body, twice.body]));
+    const back = await call('a', `/v1/inventory/moves/${carried.body?.moveId}/undo`, { method: 'POST' }, 'member');
+    const skipped = await call('a', '/v1/inventory/transfers/skip', { method: 'PUT', body: JSON.stringify({ from: place, to: branch, skip: true }) }, 'member');
+    const without = await call('a', '/v1/inventory/transfers', {}, 'member');
+    await call('a', '/v1/inventory/transfers/skip', { method: 'PUT', body: JSON.stringify({ from: place, to: branch, skip: false }) }, 'member');
+    back.status === 201 && await spreadAt(shop?.id) === 2 && skipped.status === 200 && !mine(without) && mine(await call('a', '/v1/inventory/transfers', {}, 'member'))?.qty === 12
+      ? ok('移動は取り消せ、「この間では移さない」にした組の案は出さず、戻せる') : ng('取り消しか、移さない組が違う', JSON.stringify([back.body, without.body]));
+    const otherPlan = await call('b', '/v1/inventory/transfers');
+    const otherMove = await call('b', '/v1/inventory/transfers', { method: 'POST', body: JSON.stringify({ from: place, to: branch, lines: [{ itemId: spread, qty: 1 }] }) });
+    const otherSkip = await call('b', '/v1/inventory/transfers/skip', { method: 'PUT', body: JSON.stringify({ from: place, to: branch, skip: true }) });
+    otherPlan.status === 200 && !JSON.stringify(otherPlan.body).includes(place) && otherMove.status === 400 && otherSkip.status === 400 && await spreadAt(shop?.id) === 2
+      ? ok('ほかの会社からは、移動の案も倉庫も見えず、記録もできない') : ng('ほかの会社の移動の案に届く', JSON.stringify([otherPlan.body, otherMove.status, otherSkip.status]));
+
     // 左のメニュー（第6.1.1節）と入り切り（第12.13節）
     const { body: mySettings } = await call('a', '/v1/me/settings', {}, 'member');
     const pin = await call('a', '/v1/me/settings/menu', { method: 'PUT', body: JSON.stringify({ ...mySettings.menu, pinned: ['inventory'] }) }, 'member');
@@ -4275,9 +4307,10 @@ console.log('\n■ 60. 在庫管理（内蔵の拡張。第29章、ADR-0045）')
     pin.status === 200 && afterPin.menu?.pinned?.includes('inventory') ? ok('在庫管理も業務の 1 つとしてピン止めできる') : ng('ピン止めできない', JSON.stringify(afterPin.menu));
     await call('a', '/v1/admin/extensions/inventory/enabled', { method: 'PUT', body: JSON.stringify({ enabled: false }) });
     const offA = await call('a', `/v1/inventory/items/${itemId}`, {}, 'member');
+    const offPlan = await call('a', '/v1/inventory/transfers', {}, 'member');
     await call('a', '/v1/admin/extensions/inventory/enabled', { method: 'PUT', body: JSON.stringify({ enabled: true }) });
     const backA = await call('a', `/v1/inventory/items/${itemId}`, {}, 'member');
-    offA.status === 403 && backA.status === 200 && backA.body.item?.onHand === 8 ? ok('切ると使えず、入れ直すと記録が戻る') : ng('入り切りが効かない', `${offA.status} ${backA.status}`);
+    offA.status === 403 && offPlan.status === 403 && backA.status === 200 && backA.body.item?.onHand === 8 ? ok('切ると使えず、入れ直すと記録が戻る') : ng('入り切りが効かない', `${offA.status} ${backA.status}`);
     const del2 = await call('a', '/v1/admin/extensions/inventory', { method: 'DELETE' });
     del2.status === 409 ? ok('内蔵の拡張は削除できない（スイッチで切る）') : ng(`削除できた（${del2.status}）`);
   } catch (err) {
@@ -4302,6 +4335,7 @@ console.log('\n■ 60. 在庫管理（内蔵の拡張。第29章、ADR-0045）')
     await owner.query(`delete from inventory_lots where item_id in (${items})`);
     await owner.query(`delete from inventory_codes where item_id in (${items})`);
     await owner.query(`delete from inventory_publications where tenant_id = 't-alpha' and created_at >= $1`, [startedAt]);
+    await owner.query(`delete from inventory_transfer_skips where from_warehouse = $1`, [place]);
     await owner.query(`delete from inventory_items where name like '${tag}%'`);
     // 確認の間にできた場所（既定の「倉庫」を含む）も消す。在庫の残る場所は残す
     await owner.query(`delete from inventory_locations l where tenant_id in ('t-alpha', 't-beta') and (warehouse = $1 or warehouse = $3 or created_at >= $2)

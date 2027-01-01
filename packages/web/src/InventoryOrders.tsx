@@ -10,6 +10,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { inventoryOrderStatusLabel, type InventoryBooking, type InventoryItemView, type InventoryOrder, type InventorySupplier } from '@m2office/shared';
 import { api, describeError, type InventoryForecastRow, type InventoryOrderResult, type InventorySlipResult } from './api.js';
 import { Pager, usePaged } from './Pager.js';
+import { TransferPlan } from './InventoryTransfers.js';
 
 const METHOD_LABELS: Record<InventorySupplier['method'], string> = { mail: 'メール', web: 'Web', phone: '電話' };
 const round = (n: number) => Math.round(n * 100) / 100;
@@ -30,8 +31,10 @@ function status(r: InventoryForecastRow): string {
  * 発注の案。仕入先ごとにまとめ、数を直して発注を始める。
  *
  * @param onOpenItem 品目の詳細を開く（仕入先を選ぶため）
+ * @param onMoved 移動の案を記録したとき（在庫の一覧を読み直す）
+ * @remarks いちばん上に、拠点の間の移動の案を出す（先に移し、会社の全体で足りない分を発注する。第29.25.3節）
  */
-export function OrderPanel({ onOpenItem }: { onOpenItem: (id: string) => void }) {
+export function OrderPanel({ onOpenItem, onMoved }: { onOpenItem: (id: string) => void; onMoved?: () => void }) {
   const [rows, setRows] = useState<InventoryForecastRow[] | null>(null);
   const [qty, setQty] = useState<Record<string, string>>({});
   const [result, setResult] = useState<Record<string, InventoryOrderResult | string>>({});
@@ -74,6 +77,7 @@ export function OrderPanel({ onOpenItem }: { onOpenItem: (id: string) => void })
 
   return (
     <div className="card inventory-new order-panel">
+      <TransferPlan onOpenItem={onOpenItem} {...(onMoved ? { onMoved } : {})} />
       {short.length === 0 && expiring.length === 0 && <p className="muted small">足りなくなりそうなもの・期限の近いものはありません</p>}
       {[...groups].map(([supplierId, list]) => {
         const p = list[0]?.proposal;

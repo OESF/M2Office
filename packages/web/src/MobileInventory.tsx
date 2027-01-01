@@ -14,6 +14,7 @@ import { Scanner } from './Scanner.js';
 import { OutDoneLine, PurposeChips, purposeOf, type OutDone } from './inventory-out.js';
 import { addRead, recordOrder, setTotal, totalOf, type ReadLot } from './inventory-lots.js';
 import { NearerFix } from './inventory-nearer.js';
+import { lastWarehouse, rememberWarehouse } from './inventory-place.js';
 import { YahooCredit } from './yahoo-credit.js';
 
 type Mode = 'home' | 'in' | 'out' | 'count' | 'find' | 'register';
@@ -50,7 +51,12 @@ type Looked = Awaited<ReturnType<typeof api.inventory.lookup>>;
 export function MobileInventory({ me }: { me: Me }) {
   const [mode, setMode] = useState<Mode>('home');
   const [list, setList] = useState<InventoryList | null>(null);
-  const [shelf, setShelf] = useState<InventoryLocation | null>(null);
+  const [shelf, showShelf] = useState<InventoryLocation | null>(null);
+  // 開いた棚の倉庫をこの機械に覚え、棚を選ばない出庫に使う（第29.25.3節）
+  const setShelf = useCallback((l: InventoryLocation | null) => {
+    if (l) rememberWarehouse(me.tenant.id, l.warehouse);
+    showShelf(l);
+  }, [me.tenant.id]);
   const [message, setMessage] = useState<string | null>(null);
 
   const load = useCallback(() => {
@@ -63,7 +69,7 @@ export function MobileInventory({ me }: { me: Me }) {
     const key = new URLSearchParams(location.search).get('shelf');
     if (!key) return;
     api.inventory.lookup(key).then((r) => { if (r.location) setShelf(r.location); }).catch(() => undefined);
-  }, []);
+  }, [setShelf]);
 
   if (!me.inventory) return <div className="m-inv"><p className="muted">在庫管理は使えません（会社で切っているか、利用範囲の外です）。</p></div>;
 
@@ -104,7 +110,7 @@ export function MobileInventory({ me }: { me: Me }) {
       )}
       <RegisterContext.Provider value={startRegister}>
         {(mode === 'in' || mode === 'out') && list && (
-          <MoveFlow kind={mode} list={list} shelf={shelf} onShelf={setShelf} onRecorded={load} />
+          <MoveFlow kind={mode} list={list} shelf={shelf} warehouse={lastWarehouse(me.tenant.id)} onShelf={setShelf} onRecorded={load} />
         )}
         {mode === 'count' && list && <CountFlow list={list} shelf={shelf} onShelf={setShelf} userId={me.user.id} />}
         {mode === 'find' && list && <FindFlow list={list} onShelf={setShelf} />}
@@ -399,8 +405,8 @@ function DraftCard({ draft, busy, onDecide, onSkip }: {
  * 出庫は用途を選べる（既定はその品目で前に選んだ用途。第29.9.1節）。続けて別の品目を読むと選び直す（記録するのは「決定」を押したときだけ）。
  * ロットの違う同じ品目を続けて読んだら、ロットごとに数えて記録する（第29.25.2節）。
  */
-function MoveFlow({ kind, list, shelf, onShelf, onRecorded }: {
-  kind: 'in' | 'out'; list: InventoryList; shelf: InventoryLocation | null; onShelf: (l: InventoryLocation) => void; onRecorded: () => void;
+function MoveFlow({ kind, list, shelf, warehouse, onShelf, onRecorded }: {
+  kind: 'in' | 'out'; list: InventoryList; shelf: InventoryLocation | null; /** この機械で最後に開いた棚の倉庫。 */ warehouse: string | null; onShelf: (l: InventoryLocation) => void; onRecorded: () => void;
 }) {
   const [item, setItem] = useState<InventoryItemView | null>(null);
   // 読んだロットごとの数（ロットの無い品目は 1 行だけ。第29.25.2節）
@@ -457,7 +463,7 @@ function MoveFlow({ kind, list, shelf, onShelf, onRecorded }: {
         const { qty: n, ...read } = rest[0]!;
         results.push(await api.inventory.move({
           kind, itemId: item.id, qty: n, unit: pack && canPack ? 'pack' : 'unit',
-          ...(shelf ? { locationId: shelf.id } : {}),
+          ...(shelf ? { locationId: shelf.id } : kind === 'out' && warehouse ? { warehouse } : {}),
           // 出庫でも、手に取った物のロットから減らす（第29.25.2節）
           ...(kind === 'in' ? read : { purpose, ...(read.lot ? { lot: read.lot, lotScanned: true } : {}) }),
         }));

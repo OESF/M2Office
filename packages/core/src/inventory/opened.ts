@@ -77,35 +77,39 @@ export type PlanStep =
  * @param packQty 1 つ開けたときに開封品へ移す量（仕入れの単位 1 つ。換算を使わない品目は 1）
  * @param nowIso いまの日時
  * @param opts.locationId 場所を決めていればその場所だけ
+ * @param opts.near 先に使う場所（場所を選ばない出庫の、その人の倉庫。第29.25.3節）。無くなればほかの場所から使う
  * @param opts.lotId ロットを選んでいれば、開封品はそのロットから開けたものだけ、開けるのもそのロットだけ
  * @param opts.preferLotId バーコードで読んだロット（第29.25.2節）。そのロット（開封品も）を使いきってから、ほかを使う順で使う
  * @returns 割り当ての歩みと、割り当てられなかった残り
  */
 export function planOpenedOut(
   rows: (PlanStock & { parentLotId?: string | null })[], qty: number, packQty: number, nowIso: string,
-  opts: { locationId?: string | null; lotId?: string | null; preferLotId?: string | null } = {},
+  opts: { locationId?: string | null; lotId?: string | null; preferLotId?: string | null; near?: ReadonlySet<string> | null } = {},
 ): { steps: PlanStep[]; left: number } {
   const r3 = (n: number) => Math.round(n * 1000) / 1000;
   const pool = rows
     .filter((s) => s.qty > 0 && !isExpired(s, nowIso) && (!opts.locationId || s.locationId === opts.locationId))
     .map((s) => ({ ...s }));
+  const far = (s: { locationId: string }) => (opts.near && !opts.near.has(s.locationId) ? 1 : 0);
   const opened = pool.filter((s) => s.openedAt && (!opts.lotId || s.parentLotId === opts.lotId || s.lotId === opts.lotId))
-    .sort((a, b) => (a.expiresAt ?? '').localeCompare(b.expiresAt ?? ''));
+    .sort((a, b) => far(a) - far(b) || (a.expiresAt ?? '').localeCompare(b.expiresAt ?? ''));
   const sealed = pool.filter((s) => !s.openedAt && (!opts.lotId || s.lotId === opts.lotId))
-    .sort((a, b) => (a.expiresOn ?? '9999').localeCompare(b.expiresOn ?? '9999'));
+    .sort((a, b) => far(a) - far(b) || (a.expiresOn ?? '9999').localeCompare(b.expiresOn ?? '9999'));
   const steps: PlanStep[] = [];
   let left = r3(qty);
   let ref = 0;
   const read = (s: { lotId: string | null; parentLotId?: string | null }) => !!opts.preferLotId && (s.lotId === opts.preferLotId || s.parentLotId === opts.preferLotId);
-  // 読んだロットがあれば、そのロットの開封品と未開封を先に、ほかを後に
-  for (const mine of opts.preferLotId ? [true, false] : [false]) {
-    for (const o of opened.filter((s) => read(s) === mine)) {
+  // 読んだロットがあれば、そのロットの開封品と未開封を先に、ほかを後に。その中では、その人の倉庫にあるものを先に使いきる
+  const rounds = (opts.preferLotId ? [true, false] : [false]).flatMap((mine) => (opts.near ? [0, 1] : [null]).map((side) => ({ mine, side })));
+  for (const { mine, side } of rounds) {
+    const now = (s: { lotId: string | null; parentLotId?: string | null; locationId: string }) => read(s) === mine && (side === null || far(s) === side);
+    for (const o of opened.filter(now)) {
       if (left <= 0) break;
       const take = r3(Math.min(o.qty, left));
       steps.push({ type: 'take', locationId: o.locationId, lotId: o.lotId, qty: take });
       left = r3(left - take);
     }
-    for (const s of sealed.filter((x) => read(x) === mine)) {
+    for (const s of sealed.filter(now)) {
       while (left > 0 && s.qty > 0) {
         const move = r3(Math.min(packQty, s.qty));
         steps.push({ type: 'open', locationId: s.locationId, fromLotId: s.lotId, fromLot: s.lot, fromExpiresOn: s.expiresOn, qty: move, ref });

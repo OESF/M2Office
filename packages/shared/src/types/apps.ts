@@ -89,6 +89,11 @@ export interface AppSettings {
    * 差出人は窓口のアカウントの送信元（本来のアドレスと確認の済んだ別名）から選ぶ。無ければ本来のアドレス（第33.24節）。
    */
   deliveries?: { maxRecipients: number; from?: string };
+  /**
+   * 在庫の機能（販売・入庫を知らせる）で使う倉庫（第29.25.3節）。レジを置いている店など。
+   * 倉庫が 2 つ以上ある会社で、管理者が 1 つ選ぶ。無ければ、いまある場所から決める。
+   */
+  inventoryPlace?: { warehouse: string };
 }
 
 /** 機能ごとの設定を選ぶための候補（管理者の画面）。 */
@@ -101,6 +106,8 @@ export interface AppSettingOptions {
   signageScreens: { id: string; name: string }[];
   /** 窓口のアカウントの送信元（配信を頼む機能の差出人で選ぶ。小文字。つないでいなければ空。第33.24節）。 */
   mailboxSendAs?: string[];
+  /** 使っている倉庫の名前（在庫の機能で選ぶ。第29.25.3節）。 */
+  warehouses?: string[];
 }
 
 /** 本人に見せる、結び付いているアプリ（個人設定の「サービスとの接続」）。 */

@@ -32,6 +32,8 @@ function approvalOf(body: unknown): { functions: AppFunctionId[]; settings: AppS
   if (g) settings.signage = { all: g['all'] === true, screenIds: strs(g['screenIds']) };
   const d = obj(s['deliveries']);
   if (d) settings.deliveries = { maxRecipients: Number(d['maxRecipients']), ...(typeof d['from'] === 'string' && d['from'].trim() ? { from: d['from'] } : {}) };
+  const w = obj(s['inventoryPlace']);
+  if (w && typeof w['warehouse'] === 'string' && w['warehouse']) settings.inventoryPlace = { warehouse: w['warehouse'] };
   return { functions, settings };
 }
 

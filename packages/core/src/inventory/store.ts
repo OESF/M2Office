@@ -12,7 +12,7 @@ import { effectiveTaxTable, taxRateOn } from '@m2office/shared';
 import type {
   InventoryBooking, InventoryBookingMapping, InventoryBookingSource, InventoryBookingStatus, InventoryCount, InventoryItem, InventoryItemKind, InventoryWeeklyUsage,
   InventoryLocation, InventoryMove, InventoryMoveKind, InventoryPublicationScope, InventoryPublicSnapshot, InventoryReservationLine,
-  InventoryDiscontinued, InventoryOrder, InventoryOutPurpose, InventorySupplier, InventoryTaxCategory, TaxRateEntry,
+  InventoryDiscontinued, InventoryOrder, InventoryOutPurpose, InventoryPlaceBy, InventorySupplier, InventoryTaxCategory, TaxRateEntry,
 } from '@m2office/shared';
 
 /** 置き場に渡す品目（バーコードは別に持つ）。 */
@@ -33,6 +33,8 @@ export interface NewMove {
   reason: string;
   /** 出庫の用途（第29.9.1節）。出庫のほかは `null`。 */
   purpose?: InventoryOutPurpose | null;
+  /** 場所をどう決めたか（第29.25.3節）。入庫と出庫だけに付ける。 */
+  placeBy?: InventoryPlaceBy | null;
   source: InventoryMove['source'];
   sourceId: string | null;
   reversalOf: string | null;
@@ -40,6 +42,15 @@ export interface NewMove {
   batchId: string;
   createdBy: string;
   createdAt: string;
+}
+
+/** 品目 1 つの、倉庫 1 つでの使用（第29.25.3節）。 */
+export interface WarehouseUsage {
+  itemId: string;
+  warehouse: string;
+  used: number;
+  /** そのうち、倉庫がはっきりしない分。 */
+  unsure: number;
 }
 
 /** いまの数の行（場所とロットごと）。 */
@@ -214,6 +225,18 @@ export interface InventoryStore {
   saveItem(tenantId: string, item: ItemRecord, userId: string, at: string): Promise<void>;
   /** 期間（`since` 以上 `until` 未満）の品目ごとの使用の合計（使う単位。取り消しを差し引く。予約で使った分と廃棄は除く。需要の予測。第29.14節・第29.14.2節）。 */
   usageByItem(tenantId: string, since: string, until: string): Promise<Map<string, number>>;
+  /**
+   * 品目と倉庫ごとの使用（`since` から。数え方は {@link InventoryStore.usageByItem} と同じ。第29.25.3節）。
+   *
+   * @returns `unsure` は、そのうち倉庫を推し量った分と、前の版の記録の分
+   */
+  usageByWarehouse(tenantId: string, since: string): Promise<WarehouseUsage[]>;
+  /** その人が最後に自分で選んだ倉庫（第29.25.3節）。取り消した記録も、選んだことには変わりがないので使う。無ければ `null`。 */
+  lastWarehouse(tenantId: string, userId: string): Promise<string | null>;
+  /** 「この間では移さない」と決めた倉庫の組（第29.25.3節）。 */
+  listTransferSkips(tenantId: string): Promise<{ from: string; to: string }[]>;
+  /** 倉庫の組を「この間では移さない」にする（`on` が false なら戻す）。 */
+  setTransferSkip(tenantId: string, pair: { from: string; to: string }, on: boolean, userId: string, at: string): Promise<void>;
   /**
    * 使う順を追い越されたロット（第29.25.2節）。`since` からの出庫で、もっと後に期限の来るロットが同じ倉庫で先に使われ、まだ残っているもの。
    *
@@ -398,7 +421,7 @@ const ITEM_SELECT = `select i.*, coalesce((select array_agg(c.value order by c.c
 interface MoveRow {
   id: string; kind: InventoryMoveKind; item_id: string; item_name: string | null; lot_id: string | null; lot: string | null;
   from_location_id: string | null; to_location_id: string | null; delta: unknown; reason: string; purpose: InventoryOutPurpose | null; source: InventoryMove['source'];
-  reversal_of: string | null; created_by: string; created_by_name: string | null; created_at: unknown; lot_opened?: boolean | null;
+  reversal_of: string | null; created_by: string; created_by_name: string | null; created_at: unknown; lot_opened?: boolean | null; place_by?: InventoryPlaceBy | null;
 }
 
 function toMove(r: MoveRow): InventoryMove {
@@ -406,7 +429,7 @@ function toMove(r: MoveRow): InventoryMove {
     id: r.id, kind: r.kind, itemId: r.item_id, itemName: r.item_name ?? undefined, lotId: r.lot_id, lot: r.lot,
     fromLocationId: r.from_location_id, toLocationId: r.to_location_id, delta: num(r.delta), reason: r.reason, purpose: r.purpose ?? null,
     source: r.source, reversalOf: r.reversal_of, createdBy: r.created_by, createdByName: r.created_by_name ?? undefined,
-    createdAt: iso(r.created_at), ...(r.lot_opened ? { lotOpened: true } : {}),
+    createdAt: iso(r.created_at), ...(r.lot_opened ? { lotOpened: true } : {}), placeBy: r.place_by ?? null,
   };
 }
 
@@ -600,6 +623,39 @@ export class PostgresInventoryStore implements InventoryStore {
     return new Map(rows.map((r) => [r.item_id, Math.max(0, Number(r.used) || 0)]));
   }
 
+  async usageByWarehouse(tenantId: string, since: string): Promise<WarehouseUsage[]> {
+    const rows = await this.q<{ item_id: string; warehouse: string; used: unknown; unsure: unknown }>(tenantId,
+      `select m.item_id, p.warehouse, -sum(m.delta) as used, -coalesce(sum(m.delta) filter (where m.place_by is null or m.place_by = 'guessed'), 0) as unsure
+         from inventory_moves m join inventory_locations p on p.id = coalesce(m.from_location_id, m.to_location_id)
+        where m.tenant_id = $1 and m.kind = 'out' and m.source <> 'reservation' and m.created_at >= $2
+          and (m.purpose is distinct from 'disposal' or m.lot_id in (select id from inventory_lots where opened_at is not null))
+        group by 1, 2`, [tenantId, since]);
+    return rows.map((r) => ({ itemId: r.item_id, warehouse: r.warehouse, used: Math.max(0, Number(r.used) || 0), unsure: Math.max(0, Number(r.unsure) || 0) }));
+  }
+
+  async lastWarehouse(tenantId: string, userId: string): Promise<string | null> {
+    const rows = await this.q<{ warehouse: string }>(tenantId,
+      `select p.warehouse from inventory_moves m join inventory_locations p on p.id = coalesce(m.from_location_id, m.to_location_id)
+        where m.tenant_id = $1 and m.created_by = $2 and m.place_by = 'chosen' and m.reversal_of is null and p.status = 'active'
+        order by m.created_at desc limit 1`, [tenantId, userId]);
+    return rows[0]?.warehouse ?? null;
+  }
+
+  async listTransferSkips(tenantId: string): Promise<{ from: string; to: string }[]> {
+    const rows = await this.q<{ from_warehouse: string; to_warehouse: string }>(tenantId,
+      'select from_warehouse, to_warehouse from inventory_transfer_skips where tenant_id = $1 order by to_warehouse, from_warehouse', [tenantId]);
+    return rows.map((r) => ({ from: r.from_warehouse, to: r.to_warehouse }));
+  }
+
+  async setTransferSkip(tenantId: string, pair: { from: string; to: string }, on: boolean, userId: string, at: string): Promise<void> {
+    if (on) {
+      await this.q(tenantId, `insert into inventory_transfer_skips (tenant_id, from_warehouse, to_warehouse, created_by, created_at) values ($1,$2,$3,$4,$5)
+        on conflict (tenant_id, from_warehouse, to_warehouse) do nothing`, [tenantId, pair.from, pair.to, userId, at]);
+    } else {
+      await this.q(tenantId, 'delete from inventory_transfer_skips where tenant_id = $1 and from_warehouse = $2 and to_warehouse = $3', [tenantId, pair.from, pair.to]);
+    }
+  }
+
   async setForecast(tenantId: string, itemId: string, f: { low: number | null; factor: number; note: string; at: string; weekdays?: number[] | null } | null): Promise<void> {
     await this.q(tenantId,
       `update inventory_items set forecast_low = $3, forecast_factor = $4, forecast_note = $5, forecast_at = $6, forecast_weekdays = $7 where tenant_id = $1 and id = $2`,
@@ -772,10 +828,10 @@ export class PostgresInventoryStore implements InventoryStore {
       for (const m of moves) {
         await c.query(
           `insert into inventory_moves (id, tenant_id, kind, item_id, lot_id, from_location_id, to_location_id, delta, reason,
-             source, source_id, reversal_of, batch_id, created_by, created_at, purpose)
-           values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+             source, source_id, reversal_of, batch_id, created_by, created_at, purpose, place_by)
+           values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
           [m.id, tenantId, m.kind, m.itemId, m.lotId, m.fromLocationId, m.toLocationId, m.delta, m.reason, m.source,
-            m.sourceId, m.reversalOf, m.batchId, m.createdBy, m.createdAt, m.kind === 'out' ? m.purpose ?? null : null]);
+            m.sourceId, m.reversalOf, m.batchId, m.createdBy, m.createdAt, m.kind === 'out' ? m.purpose ?? null : null, m.placeBy ?? null]);
         // いまの数を直す。移動は元から引いて先に足す。それ以外は delta の符号で先（入）か元（出）を直す
         const bump = async (loc: string, d: number) => {
           await c.query(
@@ -1292,6 +1348,44 @@ export class MemoryInventoryStore implements InventoryStore {
     return [...new Set(this.moves.filter((m) => m.tenantId === tenantId && m.createdAt >= since).map((m) => m.createdBy))];
   }
 
+  async usageByWarehouse(tenantId: string, since: string): Promise<WarehouseUsage[]> {
+    const out = new Map<string, WarehouseUsage>();
+    for (const m of this.moves) {
+      if (m.tenantId !== tenantId || m.kind !== 'out' || !this.countsAsUse(m) || m.source === 'reservation' || m.createdAt < since) continue;
+      const warehouse = this.warehouseOf(m);
+      if (!warehouse) continue;
+      const k = `${m.itemId}\u0000${warehouse}`;
+      const row = out.get(k) ?? { itemId: m.itemId, warehouse, used: 0, unsure: 0 };
+      row.used -= m.delta;
+      if (!m.placeBy || m.placeBy === 'guessed') row.unsure -= m.delta;
+      out.set(k, row);
+    }
+    return [...out.values()].map((r) => ({ ...r, used: Math.max(0, r.used), unsure: Math.max(0, r.unsure) }));
+  }
+
+  /** 記録の倉庫。 */
+  private warehouseOf(m: NewMove): string | null {
+    return this.locations.get(m.fromLocationId ?? m.toLocationId ?? '')?.warehouse ?? null;
+  }
+
+  async lastWarehouse(tenantId: string, userId: string): Promise<string | null> {
+    const active = new Set((await this.listLocations(tenantId)).map((l) => l.warehouse));
+    const m = [...this.moves].reverse().find((x) => x.tenantId === tenantId && x.createdBy === userId && x.placeBy === 'chosen' && !x.reversalOf && active.has(this.warehouseOf(x) ?? ''));
+    return m ? this.warehouseOf(m) : null;
+  }
+
+  readonly transferSkips = new Map<string, { tenantId: string; from: string; to: string }>();
+
+  async listTransferSkips(tenantId: string): Promise<{ from: string; to: string }[]> {
+    return [...this.transferSkips.values()].filter((s) => s.tenantId === tenantId).map(({ from, to }) => ({ from, to }));
+  }
+
+  async setTransferSkip(tenantId: string, pair: { from: string; to: string }, on: boolean): Promise<void> {
+    const k = JSON.stringify([tenantId, pair.from, pair.to]);
+    if (on) this.transferSkips.set(k, { tenantId, ...pair });
+    else this.transferSkips.delete(k);
+  }
+
   async usageByItem(tenantId: string, since: string, until: string): Promise<Map<string, number>> {
     const out = new Map<string, number>();
     for (const m of this.moves) {
@@ -1551,7 +1645,7 @@ export class MemoryInventoryStore implements InventoryStore {
       lot: m.lotId ? this.lots.get(m.lotId)?.lot ?? null : null, ...(m.lotId && this.lots.get(m.lotId)?.openedAt ? { lotOpened: true } : {}),
       fromLocationId: m.fromLocationId, toLocationId: m.toLocationId,
       delta: m.delta, reason: m.reason, purpose: m.kind === 'out' ? m.purpose ?? null : null, source: m.source, reversalOf: m.reversalOf,
-      createdBy: m.createdBy, createdAt: m.createdAt,
+      createdBy: m.createdBy, createdAt: m.createdAt, placeBy: m.placeBy ?? null,
     };
   }
 
