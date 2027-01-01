@@ -355,5 +355,16 @@ iPhone で撮った名刺の写真を渡すと、読み取って Excel に追記
 | 国税庁 No.1140・No.1145 | 生命保険料控除・地震保険料控除 | https://www.nta.go.jp/taxes/shiraberu/taxanswer/shotoku/1140.htm ・ https://www.nta.go.jp/taxes/shiraberu/taxanswer/shotoku/1145.htm |
 | e-Tax 仕様書一覧（所得税関係） | 所得税の XML の仕様の公開（令和 8 年 11 月 25 日の更新） | https://www.e-tax.nta.go.jp/shiyo/ksk2/ksk2_shiyo3.htm |
 | e-Tax 令和 9 年 1 月 4 日受付開始の帳票 | 所得税の申告書（KOA020）・青色申告決算書（一般用 KOA210）・収支内訳書 | https://www.e-tax.nta.go.jp/shiyo/chohyo/shiyo_chohyo_20260924.pdf |
+| 国税庁 No.1211-1・No.1211-3・No.1212・No.1213・No.1214 | 住宅ローン控除の率・上限・年数・所得の上限。2 年目からの手続き（2027-01-01 に読んだ） | https://www.nta.go.jp/taxes/shiraberu/taxanswer/shotoku/1211-1.htm ・ https://www.nta.go.jp/taxes/shiraberu/taxanswer/shotoku/1211-3.htm ・ https://www.nta.go.jp/taxes/shiraberu/taxanswer/shotoku/1212.htm ・ https://www.nta.go.jp/taxes/shiraberu/taxanswer/shotoku/1213.htm ・ https://www.nta.go.jp/taxes/shiraberu/taxanswer/shotoku/1214.htm |
+| 租税特別措置法通達 41-29 | 住まいの部分がおおむね 90% 以上なら、全体を住宅ローン控除の対象にしてよいこと（同） | https://www.nta.go.jp/law/tsutatsu/kobetsu/shotoku/sochiho/801226/sinkoku/57/41/01.htm |
+| 国税庁 No.1260・No.1263・No.1266 | 政党・認定 NPO 法人・公益社団法人などへの寄附の税額控除（同） | https://www.nta.go.jp/taxes/shiraberu/taxanswer/shotoku/1260.htm ・ https://www.nta.go.jp/taxes/shiraberu/taxanswer/shotoku/1263.htm ・ https://www.nta.go.jp/taxes/shiraberu/taxanswer/shotoku/1266.htm |
+| 国税庁 No.2070・No.2250 | 赤字の 3 年の繰り越しと繰戻し・損益通算（同） | https://www.nta.go.jp/taxes/shiraberu/taxanswer/shotoku/2070.htm ・ https://www.nta.go.jp/taxes/shiraberu/taxanswer/shotoku/2250.htm |
+| 国税庁 No.1370・No.1373・No.1391 | 不動産所得・事業としての規模の目安・土地のローンの利息の分の赤字（同） | https://www.nta.go.jp/taxes/shiraberu/taxanswer/shotoku/1370.htm ・ https://www.nta.go.jp/taxes/shiraberu/taxanswer/shotoku/1373.htm ・ https://www.nta.go.jp/taxes/shiraberu/taxanswer/shotoku/1391.htm |
+| 国税庁 No.6503 | 新しく作った法人の消費税（同） | https://www.nta.go.jp/taxes/shiraberu/taxanswer/shohi/6503.htm |
+| e-Tax 申告書等情報取得サービス | 直近 3 年分の申告書と決算書を PDF で取れること（同） | https://www.e-tax.nta.go.jp/toiawase/qa/yokuaru_shutoku-service/03.htm |
+| 東京都主税局 個人事業税 | 業種と率・年 290 万円の控除・青色申告特別控除を足し戻すこと（同） | https://www.tax.metro.tokyo.lg.jp/kazei/kojin_ji.html |
+| 日本年金機構 国民年金保険料 | 令和 8 年度は月 17,920 円（同） | https://www.nenkin.go.jp/service/kokunen/hokenryo/hokenryo.html |
+| 厚生労働省 iDeCo の拠出限度額の資料 | 自営業の人は、2026 年 12 月分の掛金から国民年金基金などと合わせて月 7.5 万円（検索の結果の抜き書きで読んだ。原文は作るときに読む） | https://www.mhlw.go.jp/content/12500000/001726959.pdf |
+| 令和 9 年度税制改正の大綱（2026-12-25 閣議決定） | 国民健康保険税の上限の引き上げ・住宅ローン控除の添付書類の見直し（同） | https://www.mof.go.jp/tax_policy/tax_reform/outline/fy2027/20261225taikou.pdf |
 
 国税庁の文が見つからなかったもの: 店舗だけの建物の火災保険と地震保険を全額経費にしてよいと名指しした文・自家用車の按分に絞った文・事業主本人の自宅と店舗の行き来の扱い（第61.7節・Q-609）。
