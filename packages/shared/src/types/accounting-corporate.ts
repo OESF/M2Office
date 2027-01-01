@@ -4,6 +4,7 @@
  * 地方税（都道府県民税・市区町村民税・事業税）の額は、法人税の申告書の明細（別表五(二)）に書くために計算する。地方税の申告書は別（eLTAX）。
  */
 
+import type { BkIncentiveLaw } from './accounting-closing.js';
 import type { BkCorpDetails, BkCorpOverview, BkDetailSheet, BkOverviewView } from './accounting-details.js';
 import type { BkFiler, BkReturnSheet } from './accounting-return.js';
 
@@ -19,7 +20,7 @@ export const BK_NO_LEVIES: BkLevies = { corporate: 0, prefecture: 0, city: 0, bu
 /** 法人税の申告書の計算に、まだ対応していないもの。1 つでもあれば、申告書を作らない。 */
 export const BK_CORP_SPECIALS = {
   form: '株式会社・有限会社ではない（合同会社・医療法人・一般社団法人など）',
-  credit: '設備投資・研究・地域の雇用などの、税額控除か特別償却を使う（賃上げの控除は、下の欄で使えます）',
+  credit: '研究・地域の雇用・半導体や脱炭素の設備などの、税額控除か特別償却を使う（賃上げの控除は下の欄で、中小企業の設備の特例は決算の固定資産で使えます）',
   dividend: '株の配当か、投資信託の分配金を受け取った',
   securities: '株・投資信託・暗号資産を持っているか、この年度に売った',
   foreign: '外国に税金を納めた。外貨の預金や債権がある。国外の関係会社と取引した',
@@ -27,7 +28,6 @@ export const BK_CORP_SPECIALS = {
   reserve: '圧縮記帳・引当金・準備金を使う',
   equity: '減資をした。自分の会社の株を買った。資本準備金から配当した',
   reorganize: '合併・分割・解散をした',
-  carryback: '赤字なので、前の年度に納めた法人税を戻してもらう（繰戻し還付）',
 } as const;
 
 /** 法人税の申告書の計算に、まだ対応していないものの名前。 */
@@ -62,7 +62,7 @@ export interface BkCorpOpening {
   unpaid: BkLevies;
   /** 中間に納めすぎて、戻る税金 */
   refund: BkLevies;
-  /** 戻る所得税（利息から引かれた分） */
+  /** 戻る所得税（利息から引かれた分）と、赤字を前の年度に戻して返ってくる国の税金 */
   incomeTaxRefund: number;
   /** 帳簿と税務の差（別表五(一)の 3〜21 の行）。 */
   items: { label: string; amount: number }[];
@@ -104,6 +104,38 @@ export interface BkCorpFund {
   checked: boolean;
 }
 
+/**
+ * 繰り越した欠損金の 1 年度分。`amount` は法人税の残り。
+ *
+ * 前の年度に戻した赤字は、法人税では繰り越せないが、事業税ではそのまま繰り越す。戻った法人税は、住民税の法人税割の計算で、次の年度からの法人税額から引く（第58.31.19節）。
+ */
+export interface BkCorpLoss {
+  from: string;
+  to: string;
+  amount: number;
+  /** 事業税の残り。法人税と同じなら無い */
+  local?: number;
+  /** 戻った法人税のうち、法人税割の計算でまだ引いていない額 */
+  back?: number;
+}
+
+/** 赤字を戻す、前の年度の申告書の額（別表一の 1・13・12・38 と、次葉一の 57）。 */
+export interface BkCarrybackYear { from: string; to: string; income: number; tax: number; withheld: number; local: number; defense: number }
+
+/** 欠損金の繰戻しによる還付（法人税法 80 条。第58.31.19節）の答え。 */
+export interface BkCorpCarryback {
+  use: boolean;
+  /** 前の年度に戻す額。`null` はいっぱいまで */
+  amount: number | null;
+  /** 前の年度の額。M2Office で申告していれば、初めから入る */
+  before: BkCarrybackYear | null;
+  /** 続けて青色申告をしていて、ほかの条件にも当てはまることを確かめた */
+  checked: boolean;
+}
+
+/** 還付請求書の計算の結果。`paid` は戻すもとになる法人税、`refund` は戻る法人税、`local`・`defense` は一緒に戻る税の見込み。 */
+export interface BkCarryback extends BkCarrybackYear { loss: number; used: number; paid: number; refund: number }
+
 /** 法人税の申告の、会社の答え。 */
 export interface BkCorpAnswers {
   /** 青色申告の承認を受けているか。選ぶまで `null` */
@@ -129,7 +161,7 @@ export interface BkCorpAnswers {
   /** 損金にならない税: 加算税・延滞税・地方税の延滞金・過怠税 */
   late: { additional: number; overdue: number; localOverdue: number; stamp: number };
   /** 繰り越した欠損金（古い順）。 */
-  losses: { from: string; to: string; amount: number }[];
+  losses: BkCorpLoss[];
   opening: BkCorpOpening | null;
   interim: BkCorpInterim | null;
   /** ほかの足し引き。`keep` は、次の年度以後に戻る差（留保） */
@@ -144,8 +176,12 @@ export interface BkCorpAnswers {
   /** 賃上げの税額控除と、経営セーフティ共済の掛金（第58.21.6節） */
   wages: BkCorpWages;
   fund: BkCorpFund;
+  /** 赤字を前の年度に戻す（第58.31.19節） */
+  carryback: BkCorpCarryback;
+  /** 設備の税額控除の、前の年度に引き切れなかった額（1 年だけ繰り越せる。第58.31.19節） */
+  equipment: Record<BkIncentiveLaw, number>;
   /** 出した日と、出したときの欄の値と、次の年度に引き継ぐもの */
-  filed: { on: string; boxes: Record<string, number>; carry: BkCorpOpening; losses: BkCorpAnswers['losses']; /** 賃上げの控除の、引き切れなかった額 */ wages?: BkCorpWages['carried'] } | null;
+  filed: { on: string; boxes: Record<string, number>; carry: BkCorpOpening; losses: BkCorpAnswers['losses']; /** 賃上げの控除の、引き切れなかった額 */ wages?: BkCorpWages['carried']; /** 設備の控除の、引き切れなかった額 */ equipment?: BkCorpAnswers['equipment'] } | null;
 }
 
 /** 法人税の申告の答えの既定。 */
@@ -153,7 +189,7 @@ export const DEFAULT_CORP_ANSWERS: BkCorpAnswers = {
   blue: null, specials: [], checked: false, extended: false, business: '', industry: '', representativeAddress: '', decidedOn: null, foundedOn: null, totalShares: null, shareholders: [], dividend: 0, donations: [],
   withheld: { income: 0, tax: 0 }, late: { additional: 0, overdue: 0, localOverdue: 0, stamp: 0 }, losses: [], opening: null, interim: null, adjustments: [], tokyo: false, prefecture: null,
   details: { parties: {}, fills: {}, rows: {} }, overview: { values: {}, months: {}, checked: false },
-  wages: { use: false, now: { total: null, relatives: 0, filled: 0, kept: 0 }, before: { total: null, relatives: 0, filled: 0, kept: 0 }, beforeMonths: null, certified: false, checked: false, carried: [] }, fund: { paid: 0, checked: false }, filed: null,
+  wages: { use: false, now: { total: null, relatives: 0, filled: 0, kept: 0 }, before: { total: null, relatives: 0, filled: 0, kept: 0 }, beforeMonths: null, certified: false, checked: false, carried: [] }, fund: { paid: 0, checked: false }, carryback: { use: false, amount: null, before: null, checked: false }, equipment: { invest: 0, strengthen: 0 }, filed: null,
 };
 
 /** 決まり。株主と寄附の数は、申告書の 1 枚に入る数。 */
@@ -197,6 +233,23 @@ export interface BkWageCredit {
   stop: string;
 }
 
+/** 設備の税額控除の、特例ごとの計算（別表六(十五)・六(二十三)の形）。 */
+export interface BkEquipmentPart {
+  /** 取得価額の合計・率（%）・掛けた額 */
+  total: number;
+  rate: number;
+  limit: number;
+  /** 前の年度から続く額 */
+  carried: number;
+  /** この年度の分で引く額・前の年度の分で引く額・次の年度に繰り越す額 */
+  used: number;
+  carriedUsed: number;
+  next: number;
+}
+
+/** 設備の税額控除の計算の結果。`cap` は法人税額の 20%（2 つの特例を合わせた上限）。 */
+export interface BkEquipmentCredit { cap: number; invest: BkEquipmentPart; strengthen: BkEquipmentPart; total: number }
+
 /** 法人税の申告の画面に出すもの。 */
 export interface BkCorpView {
   from: string;
@@ -227,13 +280,19 @@ export interface BkCorpView {
   answers: BkCorpAnswers;
   /** 賃上げの控除の計算。使えない・使わないときは `null` */
   wages: BkWageCredit | null;
+  /** 設備の税額控除の計算。使わないときは `null` */
+  equipment: BkEquipmentCredit | null;
+  /** この年度の赤字（欠損金額）。黒字なら 0 */
+  loss: number;
+  /** 赤字を前の年度に戻す計算。使わないときは `null` */
+  carryback: BkCarryback | null;
   filer: BkFiler;
   filerGaps: string[];
   offices: { code: string; name: string }[];
 }
 
 /** 法人税の申告のファイルの形。 */
-export const BK_CORP_FORMATS = { xtx: 'e-Tax に読み込むファイル（.xtx）', csv: '決算書（e-Tax に足す CSV）', pdf: '控え（PDF）' } as const;
+export const BK_CORP_FORMATS = { xtx: 'e-Tax に読み込むファイル（.xtx）', csv: '決算書（e-Tax に足す CSV）', refund: '還付請求書（.xtx）', pdf: '控え（PDF）' } as const;
 
 /** 法人税の申告のファイルの形の名前。 */
 export type BkCorpFormat = keyof typeof BK_CORP_FORMATS;

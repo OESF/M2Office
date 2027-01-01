@@ -24,6 +24,39 @@ export const BK_DEP_LABELS: Record<BkDepMethod, string> = {
   straight: '定額法', declining: '定率法', lump3: '3 年で均等（一括償却資産）', special: '全額をその年度の費用に（少額の特例）', expense: '全額をその年度の費用に（10 万円未満）', manual: '手で入れる', none: '償却しない',
 };
 
+/** 設備の特例の法律。`invest` は中小企業投資促進税制、`strengthen` は中小企業経営強化税制（第58.31.19節）。 */
+export type BkIncentiveLaw = 'invest' | 'strengthen';
+
+/** 設備の特例の呼び方。 */
+export const BK_INCENTIVE_LABELS: Record<`${BkIncentiveLaw}:${'special' | 'credit'}`, string> = {
+  'invest:special': '中小企業投資促進税制（30% を早く費用に）', 'invest:credit': '中小企業投資促進税制（7% を法人税から引く）', 'strengthen:special': '経営強化税制（全額をその年度の費用に）', 'strengthen:credit': '経営強化税制（10% か 7% を法人税から引く）',
+};
+
+/** 特例ごとの、使える資産の種類。 */
+export const BK_INCENTIVE_KINDS: Record<BkIncentiveLaw, readonly BkAssetKind[]> = { invest: ['machinery', 'equipment', 'software', 'vehicle'], strengthen: ['machinery', 'equipment', 'building-fixture', 'software'] };
+
+/** 経営強化税制の設備の区分（建物のある経営規模拡大設備は扱わない）。 */
+export const BK_INCENTIVE_PLANS = { productivity: '生産性向上設備（工業会などの証明書）', profit: '収益力強化設備（経済産業大臣の確認）', merger: '経営資源集約化設備（経済産業大臣の確認）' } as const;
+
+/** 経営強化税制の設備の区分の名前。 */
+export type BkIncentivePlan = keyof typeof BK_INCENTIVE_PLANS;
+
+/** 固定資産に使う設備の特例。使い始めた年度に 1 度だけ効く。 */
+export interface BkAssetIncentive {
+  law: BkIncentiveLaw;
+  /** 特別償却（早く費用にする）か、税額控除か */
+  way: 'special' | 'credit';
+  plan: BkIncentivePlan | null;
+  /** 何に使う設備か（申告書の「設備の種類又は区分」と概要） */
+  use: string;
+  /** 経営力向上計画の認定の日と、経済産業大臣の確認の日と番号 */
+  certifiedOn: string | null;
+  confirmedOn: string | null;
+  number: string;
+  /** 業種や使い方の条件を確かめたか */
+  checked: boolean;
+}
+
 /** 固定資産の 1 つ。 */
 export interface BkAsset {
   id: string;
@@ -58,6 +91,8 @@ export interface BkAsset {
   note: string;
   /** 事業に使う割合（%。個人事業だけ。第61.10節）。`null` は全部を事業に使う。残りは償却費にせず事業主貸にする */
   businessPct: number | null;
+  /** 設備の特例（法人だけ）。無ければ使わない */
+  incentive?: BkAssetIncentive | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -68,8 +103,10 @@ export interface BkAssetYear {
   opening: number;
   /** 年度の中で増えた額（買った額） */
   added: number;
-  /** 償却費 */
+  /** 償却費（特別償却を含む） */
   amount: number;
+  /** そのうち、特別償却の分 */
+  special?: number;
   /** 除却と売却で減った帳簿の価額 */
   removed: number;
   closing: number;

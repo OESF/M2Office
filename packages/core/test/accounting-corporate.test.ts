@@ -7,6 +7,8 @@ import assert from 'node:assert/strict';
 import { BK_NO_LEVIES, type BkAsset, type BkCorpInterim, type BkCorpOpening, type BkLevies } from '@m2office/shared';
 import { CORPORATE_TAX_RATES } from '../src/accounting/law/corporate-tax.js';
 import { assetForms } from '../src/accounting/returns/corporate-assets.js';
+import { carryLosses } from '../src/accounting/returns/carryback.js';
+import { estimateTax, type EstimateMore } from '../src/accounting/tax-estimate.js';
 import { corporateReturn, donationLimit, type CorpInput, type CorpResult } from '../src/accounting/returns/corporate.js';
 
 const asset = (a: Partial<BkAsset>): BkAsset => ({ id: 'a', name: 'パソコン', kind: 'equipment', accountId: 'equipment', entryId: null, bookedAccountId: null, acquiredOn: '2026-04-10', serviceOn: '2026-04-10', cost: 1_500_000, method: 'lump3', legalYears: 4, lifeYears: 4, lifeCode: '', usedMonths: null, openingMonth: null, openingBook: null, manual: {}, disposal: null, note: '', createdAt: '', updatedAt: '', ...a });
@@ -18,7 +20,7 @@ const base: CorpInput = {
   reserve: { open: 0, paid: 0, added: 150_000 }, interim: noInterim, levies: { prefecture: 0, city: 0, business: 0 }, opening: noOpening, paidAsCost: false, officerExcess: 0, entertainment: [{ name: '交際費', amount: 500_000, small: 0 }],
   late: { additional: 0, overdue: 0, localOverdue: 0, stamp: 0 }, fines: 0, adjustments: [], donations: [{ on: '2026-10-01', to: '町内会', address: '', purpose: '', kind: 'other', amount: 50_000 }], withheld: { income: 0, tax: 0 },
   losses: [{ from: '2025-04-01', to: '2026-03-31', amount: 100_000 }], totalShares: 200, shareholders: [{ name: '株主 一郎', address: '東京都千代田区', group: 1, relation: '01', shares: 200, company: false }], assets: assetForms([asset({})], '2027-03', 4, 12),
-  wages: null, employees: 8, fund: 0,
+  wages: null, employees: 8, fund: 0, carryback: null,
 };
 
 test('国税庁の書き方の設例と、1 円まで同じになる', () => {
@@ -97,6 +99,42 @@ test('赤字の年度は均等割だけになり、欠損金と戻る所得税�
   assert.equal(b.r.problem, '');
   assert.deepEqual(b.r.lossRows.map((x) => [x.from, x.used, x.next]), [['2017-04-01', 2_000_000, 0], ['2026-04-01', 2_984_685, 0]], '期限を過ぎたもの（2018 年 3 月までに始まった年度は 9 年）は使えず、古い順に引く');
   assert.equal(b.r.boxes['4:52.a'], 10_000_000 - 15_315 - 4_984_685);
+});
+
+test('赤字を前の年度に戻す: 還付請求書と別表の欄、次の年度に引き継ぐ額', () => {
+  const before = { from: '2025-04-01', to: '2026-03-31', income: 4_000_000, tax: 590_000, withheld: 10_000, local: 61_800, defense: 0 };
+  const loss = { pretax: -3_000_000, levies: { prefecture: 20_000, city: 50_000, business: 0 } };
+  const a = year({ ...loss, more: { carryback: { amount: null, before } } });
+  assert.equal(a.r.problem, '');
+  assert.deepEqual(a.r.carryback, { ...before, loss: 3_000_000, used: 3_000_000, paid: 600_000, refund: 450_000, local: 46_350, defense: 0 }, '60 万円 × 300 万円 ÷ 400 万円。地方法人税は 10.3%');
+  const b = a.r.boxes;
+  assert.deepEqual([b['1:23'], b['1:43外'], b['1:24'], b['1:27'], b['7-1:now.a'], b['7-1:now.b'], b['7-1:now.c'], b['7-1:all.c'], b['R:15']], [450_000, 46_350, 0, 0, 3_000_000, 3_000_000, 0, 0, 450_000]);
+  assert.equal(a.r.total.sum, 0, '申告書の納める額には入れない');
+  assert.deepEqual(a.r.losses, [{ from: '2026-04-01', to: '2027-03-31', amount: 0, local: 3_000_000, back: 450_000 }], '法人税では繰り越さないが、事業税では全額を繰り越す');
+  assert.equal(a.r.carry.incomeTaxRefund, 496_350);
+  const part = year({ ...loss, more: { carryback: { amount: 1_000_000, before } } });
+  assert.deepEqual([part.r.carryback!.refund, part.r.losses], [150_000, [{ from: '2026-04-01', to: '2027-03-31', amount: 2_000_000, local: 3_000_000, back: 150_000 }]]);
+  assert.equal(part.r.boxes['1:27'], 2_000_000);
+  const small = year({ ...loss, more: { carryback: { amount: null, before: { ...before, income: 1_000_000, local: 50_000 } } } });
+  assert.deepEqual([small.r.carryback!.used, small.r.carryback!.refund, small.r.carryback!.local, small.r.losses[0]!.amount], [1_000_000, 600_000, 50_000, 2_000_000], '前の年度の所得と、納めた地方法人税までしか戻らない');
+
+  // 次の年度。受け取った税金は益金にならず、事業税は全額の赤字で、法人税割は戻った法人税を引いて計算する
+  const next = year({ pretax: 5_000_000, opening: a.r.carry, retained: a.input.retained.close, more: { losses: a.r.losses } });
+  assert.equal(next.r.problem, '');
+  assert.equal(next.r.boxes['4:52.a'], 5_000_000 - 496_350);
+  assert.deepEqual(next.r.lossRows, [], '法人税で使える欠損金は無い');
+  assert.deepEqual(next.r.losses, next.r.boxes['1:9']! >= 450_000 ? [] : [{ from: '2026-04-01', to: '2027-03-31', amount: 0, local: 0, back: 0 }]);
+});
+
+test('赤字を前の年度に戻した後の、事業税と法人税割の見込み', () => {
+  const at = (more: Partial<EstimateMore>) => estimateTax({ startDay: '2026-04-01', months: 12, pretax: 5_000_000, officerExcess: 0, entertainmentOver: 0, answers: { fines: 0, businessTaxPaid: 0, carriedLoss: 0, capital: 10_000_000, employees: 5, local: { business: null, inhabitants: null, perCapita: null } }, more: { adjustments: [], donationOver: () => 0, withheldTax: 0, carriedLoss: 0, businessTaxPaid: null, tokyo: false, ...more } });
+  const [plain, after] = [at({}), at({ businessLoss: 3_000_000, refundedTax: 450_000 })];
+  const base = (v: typeof plain, label: string) => v.lines.find((x) => x.label.startsWith(label))?.base;
+  assert.equal(after.levies.corporate, plain.levies.corporate, '国の税は変わらない');
+  assert.deepEqual([base(plain, '事業税（年 400 万円まで）'), base(after, '事業税（年 400 万円まで）')], [4_000_000, 2_000_000]);
+  assert.deepEqual([base(plain, '法人税割（都'), base(after, '法人税割（都')], [750_000, 300_000]);
+  const many = [{ from: '2024-04-01', to: '2025-03-31', amount: 0, local: 1_000_000, back: 100_000 }, { from: '2025-04-01', to: '2026-03-31', amount: 500_000 }];
+  assert.deepEqual(carryLosses(many, (x) => x.amount, 1_200_000, 60_000, () => false), [{ from: '2024-04-01', to: '2025-03-31', amount: 0, local: 0, back: 40_000 }, { from: '2025-04-01', to: '2026-03-31', amount: 500_000, local: 300_000 }], '事業税は古い赤字から使うので、新しい行の残りも法人税とずれる');
 });
 
 test('所得税の控除・防衛特別法人税・前の年度の税金を費用にした会社', () => {

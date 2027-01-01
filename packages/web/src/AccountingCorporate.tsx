@@ -5,7 +5,7 @@
 import { useState, type ReactNode } from 'react';
 import {
   BK_CORP_FORMATS, BK_CORP_LIMITS, BK_CORP_SPECIALS, BK_DONATION_KINDS, BK_INDUSTRIES, BK_LEVY_LABELS, BK_NO_LEVIES, BK_SHAREHOLDER_RELATIONS,
-  type BkCorpAnswers, type BkCorpFormat, type BkCorpOpening, type BkCorpSpecial, type BkCorpView, type BkDonation, type BkLevies,
+  type BkCarrybackYear, type BkCorpAnswers, type BkCorpFormat, type BkCorpOpening, type BkCorpSpecial, type BkCorpView, type BkDonation, type BkLevies,
 } from '@m2office/shared';
 import type { AccountingTab } from './Accounting.js';
 import { CorporateDetails, CorporateOverview } from './AccountingCorporateDetails.js';
@@ -19,6 +19,8 @@ const LEVIES = Object.keys(BK_NO_LEVIES) as (keyof BkLevies)[];
 const INTERIM = { national: '法人税', local: '地方法人税', defense: '防衛特別法人税', prefecture: '都道府県民税', city: '市区町村民税', business: '事業税・特別法人事業税' } as const;
 const LATE = { additional: '加算税・加算金', overdue: '延滞税', localOverdue: '地方税の延滞金', stamp: '印紙の過怠税' } as const;
 const NO_OPENING: BkCorpOpening = { unpaid: BK_NO_LEVIES, refund: BK_NO_LEVIES, incomeTaxRefund: 0, items: [] };
+/** 前の年度の申告書から写す額。 */
+const BACK = { income: '所得金額（別表一の 1）', tax: '差引所得に対する法人税額（13）', withheld: '控除税額（12）', local: '差引地方法人税額（38）', defense: '差引防衛特別法人税額（57）' } as const;
 const sum = (l: Record<string, number>) => Object.values(l).reduce((n, x) => n + x, 0);
 
 /** 法人税の申告の画面。 */
@@ -27,6 +29,9 @@ export function AccountingCorporate({ changeKey, onTab }: { changeKey: string; o
   if (!v) return <><ExpenseNoteText note={note} />{!note && <p className="muted">読み込み中…</p>}</>;
   const write = (format: BkCorpFormat) => void run(async () => { const { name, notes } = await api.accounting.corporateFile(v.to, format); return `「${name}」を作りました。${notes.map((n) => `${n}。`).join('')}`; });
   const t = v.total;
+  const { refund, ...plain } = BK_CORP_FORMATS;
+  const back = v.carryback && v.carryback.refund > 0 ? v.carryback : null;
+  const formats: Partial<Record<BkCorpFormat, string>> = back ? { xtx: plain.xtx, refund, csv: plain.csv, pdf: plain.pdf } : plain;
   return (
     <>
       <YearBar v={v} onYear={setYear} due />
@@ -35,8 +40,9 @@ export function AccountingCorporate({ changeKey, onTab }: { changeKey: string; o
       {v.stop && <p className="exp-warn small">{v.stop}</p>}
       {v.stop.startsWith('決算') && <div className="row"><button className="btn ghost small" onClick={() => onTab('closing')}>決算を開く</button></div>}
       {t && (
-        <FileCard v={v} title="国に納める税金" sum={t.sum} formats={BK_CORP_FORMATS} first="xtx" blocked={(f) => f === 'xtx' && v.todo.length > 0} busy={busy} write={write} onFiled={(on) => void run(() => api.accounting.fileCorporate(v.to, on))} onTab={onTab}>
+        <FileCard v={v} title="国に納める税金" sum={t.sum} formats={formats} first="xtx" blocked={(f) => (f === 'xtx' || f === 'refund') && v.todo.length > 0} busy={busy} write={write} onFiled={(on) => void run(() => api.accounting.fileCorporate(v.to, on))} onTab={onTab}>
           <p className="muted small">法人税 {yen(t.corporate)}　地方法人税 {yen(t.local)}　防衛特別法人税 {yen(t.defense)}</p>
+          {back && <p className="small">前の年度から戻る見込み {yen(back.refund + back.local + back.defense)}（還付請求書で請求します）</p>}
           {v.levies && <p className="muted small">地方税（年の額。eLTAX で別に出します）　{(['prefecture', 'city', 'business'] as const).map((k) => `${BK_LEVY_LABELS[k]} ${yen(v.levies![k])}`).join('　')}</p>}
         </FileCard>
       )}
@@ -164,11 +170,46 @@ function groupsOf(v: BkCorpView): Group[] {
       ),
     },
     {
-      id: 'losses', title: '繰り越した欠損金', state: a.losses.length > 0 ? yen(a.losses.reduce((n, x) => n + x.amount, 0)) : books.carriedLoss > 0 ? 'まだ' : '無い', keys: ['losses'],
+      id: 'losses', title: '繰り越した欠損金', state: a.losses.length > 0 ? `${yen(a.losses.reduce((n, x) => n + x.amount, 0))}${a.losses.some((x) => x.back) ? '（前の年度に戻した分を除く）' : ''}` : books.carriedLoss > 0 ? 'まだ' : '無い', keys: ['losses'],
       body: (d, put) => (
         <Rows name="年度" rows={d.losses} max={BK_CORP_LIMITS.losses} blank={() => ({ from: '', to: '', amount: 0 })} onChange={(losses) => put({ losses })}>
           {(r, set) => <><Day label="始まり" value={r.from} onChange={(from) => set({ from })} /><Day label="終わり" value={r.to} onChange={(to) => set({ to })} /><Yen label="残っている欠損金（円）" value={r.amount} onChange={(amount) => set({ amount })} /></>}
         </Rows>
+      ),
+    },
+    (v.loss > 0 || a.carryback.use) && {
+      id: 'carryback', title: '赤字を前の年度に戻す', state: v.carryback && v.carryback.refund > 0 ? `${yen(v.carryback.refund)}が戻ります` : a.carryback.use ? 'まだ' : '使わない', keys: ['carryback'],
+      body: (d, put) => {
+        const c = d.carryback;
+        const set = (p: Partial<typeof c>) => put({ carryback: { ...c, ...p } });
+        const b: BkCarrybackYear = c.before ?? { from: '', to: '', income: 0, tax: 0, withheld: 0, local: 0, defense: 0 };
+        const year = (p: Partial<BkCarrybackYear>) => set({ before: { ...b, ...p } });
+        return (
+          <>
+            <Check label="使う（前の年度に納めた法人税を、戻してもらう）" value={c.use} onChange={(use) => set({ use })} />
+            {c.use && (
+              <fieldset className="bk-options"><legend>前の年度の申告書の額</legend><div className="exp-grid">
+                <Day label="年度の始まり" value={b.from} onChange={(from) => year({ from })} />
+                <Day label="年度の終わり" value={b.to} onChange={(to) => year({ to })} />
+                {(Object.entries(BACK) as [keyof typeof BACK, string][]).map(([k, label]) => <Yen key={k} label={`${label}（円）`} value={b[k]} onChange={(n) => year({ [k]: n })} />)}
+              </div></fieldset>
+            )}
+            {c.use && <div className="exp-grid"><Yen label={`戻す赤字（円。0 はいっぱいまで。この年度の赤字は ${yen(v.loss)}）`} value={c.amount ?? 0} onChange={(n) => set({ amount: n || null })} /></div>}
+            {c.use && <Check label="前の年度も青色申告で出した。前の年度の税金をもう戻してもらったことは無く、使途秘匿金や土地の譲渡の特別な税も無い" value={c.checked} onChange={(checked) => set({ checked })} />}
+          </>
+        );
+      },
+    },
+    (!!v.equipment || a.equipment.invest + a.equipment.strengthen > 0 || !v.carried) && !v.founded && {
+      id: 'equipment', title: '設備の税額控除', state: v.equipment && v.equipment.total > 0 ? `${yen(v.equipment.total)}を引きます` : '使わない', keys: ['equipment'],
+      body: (d, put) => (
+        <>
+          <fieldset className="bk-options"><legend>前の年度に引き切れなかった額</legend><div className="exp-grid">
+            <Yen label="中小企業投資促進税制（円）" value={d.equipment.invest} onChange={(invest) => put({ equipment: { ...d.equipment, invest } })} />
+            <Yen label="経営強化税制（円）" value={d.equipment.strengthen} onChange={(strengthen) => put({ equipment: { ...d.equipment, strengthen } })} />
+          </div></fieldset>
+          {v.equipment && v.equipment.invest.next + v.equipment.strengthen.next > 0 && <p className="small">次の年度に {yen(v.equipment.invest.next + v.equipment.strengthen.next)}を繰り越します（1 年だけ）。</p>}
+        </>
       ),
     },
     {
@@ -240,7 +281,7 @@ function Opening({ o, set }: { o: BkCorpOpening; set: (p: Partial<BkCorpOpening>
     <>
       {part('unpaid', '前の年度の分で、年度の始めにまだ納めていなかった税金')}
       {part('refund', '前の年度の分で、戻ることになっていた税金')}
-      <div className="exp-grid"><Yen label="戻ることになっていた所得税（円）" value={o.incomeTaxRefund} onChange={(incomeTaxRefund) => set({ incomeTaxRefund })} /></div>
+      <div className="exp-grid"><Yen label="戻ることになっていた所得税と、赤字を戻して返ってくる国の税金（円）" value={o.incomeTaxRefund} onChange={(incomeTaxRefund) => set({ incomeTaxRefund })} /></div>
       <Rows name="帳簿と税務の差" rows={o.items} max={BK_CORP_LIMITS.items} blank={() => ({ label: '', amount: 0 })} onChange={(items) => set({ items })}>
         {(r, put) => <><Text label="区分（前の年度の別表五(一)のとおり）" value={r.label} max={20} onChange={(label) => put({ label })} /><Yen label="差引翌期首（円。△はマイナス）" value={r.amount} minus onChange={(amount) => put({ amount })} /></>}
       </Rows>

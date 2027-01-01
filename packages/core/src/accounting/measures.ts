@@ -10,6 +10,7 @@ import { BK_MEASURES, bkMonthEnd, bkShiftMonth, type BkLeftover, type BkMeasure,
 import { isExcluded } from './calc.js';
 import type { ClosingBuilt } from './closing-service.js';
 import { specialLimit } from './assets.js';
+import { incentiveAssets } from './equipment.js';
 import { EQUIPMENT, PLANNED_CHANGES, SAFETY_FUND, SIMPLE_LIMIT, WAGE_CREDIT } from './law/measures.js';
 import type { Outcome, Projection, Scene } from './outlook.js';
 import { consumptionFromBooks, returnDue, taxableSales } from './returns/books.js';
@@ -127,7 +128,8 @@ export function compareMeasures(b: ClosingBuilt, p: Projection, saved: BkOutlook
   }
 
   // ---- 設備 ----
-  const notYet = '設備の特例を入れた申告書は、まだ M2Office で作れません。使うなら、申告書は税務署のソフト（e-Tax ソフト）で作ります';
+  const filing = '決算の「固定資産と減価償却」で、買ったものにこの特例を選びます。申告書と付表は、「申告」で M2Office が作ります';
+  const favored = incentiveAssets(view.assets, start, end);
   if (!deficit && live) {
     for (const id of ['invest', 'strengthen'] as const) {
       const law = EQUIPMENT[id];
@@ -139,7 +141,7 @@ export function compareMeasures(b: ClosingBuilt, p: Projection, saved: BkOutlook
       const rate = id === 'strengthen' && capital > law.creditCapital ? EQUIPMENT.strengthen.creditLarge : law.credit;
       const state = id === 'strengthen' && facts.certifiedPlan === false ? 'no' : 'maybe';
       add(id, {
-        kind: special ? 'defer' : 'cut', state: facts.independent === false ? 'no' : state, amount: price, input: true, until, filing: notYet,
+        kind: special ? 'defer' : 'cut', state: facts.independent === false ? 'no' : state, amount: price, input: true, until, filing, ...(favored.some((a) => a.incentive.law === id) ? { done: true } : {}),
         how: [
           id === 'invest' ? '新品の機械 160 万円以上・工具 120 万円以上・ソフトウェア 70 万円以上・3.5 トン以上の貨物車など。使えない業種があります' : '国の認定を受けた経営力向上計画に載せた設備だけです。認定は、買う前に受けます。建物は率が低く、この計算には合いません',
           special ? `買った額の ${law.special}% を、ふつうの減価償却のほかに、今年の費用にします` : `買った額の ${rate}% を、法人税から引きます（2 つの設備の特例を合わせて、法人税額の 20% まで）`,
@@ -254,9 +256,9 @@ export function compareMeasures(b: ClosingBuilt, p: Projection, saved: BkOutlook
       kind: 'defer', state: corp.blue ? 'ok' : 'maybe', amount: null, input: false, until: due, tax: -refund, cash: refund,
       how: [
         `前の年度の法人税 ${yen(prev.tax.corporate)} × 赤字 ${yen(loss)} ÷ 前の年度の所得 ${yen(prev.tax.income)}。一緒に戻る地方法人税を足しています`, '住民税と事業税は戻りません。赤字は、そちらの計算では繰り越せます',
-        ...(prev.tax.defense > 0 ? ['防衛特別法人税の戻る分は、入っていません'] : []), '前の年度も青色申告で、今年の申告を期限までに出すことが条件です。税務署の確かめが入ります', ...blueHow,
+        ...(prev.tax.defense > 0 ? ['防衛特別法人税の戻る分は、入っていません'] : []), '前の年度も青色申告で、今年の申告を期限までに出すことが条件です。税務署の確かめが入ります', '住民税では、戻った法人税の分を、次の年度からの計算で引きます', ...blueHow,
       ],
-      later: `戻さずに繰り越せば、次の年度から 10 年、利益から引けます。戻した ${yen(loss)}の分は、法人税では繰り越せません`, filing: '還付請求書は、まだ M2Office で作れません。申告と同じ日に、税務署のソフト（e-Tax ソフト）で出します',
+      later: `戻さずに繰り越せば、次の年度から 10 年、利益から引けます。戻した ${yen(loss)}の分は、法人税では繰り越せません`, filing: '申告と同じ日に、還付請求書を出します。申告書と還付請求書のファイルは、「申告」で作れます',
     });
   }
 

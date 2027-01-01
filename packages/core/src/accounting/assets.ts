@@ -6,6 +6,7 @@
  */
 
 import { BK_DEP_LABELS, bkFiscalYear, bkShiftMonth, type BkAsset, type BkAssetKind, type BkAssetOption, type BkAssetYear, type BkDepMethod } from '@m2office/shared';
+import { incentiveProblem, specialDepreciation } from './equipment.js';
 import { DEPRECIATION_RATES } from './law/depreciation-rates.js';
 
 /** 額 × 分子 ÷ 分母の、1 円未満の切り捨て。大きな額でも桁あふれしないよう、BigInt で計算する。 */
@@ -41,7 +42,7 @@ export function usedLife(years: number, usedMonths: number): number {
 }
 
 /** 計算を始められないわけ。計算できるなら空。 */
-export function assetProblem(a: Pick<BkAsset, 'method' | 'lifeYears' | 'acquiredOn' | 'serviceOn' | 'cost' | 'kind'>): string {
+export function assetProblem(a: Pick<BkAsset, 'method' | 'lifeYears' | 'acquiredOn' | 'serviceOn' | 'cost' | 'kind' | 'incentive' | 'usedMonths'>): string {
   if (a.serviceOn < a.acquiredOn) return '使い始めた日は、買った日より後にしてください';
   if (a.method === 'straight' || a.method === 'declining') {
     if (a.kind === 'land') return '土地は償却しません';
@@ -50,7 +51,7 @@ export function assetProblem(a: Pick<BkAsset, 'method' | 'lifeYears' | 'acquired
   }
   if (a.method === 'declining' && (a.kind === 'building' || a.kind === 'software')) return 'この種類は、定率法を使えません';
   if (a.method === 'declining' && (a.kind === 'building-fixture' || a.kind === 'structure') && a.acquiredOn >= '2016-04-01') return '2016 年 4 月から後に買った建物附属設備と構築物は、定率法を使えません';
-  return '';
+  return incentiveProblem(a);
 }
 
 /** 年度の償却の進み具合（次の年度に引き継ぐもの）。 */
@@ -74,6 +75,9 @@ function oneYear(a: BkAsset, p: Progress, months: number, yearTo: string): { amo
   const base = p.revised ?? p.book;
   return { amount: cap(mulDiv(base, scaled(revisedRate) * months, SCALE * 12)), revised: base, how: `改定取得価額 × ${revisedRate}${proration}` };
 }
+
+/** 使い始めた年度に足す、特別償却（第58.31.19節）。形のある資産は 1 円を残す。 */
+const extraOf = (a: BkAsset, book: number, ordinary: number): number => Math.max(0, Math.min(specialDepreciation(a, ordinary), book - (intangible(a.kind) ? 0 : 1) - ordinary));
 
 /**
  * その年度の償却を計算する。年度の始まりから 1 年度ずつ進めて求めるので、前の年度の計算と必ずつながる。
@@ -115,9 +119,11 @@ function walk(a: BkAsset, to: string, startMonth: number): { year: BkAssetYear; 
       y = { amount: n >= 3 ? p.book : Math.min(p.book, mulDiv(a.cost, 12, 36)), revised: null, how: '取得価額 × 12/36' };
     } else if (a.method === 'special' || a.method === 'expense') y = { amount: p.book, revised: null, how: BK_DEP_LABELS[a.method] };
     else y = oneYear(a, p, months, year.to);
+    const special = a.incentive && service >= year.from && service <= year.to ? extraOf(a, p.book, y.amount) : 0;
+    if (special > 0) y = { ...y, amount: y.amount + special, how: `${y.how} ＋ 特別償却 ${special.toLocaleString('ja-JP')} 円` };
     const removed = off !== null && off >= year.from && off <= year.to && a.method !== 'lump3' ? p.book - y.amount : 0;
     const closing = p.book - y.amount - removed;
-    if (year.to === to) return { year: { opening: added > 0 ? 0 : p.book, added, amount: y.amount, removed, closing, months: a.method === 'lump3' ? 12 : months, how: y.how }, revised: y.revised };
+    if (year.to === to) return { year: { opening: added > 0 ? 0 : p.book, added, amount: y.amount, ...(special > 0 ? { special } : {}), removed, closing, months: a.method === 'lump3' ? 12 : months, how: y.how }, revised: y.revised };
     p = { book: closing, revised: y.revised };
     if (closing === 0 && a.method !== 'manual') { if (year.to < to) return none('償却が終わった'); }
   }
@@ -132,7 +138,7 @@ function revisedBefore(a: BkAsset, from: string, startMonth: number): number | n
     const service = monthOf(a.serviceOn);
     if (service > y.to) continue;
     const r = oneYear(fresh, p, Math.max(0, monthsIn(service > y.from ? service : y.from, y.to)), y.to);
-    p = { book: p.book - r.amount, revised: r.revised };
+    p = { book: p.book - r.amount - (service >= y.from ? extraOf(a, p.book, r.amount) : 0), revised: r.revised };
   }
   return p.revised;
 }

@@ -9,7 +9,10 @@ import type { BkCorpAnswers, BkDetailSheet, BkDonation, BkFiler } from '@m2offic
 import { detailForms, overviewForm } from './corporate-attach.js';
 import type { OverviewResult } from './corporate-overview.js';
 import { CORPORATE_FORMS } from './corporate-forms.js';
-import type { AssetLine } from './corporate-assets.js';
+import type { EquipmentInput } from '../equipment.js';
+import { EQUIPMENT } from '../law/measures.js';
+import { ASSET_TYPES, type AssetLine } from './corporate-assets.js';
+import { INCENTIVE_LAW, lawItem, planItem, planName, specialNote, type SpecialLine } from './corporate-equipment.js';
 import { FUND, NEW_WAGE, type CorpInput, type CorpResult, type Extra, type ReserveRow } from './corporate.js';
 import { usableWages } from '../wage-credit.js';
 import { aboutFiler, day, esc, formText, own, wrapReturn, writeForms, yearMonth, type FormItem } from './etax.js';
@@ -39,13 +42,34 @@ const reserve = (r: ReserveRow): FormItem => ({ label: text(r.label, 15), a: num
 const asset = (x: AssetLine, short: boolean): FormItem => ({
   type: text(x.type, 15), name: text(x.name, 15), acquired: day(x.acquiredOn), service: yearMonth(x.serviceOn), life: String(x.life), cost: num(x.cost), book: num(x.book), amount: num(x.amount), sum: num(x.book + x.amount), rate: x.rate, calc: num(x.calc),
   ...(short ? { fullRate: x.fullRate, calcFull: num(x.calcFull) } : {}), guarantee: x.guarantee || undefined, guaranteed: num(x.guaranteed),
-  ...(x.revised === null ? {} : { revised: num(x.revised), revisedRate: x.revisedRate, revisedCalc: num(x.revisedCalc) }), final: num(x.revisedCalc ?? x.calc), limit: num(x.limit), short: num(x.short),
+  ...(x.revised === null ? {} : { revised: num(x.revised), revisedRate: x.revisedRate, revisedCalc: num(x.revisedCalc) }), final: num(x.revisedCalc ?? x.calc), limit: num(x.limit), whole: num(x.limit + (x.special?.limit ?? 0)), short: num(x.short),
+  // 形のある資産は 1 円を残すので、全額の償却では 1 円の特別償却不足額が残る
+  ...(x.special ? { article: INCENTIVE_LAW[x.special.asset.incentive.law].article, branch: INCENTIVE_LAW[x.special.asset.incentive.law].branch, clause: '1', ...(x.special.asset.incentive.law === 'invest' ? { part: '0.30' } : {}), special: num(x.special.limit), ...(Math.min(x.short, x.special.limit) > 0 ? { keep: num(Math.min(x.short, x.special.limit)) } : {}) } : {}),
 });
+
+/** 設備の特例の、税額控除の別表の 1 列（別表六(十五)・六(二十三)）。 */
+const favored = (x: EquipmentInput['assets'][number], business: string): FormItem => ({
+  business: text(business, 20), type: text(ASSET_TYPES[x.kind], 32), use: text(x.incentive.use, 32), name: text(x.name, 32), acquired: day(x.acquiredOn), service: day(x.serviceOn), cost: num(x.cost), kind: own('kubun_CD', 1), clause: '2', item: planItem(x),
+});
+
+/** 特別償却の付表の 1 列。 */
+function special(x: SpecialLine, business: string): FormItem {
+  const { incentive: n } = x.asset;
+  const law = INCENTIVE_LAW[n.law];
+  const days = [{ on: n.certifiedOn, what: '認定' }, { on: n.confirmedOn, what: '確認' }].flatMap((d) => (d.on ? [{ on: day(d.on), what: d.what }] : []));
+  return {
+    title: `${law.name}の特別償却`, act: own('kubun_CD', 1), article: law.article, branch: law.branch, clause: '1', item: lawItem(x.asset), business: text(business, 20), type: text(ASSET_TYPES[x.asset.kind], 40), use: text(n.use, 40), name: text(x.asset.name, 40),
+    acquired: day(x.asset.acquiredOn), service: day(x.asset.serviceOn), cost: num(x.asset.cost), ordinary: num(x.ordinary), ...(n.law === 'invest' ? { rate: String(EQUIPMENT.invest.special) } : {}), limit: num(x.limit), way: own('kubun_CD', 1),
+    ...(x.sum === null ? {} : { sum: num(x.sum) }), plan: n.law === 'strengthen' ? text(planName(x.asset), 40) : undefined, days, note: text(specialNote(x.asset), 100),
+  };
+}
 
 /** 適用額明細書の、条項の書き方。 */
 const LAWS: Record<string, FormItem> = {
   '00380': { article: '42', branch: '3の2', clause: '1', item: '1' }, '00277': { article: '67', branch: '5', clause: '1' }, '00394': { article: '66', branch: '11の3', clause: '2' },
   '00701': { article: '42', branch: '12の5', clause: '2' }, '00702': { article: '42', branch: '12の5', clause: '3' }, '00374': { article: '66', branch: '11', clause: '1' },
+  ...Object.fromEntries(['00031', '00690', '00034', '00037'].map((code, n) => [code, { article: '42', branch: '6', clause: '1', item: String(n + 1) }])), '00043': { article: '42', branch: '6', clause: '2' }, '00044': { article: '42', branch: '6', clause: '3' },
+  ...Object.fromEntries(['00712', '00714', '00716'].map((code) => [code, { article: '42', branch: '12の4', clause: '1' }])), ...Object.fromEntries(['00720', '00721', '00722'].map((code) => [code, { article: '42', branch: '12の4', clause: '2' }])), '00604': { article: '42', branch: '12の4', clause: '3' },
 };
 /** 2026 年 3 月までに始まる年度の、賃上げの控除（改正の前の条文。項の番号が 1 つ大きい）。 */
 const OLD_LAWS: Record<string, FormItem> = { '00701': { law: '令和８年旧措置法', article: '42', branch: '12の5', clause: '3' }, '00702': { law: '令和８年旧措置法', article: '42', branch: '12の5', clause: '4' } };
@@ -84,6 +108,13 @@ export function buildCorporateXtx(i: CorpXtxInput): string {
       'w:prevFrom': day(new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth() - b.months, 1)).toISOString().slice(0, 10)), 'w:prevTo': day(before(0)), 'w:months': String(input.months), 'w:prevMonths': String(b.months), 'w:kind': k(old ? 1 : 2),
     });
   }
+  // 前の年度に引き切れなかった設備の控除（前の年度が設立の年度なら、その始まりの日から）
+  const lastFrom = a.carryback.before?.to === before(0) ? a.carryback.before.from : before(1);
+  for (const law of ['invest', 'strengthen'] as const) {
+    if (!r.equipment || !input.equipment) break;
+    if (r.equipment[law].carried > 0) Object.assign(named, { [`x:${law}From`]: day(lastFrom), [`x:${law}To`]: day(before(0)) });
+    named[`x:${law}Use`] = text([...new Set(input.equipment.assets.filter((x) => x.incentive.law === law).map((x) => x.incentive.use))].join('、'), law === 'invest' ? 30 : 60);
+  }
   named['f:owner'] = FUND.owner;
   named['f:name'] = FUND.name;
   const items = (p: string, o: FormItem | undefined) => { for (const [key, v] of Object.entries(o ?? {})) if (typeof v === 'string') named[`${p}:${key}`] = v; };
@@ -107,6 +138,8 @@ export function buildCorporateXtx(i: CorpXtxInput): string {
     pools: input.assets.pools.filter((p) => !p.current).map((p) => ({ from: day(p.from.length === 7 ? `${p.from}-01` : p.from), to: day(lastDay(p.to)), total: num(p.total), months: String(p.months), limit: num(p.limit), booked: num(p.booked), short: num(p.short) })),
     specials: (sheet('T')?.rows ?? []).map((x) => ({ ...(old ? OLD_LAWS[x.no] : undefined) ?? LAWS[x.no], code: x.no, amount: num(x.c) })),
   };
+  for (const law of ['invest', 'strengthen'] as const) lists[law] = (input.equipment?.assets ?? []).filter((x) => x.incentive.law === law).map((x) => favored(x, a.business));
+  lists['specialPages'] = chunk(input.assets.specials, 2).map((rows) => ({ rows: rows.map((x) => special(x, a.business)), capital: num(input.capital.close), shares: num(input.totalShares), employees: String(input.employees) }));
   lists['wages'] = carriedWages.filter((c) => c !== ending).map(wageLine);
   lists['wageUsed'] = carriedWages.filter((c) => c.used > 0).map(wageLine);
   const familyPay = (id: 'familySalary' | 'familyWages') => Number(a.overview.values[id] ?? 0);

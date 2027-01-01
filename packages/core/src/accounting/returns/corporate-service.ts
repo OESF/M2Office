@@ -12,6 +12,8 @@ import {
 import type { ClosingBooks, ClosingBuilt } from '../closing-service.js';
 import { TAX_OFFICES } from '../law/tax-offices.js';
 import { returnDue } from './books.js';
+import { carrybackTodo } from './carryback.js';
+import { buildCarrybackXtx } from './carryback-xtx.js';
 import { corporateFromBooks, type CorpBooks } from './corporate-books.js';
 import { corporateDetails, mergeDetail, type DetailSource } from './corporate-details.js';
 import { corporateOverview, mergeOverview, type OverviewResult } from './corporate-overview.js';
@@ -58,7 +60,16 @@ export function mergeCorp(cur: BkCorpAnswers, p: Record<string, unknown>): BkCor
   if (has('donations')) next.donations = list(p['donations'], BK_CORP_LIMITS.donations).map((x): BkDonation => ({ on: dayOr(x['on']), to: str(x['to'], 30), address: str(x['address'], 60), purpose: str(x['purpose'], 30), kind: Object.hasOwn(BK_DONATION_KINDS, String(x['kind'])) ? x['kind'] as BkDonation['kind'] : 'other', amount: money(x['amount']) }));
   if (has('withheld')) next.withheld = pick(['income', 'tax'], p['withheld']);
   if (has('late')) next.late = pick(['additional', 'overdue', 'localOverdue', 'stamp'], p['late']);
-  if (has('losses')) next.losses = list(p['losses'], BK_CORP_LIMITS.losses).map((x) => ({ from: dayOr(x['from']), to: dayOr(x['to']), amount: money(x['amount']) })).filter((x) => x.from && x.to > x.from);
+  if (has('losses')) {
+    next.losses = list(p['losses'], BK_CORP_LIMITS.losses)
+      .map((x) => ({ from: dayOr(x['from']), to: dayOr(x['to']), amount: money(x['amount']), ...Object.fromEntries((['local', 'back'] as const).filter((k) => typeof x[k] === 'number').map((k) => [k, money(x[k])])) })).filter((x) => x.from && x.to > x.from);
+  }
+  if (has('carryback')) {
+    const c = { ...cur.carryback, ...obj(p['carryback']) };
+    const y = obj(c.before);
+    const n = pick(['income', 'tax', 'withheld', 'local', 'defense'], y);
+    next.carryback = { use: c.use === true, checked: c.checked === true, amount: c.amount === null ? null : money(c.amount) || null, before: c.before && dayOr(y['from']) ? { from: dayOr(y['from']), to: dayOr(y['to']), ...n } : null };
+  }
   if (has('opening')) {
     const o = obj(p['opening']);
     next.opening = p['opening'] === null ? null : {
@@ -67,6 +78,7 @@ export function mergeCorp(cur: BkCorpAnswers, p: Record<string, unknown>): BkCor
     };
   }
   if (has('interim')) next.interim = p['interim'] === null ? null : pick(['national', 'local', 'defense', 'prefecture', 'city', 'business'], p['interim']);
+  if (has('equipment')) { const e = obj(p['equipment']); next.equipment = { invest: money(e['invest'] ?? cur.equipment.invest), strengthen: money(e['strengthen'] ?? cur.equipment.strengthen) }; }
   if (has('wages')) {
     const w = { ...cur.wages, ...obj(p['wages']) };
     const n = Number(w.beforeMonths);
@@ -107,14 +119,14 @@ export class CorporateReturns {
     const source: DetailSource = { b, entries, answers, filer, cash: this.deps.cashAccounts(c), known, staff };
     const details = corporateDetails(source);
     const overview = corporateOverview({ ...source, months: b.months, payrollLinked: c.settings.payroll.linked, dividendPaid: books.input?.dividend ?? 0 }, details.sheets);
-    const gaps = filerGaps(filer, !!result && (result.total.corporate < 0 || result.total.local < 0 || result.total.defense < 0));
+    const gaps = filerGaps(filer, !!result && ((result.carryback?.refund ?? 0) > 0 || result.total.corporate < 0 || result.total.local < 0 || result.total.defense < 0));
     const odd = badLetters(JSON.stringify([answers.business, answers.representativeAddress, answers.shareholders, answers.donations, answers.adjustments, answers.opening?.items ?? [], closing.assets.map((x) => x.name), details.sheets.map((x) => x.rows.map((r) => r.cells)), overview.values]));
     const left = closing.steps.filter((x) => x.kind !== 'corporate' && (x.state === 'todo' || x.state === 'stale'));
     const bookTodo = [
       ...(to >= returnToday(this.deps).slice(0, 7) ? ['この年度は、まだ終わっていません'] : to >= c.open && !closing.locked ? ['年度の終わりの月まで、締めてください'] : []),
       ...(left.length > 0 ? [`決算の残りの項目（${left.length} つ）を終えてください`] : []),
     ];
-    const todo = !result ? [] : [...bookTodo, ...books.todo, ...details.todo, ...(answers.overview.checked ? [] : ['法人事業概況説明書の中身を確かめてください']), ...(gaps.length > 0 ? [`会社の情報に足りないところがあります（${gaps.join('、')}）`] : []), ...(odd.length > 0 ? [`申告のデータに書けない字（${odd.join('')}）を、別の字に替えてください`] : [])];
+    const todo = !result ? [] : [...bookTodo, ...books.todo, ...carrybackTodo(answers, result.loss, { from: books.input!.from, to: books.input!.to, founded: closing.partial && closing.answers.founded }), ...details.todo, ...(answers.overview.checked ? [] : ['法人事業概況説明書の中身を確かめてください']), ...(gaps.length > 0 ? [`会社の情報に足りないところがあります（${gaps.join('、')}）`] : []), ...(odd.length > 0 ? [`申告のデータに書けない字（${odd.join('')}）を、別の字に替えてください`] : [])];
     // 検算が合わないのは、たいてい答えがまだそろっていないため。そろってからも合わなければ、申告書を作らない
     const open = todo.length > 0;
     if (open && result?.problem) todo.push(result.problem);
@@ -125,11 +137,16 @@ export class CorporateReturns {
     if (overview.total.people > 0 && overview.view.months.some((m) => m.tax === null || m.staff === null) && Object.keys(answers.overview.months).length === 0) notes.push('概況説明書の「月ごとの源泉徴収税額と人数」が空いています。給与を払っていれば、入れてください');
     if (answers.extended) notes.push('申告の期限を延ばしていても、納める期限は年度の終わりから 2 か月です。過ぎた日の分の利子税がかかるので、先に見込みの額を納める会社が多くあります');
     if (answers.filed === null && answers.donations.length > 0 && answers.donations.every((x) => x.kind === 'other')) notes.push('寄附は、国・自治体・公益法人などへの分を選ぶと、損金にできる額が増えます');
+    const back = result?.carryback;
+    if (back && back.refund > 0) {
+      if (answers.filed === null && returnToday(this.deps) > due) notes.push('赤字を前の年度に戻せるのは、期限までに申告したときだけです。やむを得ない事情で遅れたなら、その事情を書いた書類を付けて、税務署の判断を受けます');
+      notes.push(`申告書と一緒に「還付請求書」も出してください。法人税 ${back.refund.toLocaleString('ja-JP')} 円が戻る見込みです${back.local + back.defense > 0 ? `（地方法人税${back.defense > 0 ? 'と防衛特別法人税' : ''} ${(back.local + back.defense).toLocaleString('ja-JP')} 円も一緒に戻ります）` : ''}。税務署の確かめが入るので、すぐには戻りません。受け取ったら「法人税、住民税及び事業税」のマイナスとして記帳します`);
+    }
     const now = result && boxesOf(result);
     const view: BkCorpView = {
       from, to, years: closing.years, founded: closing.partial && closing.answers.founded, stop, todo: stop ? [] : todo, notes: stop ? [] : notes, due, sheets: stop ? [] : result!.sheets, details: stop ? [] : details.sheets, overview: overview.view, total: stop ? null : result!.total, levies: stop ? null : closing.tax.levies,
       books: { interim: closing.answers.interimCorporate?.amount ?? 0, fines: closing.answers.fines, capital: books.capital, reserve: b.corporate.reserve.open, interest: books.interest, carriedLoss: closing.answers.carriedLoss, donations: books.donations, wages: b.wages },
-      carried: answered.carried, customLocal: books.customLocal, changed: !!answers.filed && !!now && Object.entries(answers.filed.boxes).some(([k, v]) => (now[k] ?? 0) !== v), answers, wages: stop || !books.input?.wages ? null : wageCredit(books.input.wages, result!.boxes['1:2'] ?? 0), filer, filerGaps: gaps, offices: TAX_OFFICES,
+      carried: answered.carried, customLocal: books.customLocal, changed: !!answers.filed && !!now && Object.entries(answers.filed.boxes).some(([k, v]) => (now[k] ?? 0) !== v), answers, wages: stop || !books.input?.wages ? null : wageCredit(books.input.wages, result!.boxes['1:2'] ?? 0), equipment: stop ? null : result!.equipment, loss: stop ? 0 : result!.loss, carryback: stop ? null : result!.carryback, filer, filerGaps: gaps, offices: TAX_OFFICES,
     };
     return { view, overview, people: details.people, result: stop ? null : result, books, built: b, bookTodo: closing.steps.some((x) => x.kind === 'corporate' && x.entryIds.length === 0 && !closing.tax.stop) ? [...bookTodo, '決算の「法人税など」を入れてください'] : bookTodo };
   }
@@ -155,9 +172,9 @@ export class CorporateReturns {
     const { to, answers } = o.m.view;
     const p = obj(patch);
     const next: Partial<BkCorpAnswers> = mergeCorp(answers, p);
-    // まだ答えていない賃上げの控除と共済は残さない（前の年度からの引き継ぎと、「年度の見込み」で選んだものが、後から入るように）
+    // まだ答えていない賃上げの控除・共済・赤字の繰戻しは残さない（前の年度からの引き継ぎと、「年度の見込み」で選んだものが、後から入るように）
     const cur = await this.deps.store.getReturn(who.tenantId, to, 'corporate');
-    for (const k of ['wages', 'fund'] as const) if (!cur?.[k] && !Object.hasOwn(p, k)) delete next[k];
+    for (const k of ['wages', 'fund', 'carryback', 'equipment'] as const) if (!cur?.[k] && !Object.hasOwn(p, k) && !(k === 'carryback' && answers.carryback.use)) delete next[k];
     await this.deps.store.saveReturn(who.tenantId, to, 'corporate', next, who.userId);
     await this.deps.record(who, 'return', { year: to, tax: 'corporate', fields: Object.keys(obj(patch)).slice(0, 20) });
     return { return: (await this.make(o.c, yearTo)).view };
@@ -171,7 +188,7 @@ export class CorporateReturns {
     if (on !== null && (!isDay(on) || on > returnToday(this.deps) || on <= bkMonthEnd(view.to))) return { error: '出した日を、正しく入れてください' };
     if (on !== null && !result) return { error: view.stop || 'この年度の申告書は、まだ作れません' };
     if (on !== null && view.todo.length > 0) return { error: view.todo.join('。') };
-    const filed = on === null ? null : { on: String(on), boxes: boxesOf(result!), carry: result!.carry, losses: result!.losses, wages: result!.wage?.next ?? [] };
+    const filed = on === null ? null : { on: String(on), boxes: boxesOf(result!), carry: result!.carry, losses: result!.losses, wages: result!.wage?.next ?? [], equipment: { invest: result!.equipment?.invest.next ?? 0, strengthen: result!.equipment?.strengthen.next ?? 0 } };
     await this.deps.store.saveReturn(who.tenantId, view.to, 'corporate', { ...view.answers, filed }, who.userId);
     await this.deps.record(who, 'return', { year: view.to, tax: 'corporate', filed: on });
     return { return: (await this.make(o.c, yearTo)).view };
@@ -182,15 +199,22 @@ export class CorporateReturns {
     const o = await this.open(who, yearTo);
     if ('error' in o) return o;
     const { view, result, books, built, bookTodo, overview } = o.m;
-    if (format !== 'xtx' && format !== 'csv' && format !== 'pdf') return { error: 'ファイルの形を選んでください' };
+    if (format !== 'xtx' && format !== 'csv' && format !== 'refund' && format !== 'pdf') return { error: 'ファイルの形を選んでください' };
     if (format === 'csv' && bookTodo.length > 0) return { error: bookTodo.join('。') };
     if (format !== 'csv' && !result) return { error: view.stop };
-    if (format === 'xtx' && view.todo.length > 0) return { error: view.todo.join('。') };
+    if (format === 'refund' && !(view.carryback && view.carryback.refund > 0)) return { error: 'この年度は、還付請求書を出しません' };
+    if ((format === 'xtx' || format === 'refund') && view.todo.length > 0) return { error: view.todo.join('。') };
     const base = `${view.from}から${view.to}`;
     await this.deps.record(who, 'export', { format: `corporate-${format}`, from: view.from, to: view.to });
     if (format === 'csv') return { name: `決算書_${base}.csv`, mime: 'text/csv', ...statementsCsv(built, view.filer.name, books.input?.from ?? `${view.from}-01`, this.deps.cashAccounts(built.books), view.answers.totalShares) };
     if (format === 'pdf') return { name: `法人税の申告_${base}_控え.pdf`, mime: 'application/pdf', bytes: await corporatePdf(view, overview, this.deps.now()), notes: [] };
-    const xtx = buildCorporateXtx({ filer: view.filer, officeName: TAX_OFFICES.find((x) => x.code === view.filer.taxOffice)!.name, today: returnToday(this.deps), answers: view.answers, input: books.input!, result: result!, details: view.details, overview, people: o.m.people, tax: { taxable: built.books.settings.taxpayer === 'taxable', excluded: built.books.settings.taxMethod === 'excluded' } });
+    const [officeName, today] = [TAX_OFFICES.find((x) => x.code === view.filer.taxOffice)!.name, returnToday(this.deps)];
+    if (format === 'refund') {
+      const filedOn = view.answers.filed?.on ?? today;
+      const xml = buildCarrybackXtx({ filer: view.filer, officeName, today, answers: view.answers, input: books.input!, back: view.carryback!, due: view.due, filedOn });
+      return { name: `還付請求書_${base}.xtx`, mime: 'application/xml', bytes: new TextEncoder().encode(xml), notes: ['法人税の申告書と同じ日に、e-Tax のソフトで送ってください', `確定申告書を出した日は ${filedOn} と書きました。別の日に出すなら、e-Tax のソフトで直してください`] };
+    }
+    const xtx = buildCorporateXtx({ filer: view.filer, officeName, today, answers: view.answers, input: books.input!, result: result!, details: view.details, overview, people: o.m.people, tax: { taxable: built.books.settings.taxpayer === 'taxable', excluded: built.books.settings.taxMethod === 'excluded' } });
     return { name: `法人税の申告_${base}.xtx`, mime: 'application/xml', bytes: new TextEncoder().encode(xtx), notes: [ATTACH, ...view.notes] };
   }
 

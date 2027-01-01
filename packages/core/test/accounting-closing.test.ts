@@ -319,6 +319,12 @@ dbTest('置き場（PostgreSQL）: 台帳と答えを残し、決算の仕訳を
     assert.deepEqual(await store.listAssets(a), [x]);
     ok(await y.service.closing.saveAsset(y.me, { id: x.id, method: 'straight', note: '本社' }));
     assert.deepEqual([(await store.listAssets(a))[0]!.method, (await store.listAssets(b)).length], ['straight', 0]);
+    // 設備の特例も、そのまま残る（移行 318）
+    const incentive = { law: 'strengthen' as const, way: 'special' as const, plan: 'profit' as const, use: '事務用', certifiedOn: '2026-05-01', confirmedOn: '2026-04-20', number: '12', checked: true };
+    ok(await y.service.closing.saveAsset(y.me, { id: x.id, incentive }));
+    assert.deepEqual((await store.listAssets(a))[0]!.incentive, incentive);
+    ok(await y.service.closing.saveAsset(y.me, { id: x.id, incentive: null }));
+    assert.equal((await store.listAssets(a))[0]!.incentive, null);
     await act(y, 'assets');
     ok(await y.service.closing.answer(y.me, TO, { inventory: 5000, local: { business: [3.75, 5.665, 7.48], inhabitants: 7, perCapita: 70_000 } }));
     await act(y, 'inventory');

@@ -7,8 +7,8 @@
 
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import {
-  BK_ASSET_KIND_LABELS, BK_BAD_DEBT_LABELS, BK_CLOSING_LABELS, BK_DEP_LABELS, BK_MEASURES, BK_SIMPLE_KINDS, bkMonthEnd, bkShiftMonth, bkTaxRuleAt,
-  type BkAccount, type BkAsset, type BkAssetKind, type BkAssetOption, type BkBadDebtWay, type BkClosingAnswers, type BkClosingKind, type BkClosingStep, type BkClosingView, type BkDepMethod, type BkInterim, type BkMeasureId,
+  BK_ASSET_KIND_LABELS, BK_BAD_DEBT_LABELS, BK_CLOSING_LABELS, BK_DEP_LABELS, BK_INCENTIVE_KINDS, BK_INCENTIVE_LABELS, BK_INCENTIVE_PLANS, BK_MEASURES, BK_SIMPLE_KINDS, bkMonthEnd, bkShiftMonth, bkTaxRuleAt,
+  type BkAccount, type BkAsset, type BkAssetIncentive, type BkAssetKind, type BkAssetOption, type BkBadDebtWay, type BkClosingAnswers, type BkClosingKind, type BkClosingStep, type BkClosingView, type BkDepMethod, type BkInterim, type BkMeasureId,
 } from '@m2office/shared';
 import { api, describeError, type AccountingOverview } from './api.js';
 import { AccountSelect, monthText } from './AccountingEntry.js';
@@ -34,15 +34,15 @@ interface Body { v: BkClosingView; accounts: BkAccount[]; save: Save; locked: bo
 /** 「年度の見込み」で選んだものの、決算での確かめと、残しておく書類（第58.21.5節）。 */
 const CHOSEN: Record<BkMeasureId, string> = {
   wages: '「申告」の「法人税」の「賃上げの控除」で、役員の家族への給与と助成金を確かめます。給与の台帳と、認定があればその写しを残します',
-  invest: '買ったものを台帳に入れます。仕様の分かる書類と請求書を残します。この特例を入れた申告書は、まだ M2Office で作れません',
-  strengthen: '買ったものを台帳に入れます。計画の申請書と認定書の写しを、申告に付けます。この特例を入れた申告書は、まだ M2Office で作れません',
+  invest: '買ったものを台帳に入れ、「設備の特例」でこの特例を選びます。仕様の分かる書類と請求書を残します',
+  strengthen: '買ったものを台帳に入れ、「設備の特例」でこの特例を選びます。計画の申請書と認定書の写し（確認書があればその写しも）を、申告に付けます',
   small: '台帳で「少額の特例」を選びます。年度のうちに使い始めたものだけです',
   fund: '払った掛金が、費用の科目に入っているかを確かめます。「申告」の「法人税」の「経営セーフティ共済」に、払った額を入れます',
   bonus: '「未払」で入れます。一人ずつに伝えた記録と、1 か月以内に全員に払った記録を残します',
   prepay: '「前払」で分けずに、費用のままにします。年払いの契約書を残します',
   foodRule: '年度の終わりの日までに出した、届出書の写しを残します。「期限」で「出した」を入れると、この年度の計算が原則に変わります',
   consumption: '年度の終わりの日までに出した、届出書の写しを残します',
-  carryback: '申告と同じ日に、還付請求書を出します。還付請求書は、まだ M2Office で作れません',
+  carryback: '「申告」の「法人税」の「赤字を前の年度に戻す」で条件を確かめ、申告書と同じ日に還付請求書を出します',
 };
 
 /** 決算の画面。 */
@@ -186,7 +186,7 @@ function AssetForm({ v, accounts, start, onDone, sole }: { v: BkClosingView; acc
     api.accounting.guessAsset({ entryId: start['entryId'] }).then(({ guess }) => { set({ kind: guess.kind, lifeCode: guess.code, ...(guess.name ? { name: guess.name } : {}) }); if (guess.note) setNote({ kind: 'ok', text: guess.note }); })
       .catch((e) => setNote({ kind: 'error', text: describeError(e, '種類を選べませんでした') })).finally(() => setBusy(false));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  const key = JSON.stringify([kind, a['lifeCode'], a['legalYears'], a['usedMonths'], a.cost, a['acquiredOn'], a['serviceOn'], a['openingMonth'], a['openingBook'], disposal]);
+  const key = JSON.stringify([kind, a['lifeCode'], a['legalYears'], a['usedMonths'], a.cost, a['acquiredOn'], a['serviceOn'], a['openingMonth'], a['openingBook'], a['incentive'], disposal]);
   useEffect(() => {
     if (busy || !a.cost || !a['acquiredOn'] || !a.name) return undefined;
     const t = setTimeout(() => { api.accounting.assetOptions(v.to, { ...a, method: undefined }).then((r) => { setOptions(r.options); setA((cur) => (cur['method'] === 'manual' || r.options.some((x) => x.method === cur['method']) ? cur : { ...cur, method: r.options[0]?.method ?? cur['method'] })); }).catch(() => setOptions([])); }, 250);
@@ -194,11 +194,13 @@ function AssetForm({ v, accounts, start, onDone, sole }: { v: BkClosingView; acc
   }, [key, busy, v.to]); // eslint-disable-line react-hooks/exhaustive-deps
   const submit = async (fn: () => Promise<unknown>) => { setBusy(true); try { await fn(); onDone(true); } catch (e) { setNote({ kind: 'error', text: describeError(e, '保存できませんでした') }); setBusy(false); } };
   const lives = v.lives.filter((l) => l.kind === kind);
+  const incentive = (a['incentive'] ?? null) as BkAssetIncentive | null;
+  const laws = (Object.keys(BK_INCENTIVE_LABELS) as (keyof typeof BK_INCENTIVE_LABELS)[]).filter((k) => BK_INCENTIVE_KINDS[k.split(':')[0] as BkAssetIncentive['law']].includes(kind));
   return (
     <form className="card exp-form" onSubmit={(e) => { e.preventDefault(); void submit(() => api.accounting.saveAsset(a)); }}>
       <div className="exp-grid">
         <label>名前<input autoFocus value={a.name} maxLength={80} onChange={(e) => set({ name: e.target.value })} /></label>
-        <label>種類<select value={kind} onChange={(e) => set({ kind: e.target.value, lifeCode: '', legalYears: null })}>{(Object.entries(BK_ASSET_KIND_LABELS) as [BkAssetKind, string][]).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
+        <label>種類<select value={kind} onChange={(e) => set({ kind: e.target.value, lifeCode: '', legalYears: null, incentive: null })}>{(Object.entries(BK_ASSET_KIND_LABELS) as [BkAssetKind, string][]).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
         {kind !== 'land' && <label className="exp-wide">何に当たるか<select value={s('lifeCode')} onChange={(e) => set({ lifeCode: e.target.value, legalYears: lives.find((l) => l.code === e.target.value)?.years ?? null })}><option value="">一覧に無い（年数を入れる）</option>{lives.map((l) => <option key={l.code} value={l.code}>{l.label}（{l.years} 年）</option>)}</select></label>}
         {kind !== 'land' && !a['lifeCode'] && <label>耐用年数<input inputMode="numeric" value={s('legalYears')} onChange={(e) => set({ legalYears: toYen(e.target.value) })} /></label>}
         <label>買った日<input type="date" value={s('acquiredOn')} onChange={(e) => set({ acquiredOn: e.target.value })} /></label>
@@ -209,7 +211,8 @@ function AssetForm({ v, accounts, start, onDone, sole }: { v: BkClosingView; acc
         {sole && kind !== 'land' && <label>事業に使う割合（%）<input inputMode="numeric" value={a['businessPct'] === null || a['businessPct'] === undefined ? '' : String(a['businessPct'])} placeholder="100" onChange={(e) => set({ businessPct: e.target.value.trim() === '' ? null : toYen(e.target.value) })} /></label>}
         {used && <label>買ったときまでにたっていた月の数<input inputMode="numeric" value={s('usedMonths')} onChange={(e) => set({ usedMonths: toYen(e.target.value) ?? 0 })} /></label>}
       </div>
-      {kind !== 'land' && kind !== 'software' && <label className="exp-check"><input type="checkbox" checked={used} onChange={(e) => set({ usedMonths: e.target.checked ? 12 : null })} />中古で買った</label>}
+      {kind !== 'land' && kind !== 'software' && <label className="exp-check"><input type="checkbox" checked={used} onChange={(e) => set({ usedMonths: e.target.checked ? 12 : null, ...(e.target.checked ? { incentive: null } : {}) })} />中古で買った</label>}
+      {!sole && !used && (incentive || (!carried && laws.length > 0 && (kind === 'vehicle' || Number(a['cost'] ?? 0) >= 300_000))) && <Incentive value={incentive} laws={laws} onChange={(x) => set({ incentive: x })} />}
       {options.length > 0 && (
         <fieldset className="bk-options"><legend>{sole ? 'この年に費用にする額' : 'この年度に費用にする額'}</legend>
           {options.map((x) => <label key={x.method} className="exp-check"><input type="radio" name="method" checked={a['method'] === x.method} onChange={() => set({ method: x.method })} /><span><b>{yen(x.thisYear)}</b>　{x.label}<span className="muted small">　{x.note}</span></span></label>)}
@@ -235,6 +238,27 @@ function AssetForm({ v, accounts, start, onDone, sole }: { v: BkClosingView; acc
         {!!a['id'] && <button type="button" className="link small" disabled={busy} onClick={() => void submit(() => api.accounting.removeAsset(String(a['id'])))}>台帳から外す</button>}
       </div>
     </form>
+  );
+}
+
+/** 設備の特例（第58.31.19節）を選ぶ欄。選んだものに要る答えだけを出す。 */
+function Incentive({ value, laws, onChange }: { value: BkAssetIncentive | null; laws: (keyof typeof BK_INCENTIVE_LABELS)[]; onChange: (v: BkAssetIncentive | null) => void }) {
+  const blank = { plan: null, use: '', certifiedOn: null, confirmedOn: null, number: '', checked: false };
+  const put = (p: Partial<BkAssetIncentive>) => onChange({ ...value!, ...p });
+  const plan = value?.law === 'strengthen' ? value.plan : null;
+  return (
+    <>
+      <div className="exp-grid">
+        <label className="exp-wide">設備の特例<select value={value ? `${value.law}:${value.way}` : ''} onChange={(e) => { const [law, way] = e.target.value.split(':') as [BkAssetIncentive['law'], BkAssetIncentive['way']]; onChange(e.target.value ? { ...blank, ...(value?.law === law ? value : { use: value?.use ?? '' }), law, way } : null); }}>
+          <option value="">使わない</option>{laws.map((k) => <option key={k} value={k}>{BK_INCENTIVE_LABELS[k]}</option>)}
+        </select></label>
+        {value && <label>何に使う設備か<input value={value.use} maxLength={30} placeholder="例: 食料品製造用設備" onChange={(e) => put({ use: e.target.value })} /></label>}
+        {value?.law === 'strengthen' && <label className="exp-wide">設備の区分<select value={value.plan ?? ''} onChange={(e) => put({ plan: (e.target.value || null) as BkAssetIncentive['plan'] })}><option value="">選んでください</option>{Object.entries(BK_INCENTIVE_PLANS).map(([k, label]) => <option key={k} value={k}>{label}</option>)}</select></label>}
+        {value?.law === 'strengthen' && <label>経営力向上計画の認定の日<input type="date" value={value.certifiedOn ?? ''} onChange={(e) => put({ certifiedOn: e.target.value || null })} /></label>}
+        {plan && plan !== 'productivity' && <><label>経済産業大臣の確認の日<input type="date" value={value!.confirmedOn ?? ''} onChange={(e) => put({ confirmedOn: e.target.value || null })} /></label><label>確認書の番号<input value={value!.number} maxLength={30} onChange={(e) => put({ number: e.target.value })} /></label></>}
+      </div>
+      {value && <label className="exp-check"><input type="checkbox" checked={value.checked} onChange={(e) => put({ checked: e.target.checked })} /><span>{value.law === 'invest' ? '対象の業種で、自分の会社の仕事に使う。貸し出していない。補助金で取得価額を減らしていない。工具は測定か検査に使うもの、車は 3.5 トン以上の貨物車で、対象から外れる会社でもない' : '認定を受けた計画に載せた設備を、対象の業種で、自分の会社の仕事に使う。貸し出していない。補助金で取得価額を減らしていない。対象から外れる年度でもない'}</span></label>}
+    </>
   );
 }
 

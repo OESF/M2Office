@@ -272,10 +272,12 @@ iPhone で撮った名刺の写真を渡すと、読み取って Excel に追記
 |---|---|---|
 | 国税庁 No.5927-2 中小企業者等の賃上げの税額控除 | 割合と率・20% の上限・5 年の繰り越し・設立した年度 | https://www.nta.go.jp/taxes/shiraberu/taxanswer/hojin/5927-2.htm |
 | 国税庁 令和 8 年度 法人税関係法令の改正の概要（賃上げ） | 教育訓練費の上乗せの廃止。ほかは続くこと | https://www.nta.go.jp/publication/pamph/hojin/kaisei_gaiyo2026/pdf/F.pdf |
-| 租税特別措置法（e-Gov） | 42 条の 12 の 5（賃上げの控除の率・上限・使えない年度） | https://laws.e-gov.go.jp/law/332AC0000000026 |
+| 租税特別措置法（e-Gov） | 42 条の 6（中小企業投資促進税制）・42 条の 12 の 4（経営強化税制）・42 条の 12 の 5（賃上げの控除の率・上限・使えない年度）・66 条の 12（繰戻しの期間） | https://laws.e-gov.go.jp/law/332AC0000000026 |
 | 国税庁 No.5433 中小企業投資促進税制 | 設備ごとの額・率・期限・使えない業種 | https://www.nta.go.jp/taxes/shiraberu/taxanswer/hojin/5433.htm |
 | 国税庁 No.5434 中小企業経営強化税制 | 設備ごとの額・率・要る認定・期限 | https://www.nta.go.jp/taxes/shiraberu/taxanswer/hojin/5434.htm |
 | 国税庁 No.5763 欠損金の繰戻しによる還付 | 条件と期限 | https://www.nta.go.jp/taxes/shiraberu/taxanswer/hojin/5763.htm |
+| 国税庁 欠損金の繰戻しによる還付の請求 | 還付請求書の様式と記載要領・対象になる年度・出す期限 | https://www.nta.go.jp/taxes/tetsuzuki/shinsei/annai/hojin/annai/1554_14.htm |
+| 国税庁 特別償却の付表の記載の仕方（令和 8 年） | 付表に書く条文・率・区分・認定と確認の日・参考の欄 | https://www.nta.go.jp/taxes/tetsuzuki/shinsei/annai/hojin/shinkoku/itiran2026/pdf/toku_ichiran.pdf |
 | 法人税法（e-Gov） | 80 条（繰戻しの還付の計算） | https://laws.e-gov.go.jp/law/340AC0000000034 |
 | 国税庁 No.5762 欠損金の繰越控除 | 10 年の繰り越し | https://www.nta.go.jp/taxes/shiraberu/taxanswer/hojin/5762.htm |
 | 国税庁 No.5350 使用人賞与の損金算入時期 | 未払の賞与の 3 つの条件 | https://www.nta.go.jp/taxes/shiraberu/taxanswer/hojin/5350.htm |
@@ -284,7 +286,7 @@ iPhone で撮った名刺の写真を渡すと、読み取って Excel に追記
 | 国税庁 No.6502 高額特定資産を取得した場合等 | 簡易課税を届け出られない期間 | https://www.nta.go.jp/taxes/shiraberu/taxanswer/shohi/6502.htm |
 | 中小機構 経営セーフティ共済（掛金・解約・加入資格） | 掛金の額と上限・前払い・解約手当金の率・要る明細書 | https://kyosai-web.smrj.go.jp/customer/tkyosai/installment/ |
 | 中小機構 税制の特例の変更のお知らせ（2024-08-23） | 解約して 2 年たたない再加入の掛金は、費用にならないこと | https://www.smrj.go.jp/kyosai/tkyosai/news/2024/aihbak0000001tdr.html |
-| 国税庁 法人税の申告書の様式と記載要領（令和 8 年） | 別表六(六)・六(二十四)・十(八) の欄と計算の順 | https://www.nta.go.jp/taxes/tetsuzuki/shinsei/annai/hojin/shinkoku/itiran2026/01.htm |
+| 国税庁 法人税の申告書の様式と記載要領（令和 8 年） | 別表六(六)・六(十五)・六(二十三)・六(二十四)・十(八)・十六 の欄と計算の順 | https://www.nta.go.jp/taxes/tetsuzuki/shinsei/annai/hojin/shinkoku/itiran2026/01.htm |
 | 地方法人税法（e-Gov） | 6 条（控除の後の法人税額がもとになること）・23 条（繰戻しで一緒に戻ること） | https://laws.e-gov.go.jp/law/426AC0000000011 |
 | 防衛力強化のための財源の確保に関する特別措置法（e-Gov） | 10 条（もとになる法人税額）・33 条（繰戻しの還付） | https://laws.e-gov.go.jp/law/505AC0000000069 |
 | 地方税法（e-Gov）附則 8 条 | 中小企業の税額控除が、法人税割にも及ぶこと | https://laws.e-gov.go.jp/law/325AC0000000226 |

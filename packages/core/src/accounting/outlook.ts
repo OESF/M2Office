@@ -10,6 +10,8 @@ import { bkIs, bkIsBalance, bkIsDebit, bkNamed, bkShiftMonth, taxRateOn, type Bk
 import { bookLines, isExcluded, monthsBetween, resultByAccount, trialBalance } from './calc.js';
 import type { ClosingBuilt } from './closing-service.js';
 import { isBonusAccount, isCostAccount, isDepreciation, isResultAccount, isVariableAccount, shapeMonths } from './month-shape.js';
+import { equipmentCredit } from './equipment.js';
+import { EQUIPMENT } from './law/measures.js';
 import { entertainmentOver, estimateTax, officerExcess } from './tax-estimate.js';
 import { isWage, usableWages, wageCredit, wageInput, type WageInput } from './wage-credit.js';
 
@@ -204,7 +206,7 @@ export function project(b: ClosingBuilt, closedTo: string, plans: BkPlan[], cash
     const input = wageInput({ ...told, use: s.wageCredit, ...(told.now.total !== null ? { now: { ...told.now, total: told.now.total + s.wages - wages } } : {}) }, { ...b.wages, now: s.wages }, { from: estimate.startDay, to: endDay, months: b.months, founded });
     const useWages = input.use || usableWages(input.carried, input.from).length > 0;
     let gross = 0;
-    const credit = (corporate: number) => { gross = corporate; return (useWages ? wageCredit(input, corporate).total : 0) + Math.min(s.equipment, Math.floor((corporate * 20) / 100)); };
+    const credit = (corporate: number) => { gross = corporate; return (useWages ? wageCredit(input, corporate).total : 0) + Math.min(s.equipment + (b.equipment ? equipmentCredit(b.equipment, corporate).total : 0), Math.floor((corporate * EQUIPMENT.cap) / 100)); };
     const more = { ...(estimate.more ?? { adjustments: [], donationOver: () => 0, withheldTax: 0, carriedLoss: null, businessTaxPaid: null, tokyo: false }), credit };
     const tax = estimateTax({ ...estimate, pretax, officerExcess: excess, entertainmentOver: entOver, more });
     const total = tax.stop ? null : tax.total;

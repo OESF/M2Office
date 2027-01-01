@@ -19,6 +19,7 @@ import { askAssetKind } from './ai.js';
 import { SPECIAL_YEAR_LIMIT, assetOptions, assetProblem, assetYear, statutoryMethod, usedLife } from './assets.js';
 import { accountOf, bookLines, isExcluded, trialBalance, type Books } from './calc.js';
 import { CLOSING_ACCOUNTS, accrualDrafts, assetDrafts, badDebtDrafts, consumptionDrafts, corporateDrafts, costOf, inventoryDrafts, prepaidDrafts } from './closing.js';
+import { equipmentInput, incentiveAssets, incentiveStop, readIncentive, type EquipmentInput } from './equipment.js';
 import { USEFUL_LIVES } from './law/useful-life.js';
 import { consumptionFromBooks, consumptionResult } from './returns/books.js';
 import { corpAnswers, donationsOf, estimateMore, wagesOf, type CorpAnswered } from './returns/corporate-books.js';
@@ -125,7 +126,7 @@ export interface CorporateLedger {
 }
 
 /** 作った決算の中身（画面に出すものと、入れる仕訳の案）。 */
-export interface ClosingBuilt { view: BkClosingView; drafts: Map<BkClosingKind, Draft[]>; posted: BkEntry[]; books: ClosingBooks; /** 年度の仕訳（始めの残高を除く） */ entries: BkEntry[]; /** 年度の月の数 */ months: number; /** 帳簿の合計（決算書を作るもと）と、年度の中で帳簿のある始めの月 */ ledger: Books; began: string; /** 法人税などの科目の動き */ corporate: CorporateLedger; /** 「申告」の法人税の答え */ answered: CorpAnswered; /** 従業員の給料と賞与（この年度と前の年度） */ wages: WageBooks; /** 税額の見込みの材料 */ estimate: EstimateInput }
+export interface ClosingBuilt { view: BkClosingView; drafts: Map<BkClosingKind, Draft[]>; posted: BkEntry[]; books: ClosingBooks; /** 年度の仕訳（始めの残高を除く） */ entries: BkEntry[]; /** 年度の月の数 */ months: number; /** 帳簿の合計（決算書を作るもと）と、年度の中で帳簿のある始めの月 */ ledger: Books; began: string; /** 法人税などの科目の動き */ corporate: CorporateLedger; /** 「申告」の法人税の答え */ answered: CorpAnswered; /** 従業員の給料と賞与（この年度と前の年度） */ wages: WageBooks; /** 設備の税額控除の材料。無ければ `null` */ equipment: EquipmentInput | null; /** 税額の見込みの材料 */ estimate: EstimateInput }
 
 /**
  * 決算の処理。
@@ -218,6 +219,11 @@ export class AccountingClosing {
     const made = assetDrafts(to, assets.map((a) => ({ a, y: a.year })), byId, s, c.table, sole && draw && loan ? { draw, loan } : null);
     drafts.set('assets', made.drafts);
     if (bad || made.stop) stops.set('assets', bad ? `「${bad[0]}」: ${bad[1]}` : made.stop);
+    // 設備の特例（第58.31.19節）。資本金を入れる前は、3,000 万円以下とみなして見る
+    const favored = sole ? [] : incentiveAssets(assets, `${from}-01`, bkMonthEnd(to));
+    const soon = favored.find((a) => a.disposal && a.disposal.on <= bkMonthEnd(to));
+    const noGo = soon ? `「${soon.name}」は、使い始めた年度のうちに手放しています。この形の設備の特例には、まだ対応していません。台帳で特例を外してください` : bad ? '' : incentiveStop(favored, answers.capital ?? 0);
+    if (noGo) stops.set('assets', noGo);
     const taken = new Set([...registered.map((a) => a.entryId).filter((x): x is string => !!x), ...answers.notAssets]);
     const candidates = inYear.filter((e) => !taken.has(e.id) && e.source !== 'closing').flatMap((e) => e.lines.filter((l) => {
       const a = accountById.get(l.accountId);
@@ -332,7 +338,8 @@ export class AccountingClosing {
     const wages: WageBooks = { now: payOf(began, to), before: prevMonths > 0 ? payOf(c.start > prevFrom ? c.start : prevFrom, prevTo) : 0, beforeMonths: prevMonths };
     const startDay = `${months < 12 ? c.start : from}-01`;
     // 「申告」に答えがあれば、申告書と同じ所得で見込む
-    const more = corp.saved || corp.carried || corp.answers.wages.use ? estimateMore(corp.answers, corporate, startDay, months, ['capital', 'capital-surplus'].reduce((n, id) => n + closingOf(std(id)), 0), wagesOf(corp.answers, { wages, months }, partial && answers.founded ? corp.answers.foundedOn ?? startDay : startDay, to, partial && answers.founded)) : undefined;
+    const equipment = sole || noGo || bad ? null : equipmentInput(assets, corp.answers.equipment, answers.capital ?? 0, `${from}-01`, bkMonthEnd(to));
+    const more = corp.saved || corp.carried || corp.answers.wages.use || equipment ? estimateMore(corp.answers, corporate, startDay, months, ['capital', 'capital-surplus'].reduce((n, id) => n + closingOf(std(id)), 0), wagesOf(corp.answers, { wages, months }, partial && answers.founded ? corp.answers.foundedOn ?? startDay : startDay, to, partial && answers.founded), equipment) : undefined;
     const estimate: EstimateInput = { startDay, months, pretax, officerExcess: answers.officerExcess ?? officer.excess, entertainmentOver: entertainment.over, answers, ...(more ? { more } : {}) };
     const tax = estimateTax(estimate);
     if (mid && !tax.stop) tax.stop = mid;
@@ -359,7 +366,7 @@ export class AccountingClosing {
       from, to, years: y.all, locked, partial, why: locked ? 'この年度は閉じてあります' : to >= c.open ? `${monthText(c.open)}から ${monthText(to)}までを締めると、決算の仕訳を入れられます` : '', steps, answers, assets, assetGaps, candidates,
       specialLeft: Math.max(0, specialCap - specialUsed), inventory: { before, stock }, accrualRows, prepaidRows, receivables, officer, entertainment, consumption: { received, paid, due }, tax, lives: USEFUL_LIVES, chosen: planned?.answers.chosen ?? [],
     };
-    return { view, drafts, posted, books: c, entries: inYear, months, ledger: books, began, corporate, answered: corp, wages, estimate };
+    return { view, drafts, posted, books: c, entries: inYear, months, ledger: books, began, corporate, answered: corp, wages, equipment, estimate };
   }
 
   /** 決算の画面に出すもの（経理の担当だけ）。 */
@@ -459,12 +466,13 @@ export class AccountingClosing {
     const d = obj(i['disposal']);
     const disposal: BkAsset['disposal'] = i['disposal'] === undefined ? cur?.disposal ?? null
       : isDay(d['on']) && d['on'] >= acquiredOn ? { on: d['on'], kind: d['kind'] === 'sale' ? 'sale' : 'scrap', amount: d['kind'] === 'sale' ? yenOf(d['amount']) ?? 0 : 0, accountId: c.accounts.find((a) => a.id === d['accountId'])?.id ?? null } : null;
+    const incentive = c.form === 'sole' ? null : i['incentive'] === undefined ? cur?.incentive ?? null : readIncentive(i['incentive']);
     const at = this.deps.now().toISOString();
     const asset: BkAsset = {
       id: cur?.id ?? randomUUID(), name, kind, accountId, entryId: cur ? cur.entryId : str(i['entryId'], 80) || null, bookedAccountId: cur ? cur.bookedAccountId : null, acquiredOn, serviceOn: isDay(i['serviceOn']) ? i['serviceOn'] : cur?.serviceOn ?? acquiredOn,
       cost, method, legalYears: need ? legalYears : null, lifeYears: need && legalYears ? (usedMonths ? usedLife(legalYears, usedMonths) : legalYears) : null, lifeCode: need && life ? code : '', usedMonths: need ? usedMonths : null,
       openingMonth, openingBook, manual: method === 'manual' ? manual : {}, disposal, note: i['note'] === undefined ? cur?.note ?? '' : str(i['note'], 300),
-      businessPct: c.form === 'sole' && pct !== null && pct < 100 ? pct : null, createdAt: cur?.createdAt ?? at, updatedAt: at,
+      businessPct: c.form === 'sole' && pct !== null && pct < 100 ? pct : null, incentive, createdAt: cur?.createdAt ?? at, updatedAt: at,
     };
     return { asset };
   }
@@ -501,7 +509,7 @@ export class AccountingClosing {
     const lockedTo = c.periods.filter((p) => p.status === 'locked').at(-1)?.month ?? '';
     const since = (a: BkAsset) => a.openingMonth ?? a.acquiredOn.slice(0, 7);
     if (cur && since(cur) <= lockedTo) {
-      const fixed = (a: BkAsset) => JSON.stringify([a.kind, a.acquiredOn, a.serviceOn, a.cost, a.method, a.lifeYears, a.openingMonth, a.openingBook, a.accountId, Object.entries(a.manual).filter(([k]) => k <= lockedTo)]);
+      const fixed = (a: BkAsset) => JSON.stringify([a.kind, a.acquiredOn, a.serviceOn, a.cost, a.method, a.lifeYears, a.openingMonth, a.openingBook, a.accountId, a.incentive ? `${a.incentive.law}:${a.incentive.way}` : null, Object.entries(a.manual).filter(([k]) => k <= lockedTo)]);
       if (fixed(cur) !== fixed(asset) || (cur.disposal && cur.disposal.on.slice(0, 7) <= lockedTo && JSON.stringify(cur.disposal) !== JSON.stringify(asset.disposal))) return { error: '閉じた年度で償却した資産は、手放した日・名前・覚えだけを直せます' };
     } else if (since(asset) <= lockedTo) return { error: `閉じた年度（${monthText(lockedTo)}まで）より前に買った資産は、次の年度の始めの帳簿の価額で引き継いでください` };
     if (asset.disposal && asset.disposal.on.slice(0, 7) <= lockedTo && !(cur?.disposal)) return { error: '手放した日は、閉じた年度より後にしてください' };

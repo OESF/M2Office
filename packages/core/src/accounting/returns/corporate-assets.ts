@@ -6,7 +6,9 @@
 
 import { bkFiscalYear, bkShiftMonth, BK_DEP_LABELS, type BkAsset, type BkAssetKind, type BkAssetYear, type BkReturnSheet } from '@m2office/shared';
 import { assetRevised, assetYear, SPECIAL_YEAR_LIMIT } from '../assets.js';
+import { incentiveAssets, specialDepreciation } from '../equipment.js';
 import { DEPRECIATION_RATES } from '../law/depreciation-rates.js';
+import { specialLine, type SpecialLine } from './corporate-equipment.js';
 
 /** 別表十六(一)・(二)の 1 列。欄の番号は様式と同じ。 */
 export interface AssetLine {
@@ -34,6 +36,8 @@ export interface AssetLine {
   /** 償却限度額と、償却の不足 */
   limit: number;
   short: number;
+  /** 特別償却（第58.31.19節）。使わなければ `null` */
+  special: SpecialLine | null;
 }
 
 /** 別表十六(八)の 1 列（使い始めた年度ごと）。 */
@@ -48,12 +52,14 @@ export interface AssetForms {
   small: number;
   smalls: { type: string; name: string; serviceOn: string; cost: number }[];
   pools: PoolLine[];
+  /** 特別償却の付表の列 */
+  specials: SpecialLine[];
   /** 作れないわけ */
   stop: string;
 }
 
 /** 別表に書く資産の種類（耐用年数の表の言い方）。 */
-const TYPE: Record<BkAssetKind, string> = { building: '建物', 'building-fixture': '建物附属設備', structure: '構築物', machinery: '機械及び装置', vehicle: '車両及び運搬具', equipment: '工具器具及び備品', software: 'ソフトウエア', land: '土地' };
+export const ASSET_TYPES: Record<BkAssetKind, string> = { building: '建物', 'building-fixture': '建物附属設備', structure: '構築物', machinery: '機械及び装置', vehicle: '車両及び運搬具', equipment: '工具器具及び備品', software: 'ソフトウエア', land: '土地' };
 
 const SCALE = 100_000;
 const scaled = (r: number) => BigInt(Math.round(r * SCALE));
@@ -70,14 +76,15 @@ const text = (r: number): string => r.toFixed(5).replace(/0{1,2}$/, '');
  */
 export function assetForms(assets: BkAsset[], to: string, startMonth: number, months: number): AssetForms {
   const from = bkShiftMonth(to, 1 - months);
-  const out: AssetForms = { sheets: [], boxes: {}, straight: [], declining: [], small: 0, smalls: [], pools: [], stop: '' };
+  const out: AssetForms = { sheets: [], boxes: {}, straight: [], declining: [], small: 0, smalls: [], pools: [], specials: [], stop: '' };
+  const favored = incentiveAssets(assets, `${from}-01`, `${to}-31`);
   const pools = new Map<string, PoolLine>();
   for (const a of assets) {
     const y: BkAssetYear = assetYear(a, to, startMonth);
     // 年度の中で手放した資産と、償却の終わった資産は書かない
     if (y.removed > 0 || (a.disposal && a.disposal.on.slice(0, 7) <= to && a.method !== 'lump3') || y.amount === 0) continue;
     if (a.method === 'manual') return { ...out, stop: `「${a.name}」の償却の方法が「${BK_DEP_LABELS.manual}」なので、別表十六を作れません` };
-    const head = { type: TYPE[a.kind], name: a.name, serviceOn: a.serviceOn };
+    const head = { type: ASSET_TYPES[a.kind], name: a.name, serviceOn: a.serviceOn };
     if (a.method === 'special') { out.smalls.push({ ...head, cost: a.cost }); continue; }
     if (a.method === 'lump3') {
       const year = bkFiscalYear(a.serviceOn.slice(0, 7), startMonth);
@@ -99,9 +106,12 @@ export function assetForms(assets: BkAsset[], to: string, startMonth: number, mo
     const keep = a.kind === 'software' ? 0 : 1;
     // 形のある資産は 1 円を残すので、限度額も帳簿の額から 1 円を引いた額まで
     const limit = Math.min(revisedCalc ?? calc, y.opening + y.added - keep);
+    const mine = favored.find((x) => x.id === a.id && x.incentive.way === 'special');
+    const special = mine ? specialLine(mine, limit, specialDepreciation(a, limit), favored) : null;
+    if (special) out.specials.push(special);
     const line: AssetLine = {
       ...head, acquiredOn: a.acquiredOn, life: a.lifeYears!, cost: a.cost, book: y.closing, amount: y.amount, rate: text(short), fullRate: text(rate), calc, calcFull: mul(base, rate, y.months, months),
-      guarantee: guarantee ? guarantee.toFixed(5) : '', guaranteed: mul(a.cost, guarantee), revised, revisedRate: revisedRate ? text(revisedShort) : '', revisedCalc, limit, short: limit - y.amount,
+      guarantee: guarantee ? guarantee.toFixed(5) : '', guaranteed: mul(a.cost, guarantee), revised, revisedRate: revisedRate ? text(revisedShort) : '', revisedCalc, limit, short: limit + (special?.limit ?? 0) - y.amount, special,
     };
     if (line.short < 0) return { ...out, stop: `「${a.name}」の償却費が、限度額より多くなっています。決算の「固定資産と減価償却」を確かめてください` };
     out[a.method].push(line);
@@ -113,7 +123,7 @@ export function assetForms(assets: BkAsset[], to: string, startMonth: number, mo
 
   const cols = ['取得価額', '期末の価額', '償却費', '限度額'];
   for (const [id, title, list] of [['16-1', '別表十六(一)　定額法', out.straight], ['16-2', '別表十六(二)　定率法', out.declining]] as const) {
-    if (list.length > 0) out.sheets.push({ id, title, split: false, cols, rows: list.map((x) => ({ no: '', label: x.name, a: null, b: null, c: null, how: `${x.type}・${x.life} 年・償却率 ${x.revised === null ? x.rate : `${x.revisedRate}（改定）`}`, cells: [x.cost, x.book, x.amount, x.limit] })) });
+    if (list.length > 0) out.sheets.push({ id, title, split: false, cols, rows: list.map((x) => ({ no: '', label: x.name, a: null, b: null, c: null, how: `${x.type}・${x.life} 年・償却率 ${x.revised === null ? x.rate : `${x.revisedRate}（改定）`}${x.special ? `・特別償却 ${x.special.limit.toLocaleString('ja-JP')} 円を含む` : ''}`, cells: [x.cost, x.book, x.amount, x.limit + (x.special?.limit ?? 0)] })) });
   }
   if (out.smalls.length > 0) {
     out.boxes['16-7:8'] = out.small;

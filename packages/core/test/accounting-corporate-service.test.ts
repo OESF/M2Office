@@ -4,7 +4,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_CORP_ANSWERS, bkShiftMonth } from '@m2office/shared';
+import { DEFAULT_CORP_ANSWERS, bkShiftMonth, type BkCorpView } from '@m2office/shared';
 import { mergeCorp } from '../src/accounting/returns/corporate-service.js';
 import { etaxName } from '../src/accounting/returns/statements-csv.js';
 import { ANSWERS, FILER, NONE, OPENING, TO, company, ok } from './accounting-company.js';
@@ -161,4 +161,43 @@ test('法人税の申告: 賃上げの控除と共済を入れても、決算と
   ok(await c.service.corporate.file(c.me, TO, '2026-11-25'));
   const next = await c.view('2027-09');
   assert.deepEqual([next.answers.wages.carried, next.answers.wages.before.relatives, next.answers.wages.use], [[{ from: '2025-10-01', to: '2026-09-30', amount: 1_200_000 - v.wages!.cap }], 1_000_000, false]);
+});
+
+test('赤字を前の年度に戻す: 条件がそろうまで止め、還付請求書を申告書と別に作り、次の年度に引き継ぐ', async () => {
+  const c = await company({ sales: 10_000_000 });
+  const r = c.service.corporate;
+  await c.add('2025-11-28', 'corporate-tax-payable', 200_000);
+  ok(await c.service.returns.saveFiler(c.me, FILER));
+  await c.answer({ ...ANSWERS, opening: OPENING, donations: [], carryback: { use: true } });
+  await c.finish();
+  const wait = (v: BkCorpView) => v.todo.filter((x) => x.startsWith('赤字を前の年度に戻す'));
+  let v = await c.view();
+  assert.deepEqual([v.loss, wait(v).length, v.carryback], [2_040_000, 1, null], '売上 1,000 万円 − 仕入 1,200 万円 − 前の年度の事業税 4 万円。前の年度の額が、まだ無い');
+  const before = { from: '2024-10-01', to: '2025-09-30', income: 4_000_000, tax: 590_000, withheld: 10_000, local: 61_700, defense: 0 };
+  v = await c.answer({ carryback: { before: { ...before, from: '2024-09-30' } } });
+  assert.equal(wait(v).length, 2, '1 年より前に始まった年度には戻せない。条件も確かめる');
+  assert.ok('error' in await r.download(c.me, TO, 'refund'), '残りがあるうちは渡さない');
+  await c.answer({ carryback: { before, checked: true } });
+  const s = await c.settle();
+  assert.deepEqual([s.v.carryback!.used, s.v.carryback!.refund, s.v.carryback!.local], [2_040_000, 306_000, 31_518]);
+  assert.ok(s.v.notes.some((n) => n.includes('還付請求書')) && s.v.sheets.some((x) => x.id === 'R') && s.v.total!.sum === 0);
+  const text = async (f: string) => new TextDecoder().decode(ok(await r.download(c.me, TO, f)).bytes);
+  const [form, main] = [await text('refund'), await text('xtx')];
+  for (const x of ['<PHO0092 VR="26.0.0" id="PHO0092">', '<HOZ092 VR="2.0" id="HOZ092-1"', '<JJB00080>2040000</JJB00080><JJB00090>2040000</JJB00090>', '<JJB00150>590000</JJB00150><JJB00170>10000</JJB00170><JJB00210>600000</JJB00210>', '<JJB00240>306000</JJB00240>', '<JJA00180 IDREF="KANPU_KINYUKIKAN"/>']) assert.ok(form.includes(x), x);
+  for (const x of ['<BGB00350><BGB00360>306000</BGB00360></BGB00350>', '<BGC00270>31518</BGC00270>', '<MCB00350>2040000</MCB00350>']) assert.ok(main.includes(x), x);
+  assert.ok(!form.includes('Signature') && !main.includes('HOZ092'));
+  ok(await r.file(c.me, TO, '2026-11-25'));
+  const next = await c.view('2027-09');
+  assert.deepEqual([next.answers.losses, next.answers.opening!.incomeTaxRefund, next.answers.carryback.use], [[{ from: '2025-10-01', to: '2026-09-30', amount: 0, local: 2_040_000, back: 306_000 }], 337_518, false]);
+});
+
+test('赤字を前の年度に戻す: 黒字の年度では使えず、前の年度の申告の控えと、前の版の答えを引き継ぐ', async () => {
+  const c = await company();
+  await c.store.saveReturn('t1', '2025-09', 'corporate', { foundedOn: '2025-02-03', filed: { on: '2025-11-30', boxes: { '1:1': 3_000_000, '1:12': 5_000, '1:13': 445_000, '1:38': 46_300 }, carry: OPENING, losses: [] } } as never, 'acc');
+  await c.store.saveReturn('t1', TO, 'corporate', { specials: ['carryback', 'dividend'] } as never, 'acc');
+  const v = await c.view();
+  assert.deepEqual([v.answers.specials, v.answers.carryback], [['dividend'], { use: true, amount: null, checked: false, before: { from: '2025-02-03', to: '2025-09-30', income: 3_000_000, tax: 445_000, withheld: 5_000, local: 46_300, defense: 0 } }]);
+  const plain = await c.answer({ specials: [] });
+  assert.ok(plain.todo.some((x) => x.includes('この年度は赤字ではありません')) && plain.carryback === null);
+  assert.deepEqual(mergeCorp(DEFAULT_CORP_ANSWERS, { carryback: { use: 1, amount: -3, before: { from: 'x' } }, losses: [{ from: '2025-10-01', to: '2026-09-30', amount: 1, local: 5, back: 'x' }] }).carryback, { use: false, amount: null, before: null, checked: false });
 });
