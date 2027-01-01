@@ -1498,10 +1498,11 @@ export class MemoryInventoryStore implements InventoryStore {
   }
 
   async listMoves(tenantId: string, q: MoveQuery): Promise<InventoryMove[]> {
+    // 同じ時刻に入った記録は、後から入れたものを先に出す（並べ替えは、同じ時刻の順を変えない）
     return this.moves
       .filter((m) => m.tenantId === tenantId && (!q.itemId || m.itemId === q.itemId)
         && (!q.since || m.createdAt >= q.since) && (!q.until || m.createdAt < q.until))
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, q.limit ?? 200).map((m) => this.toView(m));
+      .reverse().sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, q.limit ?? 200).map((m) => this.toView(m));
   }
 
   async isReversed(tenantId: string, moveId: string): Promise<boolean> {

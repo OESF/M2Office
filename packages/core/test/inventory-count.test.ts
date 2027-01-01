@@ -66,6 +66,15 @@ test('棚卸し: 会社で 1 つ。読むたびに足し、数えた時点の帳
   assert.ok('error' in after, '終わった棚卸しには数えない');
 });
 
+test('入出庫の記録: 同じ時刻に入ったものは、後から入れたほうを先に出す', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-10-05T03:00:00Z') });
+  const { service } = setup({ units: true });
+  const paper = await service.createItem('t1', 'u1', { name: '紙', unit: '冊' }, 10);
+  assert.ok('item' in paper);
+  for (const qty of [1, 2, 3]) await service.recordMove('t1', 'u1', { kind: 'out', itemId: paper.item.id, qty });
+  assert.deepEqual((await service.detail('t1', paper.item.id))!.moves.map((m) => m.delta), [-3, -2, -1, 10]);
+});
+
 test('棚卸し: 数え直しは置き換える。対象の場所の外は数えない行に出さない。やめても帳簿は変えない', async () => {
   const { service } = setup({ lots: true });
   const s1 = await service.addLocation('t1', '倉庫', '棚1');
