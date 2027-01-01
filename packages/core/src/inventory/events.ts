@@ -46,11 +46,17 @@ export function eventItem(e: EventRecord, itemId: string): EventItemRecord | und
   return e.items.find((i) => i.itemId === itemId && !i.excluded && i.factor !== null);
 }
 
-/** 倍率の根拠の言い方（「去年の実績」「前回（10/5〜7）の実績」「初めての行事の見立て」「聞いた倍率」）。 */
+/** 発注の数に入れる倍率か。初めての行事で推論が選んだだけの品目（`guess`）は、知らせるだけで数に入れない（Q-781）。 */
+export const isCounted = (i: Pick<EventItemRecord, 'basis'>): boolean => i.basis !== 'guess';
+
+/** 初めての行事で、多く出るかもしれないと知らせるだけの品目の ID。 */
+export const maybeItems = (e: EventRecord): string[] => e.items.filter((i) => !i.excluded && i.factor !== null && !isCounted(i)).map((i) => i.itemId);
+
+/** 倍率の根拠の言い方（「去年の実績」「前回（10/5〜7）の実績」「初めての行事の見立て。発注の数には入れていない」「聞いた倍率」）。 */
 export function basisLabel(e: Pick<EventRecord, 'startDate' | 'sameAs'>, basis: EventItemRecord['basis'], events: EventRecord[]): string {
   if (basis === 'told') return '聞いた倍率';
   const prev = basis === 'past' ? events.find((x) => x.id === e.sameAs) : undefined;
-  if (basis === 'guess') return '初めての行事の見立て';
+  if (basis === 'guess') return '初めての行事の見立て。発注の数には入れていない';
   if (!prev) return '前回の実績';
   const gap = (Date.parse(`${e.startDate}T00:00:00Z`) - Date.parse(`${prev.startDate}T00:00:00Z`)) / 86_400_000;
   return gap >= 300 && gap <= 430 ? '去年の実績' : `前回（${periodLabel(prev.startDate, prev.endDate)}）の実績`;
@@ -75,6 +81,7 @@ function groupBy(itemIds: string[], skipOf: (itemId: string) => Set<string>): { 
 /**
  * 行事と休業の日（過去の使用から外す日）。休業はすべての品目、行事はそれに関わる品目だけ。
  *
+ * 数に入れない見立ての品目は、行事が終わって実際の倍率を出すまで外さない（行事の途中で増えた分を、見込みから落とさないため）。
  * @param from 見る期間の始め（この日から）
  * @param to 見る期間の終わり（この日まで）
  */
@@ -82,7 +89,7 @@ export function skipDaysOf(events: EventRecord[], from: string, to: string): (it
   const near = events.filter((e) => isLive(e) && e.startDate <= to && e.endDate >= from);
   const closed = near.filter((e) => e.kind === 'closure').flatMap(daysOf).filter((d) => d >= from && d <= to);
   const days = near.filter((e) => e.kind === 'event').map((e) => ({ e, days: daysOf(e).filter((d) => d >= from && d <= to) }));
-  return (itemId) => new Set([...closed, ...days.filter(({ e }) => eventItem(e, itemId)).flatMap((x) => x.days)]);
+  return (itemId) => new Set([...closed, ...days.filter(({ e }) => { const i = eventItem(e, itemId); return i && (isCounted(i) || e.measuredAt !== null); }).flatMap((x) => x.days)]);
 }
 
 /** ふだんの速さを出すための日。 */
@@ -199,9 +206,17 @@ export function specialOf(o: EventOutlook, itemId: string): ItemSpecial | undefi
   const times: (number | null)[] = Array.from({ length: HORIZON_DAYS }, () => null);
   const marks: EventMark[] = [];
   const k = (d: string) => Math.round((Date.parse(`${d}T00:00:00Z`) - Date.parse(`${o.today}T00:00:00Z`)) / 86_400_000) - 1;
-  for (const e of usable ? ahead.filter((x) => x.kind === 'event') : []) {
+  for (const e of ahead.filter((x) => x.kind === 'event')) {
     const item = eventItem(e, itemId);
     if (!item) continue;
+    if (!isCounted(item)) {
+      marks.push({
+        id: e.id, name: e.name, startDate: e.startDate, endDate: e.endDate, factor: 1, from: k(e.startDate), to: k(e.endDate), hint: true,
+        text: `${e.name}（${periodLabel(e.startDate, e.endDate)}）で多く出るかもしれない（初めての行事なので、この数には入れていない）`,
+      });
+      continue;
+    }
+    if (!usable) continue;
     // 行事が重なる日は、大きいほうの倍率（掛け合わせない）
     for (const d of daysOf(e)) { const i = k(d); if (i >= 0 && i < HORIZON_DAYS) times[i] = Math.max(times[i] ?? 0, item.factor!); }
     marks.push({

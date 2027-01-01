@@ -15,7 +15,7 @@ import { isClosure } from '../announcements/service.js';
 import type { StoredAnnouncement } from '../announcements/store.js';
 import type { InventoryService } from './service.js';
 import type { EventRecord } from './store.js';
-import { addDays, EVENT_KEEP_DAYS, eventItem, isLive, measureEvent } from './events.js';
+import { addDays, EVENT_KEEP_DAYS, eventItem, isCounted, isLive, measureEvent } from './events.js';
 import { canRead, pickEventItems, readEvent, type KnownEvent } from './event-read.js';
 
 /** お知らせから入れる行事を、さかのぼる日数（去年の同じ時期を含む）。 */
@@ -267,7 +267,7 @@ export class InventoryEvents {
    * 行事に関わる品目を、人が言ったとおりに直す。
    *
    * @param input.related 関わるか。`false` なら、次の同じ行事でも入れない
-   * @param input.times 聞いた倍率。言われていなければ `null`（前の記録があれば、それを使う）
+   * @param input.times 聞いた倍率。言われていなければ `null`（前の記録があれば、それを使う。推論の見立ては数に入れないので、無ければ尋ねる）
    */
   async setItem(tenantId: string, userId: string, event: EventRecord, itemId: string, input: { related: boolean; times: number | null }): Promise<{ factor: number | null } | { error: string }> {
     const old = event.items.find((i) => i.itemId === itemId);
@@ -279,7 +279,7 @@ export class InventoryEvents {
       const prev = all.find((x) => x.id === event.sameAs);
       const item = await this.store.getItem(tenantId, itemId);
       const measured = prev && item ? (await measureEvent(this.store, tenantId, prev, all, [item], await this.deps.service.openDayOf(tenantId))).get(itemId) : undefined;
-      factor = measured ?? old?.factor ?? null;
+      factor = measured ?? (old && isCounted(old) ? old.factor : null);
       if (measured !== undefined) basis = 'past';
       if (factor === null) return { error: 'この品目が何倍くらい出そうかが分かりません。「2 倍くらい」のように教えてください' };
     }

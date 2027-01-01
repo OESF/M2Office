@@ -58,6 +58,8 @@ export interface EventMark {
   to: number;
   /** 一言（例: 「創業祭 1/10〜12 は 3.1 倍（去年の実績）」）。 */
   text: string;
+  /** 知らせるだけで、数に入れない行事なら `true`（初めての行事の見立て）。発注の案の理由にだけ書く。 */
+  hint?: boolean;
 }
 
 /** 行事と休業の効き方（第29.25.4節）。効かない品目には渡さず、いままでの計算のままにする。 */
@@ -329,8 +331,8 @@ export function forecastItem(
     forecastNote: factor !== 1 && item.forecast?.note ? item.forecast.note : null,
     weekdayNote: waveNote || null, discontinued: disc,
     ...(onOrder > 0 ? { onOrder, onOrderDue: item.onOrderDue ?? null } : {}),
-    ...(special?.marks.length && dailyUse > 0 ? {
-      events: special.marks.map((m) => {
+    ...(special?.marks.some((m) => !m.hint) && dailyUse > 0 ? {
+      events: special.marks.filter((m) => !m.hint).map((m) => {
         let need = 0;
         for (let k = Math.max(0, m.from); k <= Math.min(m.to, HORIZON_DAYS - 1); k++) need += useOn(k);
         return {

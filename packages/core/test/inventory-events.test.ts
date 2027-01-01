@@ -12,8 +12,8 @@ import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { DEFAULT_TENANT_SETTINGS, DEFAULT_USER_SETTINGS, type InventoryItemView, type InventorySettings, type TenantSettings } from '@m2office/shared';
 import {
-  forecastDemand, forecastItem, InventoryEvents, InventoryService, InventoryWatch, MemoryAnnouncementStore, MemoryInventoryStore, normalWindow, PostgresAnnouncementStore, PostgresInventoryStore,
-  readEvent, specialOf, type AnnouncementStore, type EventRecord, type InventoryStore, type NewAnnouncement, type Repository,
+  forecastDemand, forecastItem, InventoryEvents, InventoryService, InventoryWatch, MemoryAnnouncementStore, MemoryInventoryStore, normalWindow, pickEventItems, PostgresAnnouncementStore, PostgresInventoryStore,
+  readEvent, skipDaysOf, specialOf, type AnnouncementStore, type EventRecord, type InventoryStore, type NewAnnouncement, type Repository,
 } from '../src/index.js';
 import type { LlmProvider } from '../src/llm/provider.js';
 import { weekdayWeights } from '../src/inventory/forecast.js';
@@ -26,6 +26,12 @@ const TODAY = '2027-01-10';
 const NOW = new Date(`${TODAY}T09:00:00+09:00`);
 const day = (n: number, from = TODAY) => new Date(Date.parse(`${from}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 
+/** 選んだ品目だけの答えを、全部の品目への答えにする（選ばなかった品目は「関わらない」）。 */
+const everyItem = (rows: { no: number; name: string; past?: number }[], pick: (items: { no: number; name: string; past?: number }[]) => object) => {
+  const chosen = (pick(rows) as { items?: { no: number; times: number }[] }).items ?? [];
+  return { change: '', items: rows.map(({ no }) => { const c = chosen.find((x) => x.no === no); return { no, use: '', more: !!c, times: c?.times ?? 1 }; }) };
+};
+
 /** 問いの種類ごとに、決めた答えを返す推論。渡された文も残す。 */
 function fakeLlm(read: (notice: { title: string; body: string }, prompt: string) => object, pick: (items: { no: number; name: string; past?: number }[]) => object) {
   const prompts: string[] = [];
@@ -35,7 +41,7 @@ function fakeLlm(read: (notice: { title: string; body: string }, prompt: string)
       const text = r.messages[0]!.content;
       prompts.push(text);
       const line = (head: string) => JSON.parse(text.split('\n').find((l) => l.startsWith(head))!.slice(head.length));
-      return { text: JSON.stringify(text.includes('お知らせを 1 つ読み') ? read(line('お知らせ: '), text) : pick(line('品目: '))), tokensUsed: 1 };
+      return { text: JSON.stringify(text.includes('お知らせを 1 つ読み') ? read(line('お知らせ: '), text) : everyItem(line('品目: '), pick)), tokensUsed: 1 };
     },
   } as unknown as LlmProvider;
   return { llm, prompts };
@@ -88,7 +94,7 @@ const between = (d: string, a: string, b: string) => d >= a && d <= b;
 async function walk(store: InventoryStore, T: string, announcements: AnnouncementStore) {
   const { llm, prompts } = fakeLlm(
     (n, prompt) => (n.title.includes('求人') ? { ...EVENT, kind: 'none' } : { ...EVENT, name: '創業祭', past: prompt.includes('"P1"') ? 'P1' : '' }),
-    (items) => ({ all: null, categories: [], items: items.filter((i) => i.name !== '石けん').map((i) => ({ no: i.no, times: 2 })) }),
+    (items) => ({ items: items.filter((i) => i.name !== '石けん').map((i) => ({ no: i.no, times: 2 })) }),
   );
   const s = setup(store, T, announcements, llm);
   const [cake, wrap, soap] = [await s.item('焼き菓子', 10_000), await s.item('包装紙', 10_000), await s.item('石けん', 10_000)];
@@ -231,7 +237,7 @@ test('先の休業の日は使う量を 0 と数え、その後ろへずらす',
 const ITEM = { id: 'i1', name: '焼き菓子', unit: '個', packUnit: '', packSize: null, status: 'active', low: false, lowThreshold: null, leadDays: null, supplierId: null, reserved: 0, forecast: null } as unknown as InventoryItemView;
 const event = (from: number, to: number, factor: number, over: Partial<EventRecord> = {}): EventRecord => ({
   id: `e${from}-${to}-${factor}`, name: '創業祭', detail: '', startDate: day(from), endDate: day(to), kind: 'event', status: 'active', statusBy: null, source: 'secretary', announcementId: null, sameAs: null,
-  judgedAt: 'x', judgeTries: 0, triedAt: null, measuredAt: null, createdBy: 'u1', createdAt: 'x', items: [{ itemId: 'i1', factor, basis: 'guess', excluded: false, actual: null }], ...over,
+  judgedAt: 'x', judgeTries: 0, triedAt: null, measuredAt: null, createdBy: 'u1', createdAt: 'x', items: [{ itemId: 'i1', factor, basis: 'told', excluded: false, actual: null }], ...over,
 });
 const cast = (available: number, events: EventRecord[], item: Partial<InventoryItemView> = {}) => forecastItem(
   { ...ITEM, available, onHand: available, ...item }, 280, [], null, SETTINGS, TODAY, undefined, specialOf({ events, today: TODAY, isOpen: () => true, normal: new Map() }, 'i1'),
@@ -244,7 +250,7 @@ test('行事の終わりまでに足りなくなるなら、始まりの「入�
   assert.deepEqual([row.runningOut, row.low, row.eventShort, row.events![0]!.short], [false, false, '創業祭（1/22〜24）', 10]);
   // 目標は、届いてから 2 週間（21 日）使う分と、行事で増える 60 個
   assert.equal(row.proposal!.qty, 210 + 60 - 190);
-  assert.match(row.proposal!.reason, /創業祭の終わりまでに足りなくなる見込み。創業祭 1\/22〜24 は 3 倍（初めての行事の見立て）/);
+  assert.match(row.proposal!.reason, /創業祭の終わりまでに足りなくなる見込み。創業祭 1\/22〜24 は 3 倍（聞いた倍率）/);
   assert.equal(cast(200, e).eventShort, undefined, 'ちょうど足りる');
   assert.equal(cast(190, [event(15, 17, 3)]).eventShort, undefined, 'まだ早い');
   assert.equal(cast(190, [event(14, 16, 3)]).eventShort, '創業祭（1/24〜26）');
@@ -254,6 +260,19 @@ test('行事の終わりまでに足りなくなるなら、始まりの「入�
   // 重なる行事は大きいほう。かけ合わせない
   assert.equal(cast(1000, [event(12, 14, 3), event(13, 13, 2)]).events!.length, 2);
   assert.equal(cast(199, [event(12, 14, 3), event(13, 13, 2)]).events![0]!.short, 1);
+});
+
+test('初めての行事の見立ては、数を 1 つも変えずに、発注の案の理由に書く', () => {
+  const guess = (e: EventRecord): EventRecord => ({ ...e, items: e.items.map((i) => ({ ...i, basis: 'guess' as const })) });
+  for (const available of [0, 60, 75, 190, 1000]) {
+    const plain = cast(available, []);
+    const row = cast(available, [guess(event(3, 5, 3))]);
+    assert.deepEqual({ ...row, proposal: row.proposal && { ...row.proposal, reason: '' } }, { ...plain, proposal: plain.proposal && { ...plain.proposal, reason: '' } }, `${available} 個`);
+    if (row.proposal) assert.equal(row.proposal.reason, `${plain.proposal!.reason}。創業祭（1/13〜15）で多く出るかもしれない（初めての行事なので、この数には入れていない）`);
+  }
+  // 行事の途中は、増えた分をふだんの使用に含める。終わって実際の倍率を出したら外す
+  const now = guess(event(-3, 3, 3));
+  assert.deepEqual([skipDaysOf([now], day(-28), TODAY)('i1').size, skipDaysOf([{ ...now, measuredAt: 'x' }], day(-28), TODAY)('i1').size], [0, 4]);
 });
 
 test('「あと何日」は、先の日を 1 日ずつ数えた答えと同じ', () => {
@@ -291,6 +310,28 @@ test('読んだ答えは、渡したものと照らしてから使う', async ()
   assert.equal(await read({ kind: 'ignore' }), null, '決めた種類のほかは読めなかったとみなす');
 });
 
+test('品目は全部に答えさせ、答えの無い品目だけを聞き直す。そろわなければ、読めなかったとみなす', async () => {
+  const items = ['半袖', '短パン', '電球'].map((name, i) => ({ id: 'abc'[i]!, name, category: '', kind: 'sale' as const }));
+  const text = { name: '夏のセール', detail: '', startDate: '2027-07-01', endDate: '2027-07-03' };
+  const run = async (list: typeof items, ...answers: object[]) => {
+    const asked: number[][] = [];
+    const llm = { name: 'fake', complete: async (r: { messages: { content: string }[] }) => {
+      asked.push((JSON.parse(r.messages[0]!.content.split('\n').find((l) => l.startsWith('品目: '))!.slice(4)) as { no: number }[]).map((x) => x.no));
+      return { text: JSON.stringify(answers[Math.min(asked.length, answers.length) - 1]), tokensUsed: 1 };
+    } } as unknown as LlmProvider;
+    const got = await pickEventItems(llm, text, list, new Map(), TODAY);
+    return { got: got && [...got], asked };
+  };
+  const row = (no: number, more: boolean, times: unknown) => ({ no, use: '', more, times });
+  assert.deepEqual(await run(items, { items: [row(1, true, 2), row(2, true, '9'), row(3, false, 3)] }), { got: [['a', 2], ['b', 3]], asked: [[1, 2, 3]] });
+  assert.deepEqual(await run(items, { items: [row(2, false, 1), row(3, false, 1)] }, { items: [row(1, true, 2)] }), { got: [['a', 2]], asked: [[1, 2, 3], [1]] });
+  assert.equal((await run(items, { items: [row(2, true, 2)] })).got, null);
+  // 品目が多ければ、分けて聞いて合わせる
+  const many = Array.from({ length: 150 }, (_, i) => ({ id: `m${i}`, name: `品 ${i}`, category: '', kind: 'sale' as const }));
+  const all = await run(many, { items: Array.from({ length: 60 }, (_, i) => row(i + 1, i === 0, 2)) });
+  assert.deepEqual([all.got!.map(([id]) => id).sort(), all.asked.map((x) => x.length).sort()], [['m0', 'm120', 'm60'], [30, 60, 60]]);
+});
+
 test('秘書に話した行事を入れて、直す。推論が使えなければ、あとで選ぶ', async () => {
   const s = setup();
   const id = await s.item('焼き菓子', 20_000);
@@ -308,7 +349,9 @@ test('秘書に話した行事を入れて、直す。推論が使えなけれ�
   s.setLlm(fakeLlm((_, p) => ({ ...EVENT, name: '創業祭', current: p.includes('"N1"') ? 'N1' : '' }), (i) => ({ items: [{ no: i[0]!.no, times: 3 }] })).llm);
   await s.notice({ title: '創業祭のお知らせ', startDate: day(10), endDate: day(12) });
   await s.events.sweep('t1', NOW);
-  assert.equal((await s.row(id)).events!.length, 1);
+  assert.equal((await s.events.list('t1', NOW)).filter((x) => x.kind === 'event').length, 1);
+  assert.equal((await s.row(id)).events, undefined, '初めての行事の見立ては、数に入れない');
+  assert.ok('error' in await s.events.setItem('t1', 'u1', e!, id, { related: true, times: null }), '見立ての数は使わず、何倍くらいかを尋ねる');
   // 倍率・日にち・中止
   assert.deepEqual(await s.events.setItem('t1', 'u1', e!, id, { related: true, times: 4 }), { factor: 4 });
   assert.match((await s.row(id)).events![0]!.text, /創業祭 1\/20〜22 は 4 倍（聞いた倍率）/);
@@ -367,4 +410,28 @@ test('見張りの知らせに、行事の分が足りないことを書く', as
   const repo = { ...s.repo, listUsers: async () => [{ id: 'u1', tenantId: 't1', email: 'a@x.example', displayName: '担当', roles: ['admin'], status: 'active' }], getUserSettings: async () => structuredClone(DEFAULT_USER_SETTINGS), listNotifications: async () => sent, createNotification: async (n: { body: string; title: string }) => { sent.push(n); } } as unknown as Repository;
   await new InventoryWatch({ repo, service: s.service }).daily('t1', NOW);
   assert.match(sent[0]!.body, /創業祭（1\/22〜24）の終わりまでに足りなくなる見込み/);
+});
+
+test('初めての行事の品目は、14 日前・7 日前と、選んだ次の朝にだけ知らせる', async () => {
+  const s = setup();
+  const id = await s.item('焼き菓子', 5_000);
+  await s.use(id, day(-130), day(-1), () => 10);
+  const sent: { body: string; title: string }[] = [];
+  const repo = { ...s.repo, listUsers: async () => [{ id: 'u1', tenantId: 't1', email: 'a@x.example', displayName: '担当', roles: ['admin'], status: 'active' }], getUserSettings: async () => structuredClone(DEFAULT_USER_SETTINGS), listNotifications: async () => sent, createNotification: async (n: { body: string; title: string }) => { sent.push(n); } } as unknown as Repository;
+  const watch = new InventoryWatch({ repo, service: s.service });
+  s.setLlm(fakeLlm(() => ({ ...EVENT, name: '創業祭' }), (i) => ({ items: [{ no: i[0]!.no, times: 3 }] })).llm);
+  await s.events.add('t1', 'u1', { name: '創業祭', startDate: day(20), endDate: day(22), about: '', closed: false }, NOW);
+  const told: number[] = [];
+  for (let n = 0; n <= 21; n++) {
+    const had = sent.length;
+    await watch.daily('t1', new Date(NOW.getTime() + n * 86_400_000));
+    if (sent.length > had) told.push(20 - n);
+  }
+  assert.deepEqual(told, [14, 7], '始まりまで 14 日と 7 日の朝だけ');
+  assert.match(sent[0]!.body, /創業祭（1\/30〜2\/1）で多く出るかもしれないもの（初めての行事なので、発注の数には入れていません。「焼き菓子が 2 倍出る」のように秘書に話すと入ります）\*\*\n- \[焼き菓子\]\(.+\): 使える数 \d+ 個/);
+  // 14 日を切ってから選んだ行事は、次の朝に 1 度だけ
+  await s.events.add('t1', 'u1', { name: '朝市', startDate: day(5), endDate: day(5), about: '', closed: false }, NOW);
+  sent.length = 0;
+  for (const h of [2, 26]) await watch.daily('t1', new Date(NOW.getTime() + h * 3_600_000));
+  assert.deepEqual(sent.map((x) => /朝市/.test(x.body)), [true]);
 });

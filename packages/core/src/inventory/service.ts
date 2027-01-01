@@ -463,6 +463,17 @@ export class InventoryService {
     return { open, dows, openLast28 };
   }
 
+  /**
+   * この先の会社の行事（始まりの早い順。休業と、始まりが 90 日より先のものを除く）。
+   *
+   * @returns 需要の予測を切っている会社では `null`
+   */
+  async aheadEvents(tenantId: string, today = dateIn('Asia/Tokyo')): Promise<EventRecord[] | null> {
+    const settings = (await this.deps.repo.getTenantSettings(tenantId)).inventory;
+    if (settings.features.forecast === false) return null;
+    return (await this.deps.store.listEvents(tenantId, today)).filter((e) => isLive(e) && e.kind === 'event' && e.startDate <= addDays(today, 90));
+  }
+
   /** 会社の営業日か（営業する曜日と祝日。お知らせで出した休業は見ない）。 */
   async openDayOf(tenantId: string): Promise<(day: string) => boolean> {
     const company = (await this.deps.repo.getTenantSettings(tenantId)).company;

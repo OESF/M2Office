@@ -9,6 +9,9 @@
 
 import type { InventoryItemView, InventoryLocation } from '@m2office/shared';
 import { formatQty, type InventoryService } from '../inventory/service.js';
+import { periodLabel, type ForecastRow } from '../inventory/forecast.js';
+import { maybeItems } from '../inventory/events.js';
+import type { EventRecord } from '../inventory/store.js';
 import { proposalLine, statusLine } from '../inventory/watch.js';
 import { dateIn } from '../cards/service.js';
 import type { EvidenceItem } from './catalog.js';
@@ -21,19 +24,19 @@ import type { EvidenceItem } from './catalog.js';
  * 在庫の頼みの種類（層 2 の読み取りが決める。第29.15節・第49.5節）。
  *
  * `stock`（数を尋ねる）・`low`（足りなくなりそうなもの）・`history`（期間の記録）・`record`（入庫・使用・移動を頼む）・
- * `order`（発注を頼む。発注のメールは承認のあとに送る）・`reserve`（予約の取り置き・メニューで使う品目）・`event`（会社の行事の分が足りるか。第29.25.4節）
+ * `order`（発注を頼む。発注のメールは承認のあとに送る）・`reserve`（予約の取り置き・メニューで使う品目）。
+ * 会社の行事の分が足りるかは、種類を分けない。`low` の答えに、この先の行事の分を必ず含める（第29.25.4節。言葉で見分けさせると、取り違えるため）
  */
-export type InventoryRequest = 'stock' | 'low' | 'history' | 'record' | 'order' | 'reserve' | 'event';
+export type InventoryRequest = 'stock' | 'low' | 'history' | 'record' | 'order' | 'reserve';
 
 /** 在庫の頼みの種類と、読み取りに見せる説明。 */
 export const INVENTORY_KINDS: { kind: InventoryRequest; text: string }[] = [
   { kind: 'stock', text: '在庫の数・残りを尋ねる' },
-  { kind: 'low', text: '足りなくなりそうなもの・残りわずかなものを尋ねる' },
+  { kind: 'low', text: '足りるか・足りなくなりそうなもの・残りわずかなものを尋ねる（会社の行事やセールのときのことも）' },
   { kind: 'history', text: '期間の入出庫・使用の記録を尋ねる' },
   { kind: 'record', text: '入庫・使用・移動・廃棄を記録してほしい（数を言って「使った」「届いた」など）。会社の行事を在庫の見込みに入れる・直すこと（「創業祭は中止になった」「初売りでは〇〇は関係ない」）もこれ' },
   { kind: 'order', text: '在庫を発注してほしい（発注のメールは承認の後に送る）' },
   { kind: 'reserve', text: '予約の取り置き・メニューで使う品目を決めてほしい' },
-  { kind: 'event', text: '名前や日を言った会社の行事・セールの分の在庫が足りるか、その行事で何倍出るかを尋ねる（「創業祭の分は足りる？」）' },
 ];
 
 
@@ -152,6 +155,26 @@ const STOCK_PREDICATE = /^(まだ|あと|今|いま|もう)?(足りてる|足り
 
 /** 一度に並べる品目の数。これを超えたら残りの数だけを伝える。 */
 const LIST_MAX = 10;
+/** 一度に答える行事の数。 */
+const EVENT_MAX = 3;
+
+/** この先の行事 1 つについて、分が足りるかを書く（第29.25.4節）。 */
+function eventLines(e: EventRecord, rows: ForecastRow[]): string[] {
+  const label = `${e.name}（${periodLabel(e.startDate, e.endDate)}）`;
+  if (!e.judgedAt && !e.items.length) return [`${label}: 多く出る品目は、まだ選んでいるところです。`];
+  const needs = rows.flatMap((r) => { const n = r.events?.find((x) => x.id === e.id); return n && n.need > 0 ? [{ r, n }] : []; });
+  // 初めての行事で推論が選んだ品目は、数に入れずに、そうと分かるように伝える（Q-781）
+  const ids = new Set(maybeItems(e));
+  const names = rows.filter((r) => ids.has(r.itemId)).map((r) => r.name);
+  const first = names.length ? [`${needs.length ? 'ほかに' : `${label}:`} 多く出るかもしれない品目は、${names.slice(0, LIST_MAX).join('・')}${names.length > LIST_MAX ? ` ほか ${names.length - LIST_MAX} 品目` : ''}です。初めての行事なので、足りるかどうかの計算には入れていません。「${names[0]}が 2 倍出る」のように言っていただければ入れます。`] : [];
+  if (!needs.length && first.length) return first;
+  if (!needs.length) return [`${label}: ふだんより多く出る品目は見込んでいません。`];
+  const short = needs.filter((x) => x.n.short > 0);
+  if (!short.length) return [`${label}: 多く出そうな ${needs.length} 品目とも、足りる見込みです。`, ...first];
+  return [`${label}: ${short.length} 品目が足りなくなる見込みです。`,
+    ...short.slice(0, LIST_MAX).map(({ r, n }) => `- ${r.name}: 使う見込み ${formatQty(r, n.need)}・使える数 ${formatQty(r, r.available)}。${formatQty(r, n.short)}足りません（${n.text}）`),
+    ...(short.length > LIST_MAX ? [`ほかに ${short.length - LIST_MAX} 品目あります。在庫管理の画面で見られます。`] : []), ...first];
+}
 
 /**
  * 在庫の数の問いに、在庫の表を引いてその場で答える（推論を使わない）。
@@ -162,15 +185,32 @@ const LIST_MAX = 10;
 export async function answerStock(
   service: InventoryService, tenantId: string, message: string, kind: 'stock' | 'low',
 ): Promise<{ text: string; evidence: EvidenceItem[] }> {
+  const ahead = await service.aheadEvents(tenantId);
+  // 入っている行事の名前を言われたら、その行事の分を答える（数の問いと読まれても、足りるかの問いと読まれても同じ）
+  const said = ahead?.filter((e) => e.name.length >= 2 && squash(message).includes(squash(e.name))) ?? [];
+  if (said.length) {
+    const rows = await service.forecast(tenantId);
+    const rest = said.reduce((m, e) => m.split(e.name.normalize('NFKC')).join(' '), message.normalize('NFKC'));
+    const only = new Set(mentionedItems(rest, rows).map((x) => x.itemId));
+    const seen = only.size ? rows.filter((x) => only.has(x.itemId)) : rows;
+    return {
+      text: [...(only.size ? seen.map((x) => `${x.name}: 使える数 ${formatQty(x, x.available)}`) : []), ...said.slice(0, EVENT_MAX).flatMap((e) => eventLines(e, seen))].join('\n'),
+      evidence: [{ label: '出どころ', value: '在庫管理' }],
+    };
+  }
   if (kind === 'low') {
     // 見張りの結果（無くなる見込みの早い順・残りわずか。第29.14節）。発注の案があれば添える
-    const rows = (await service.forecast(tenantId)).filter((r) => r.runningOut || r.low || r.eventShort);
-    if (rows.length === 0) return { text: 'いま、足りなくなりそうなものはありません。', evidence: [] };
+    const all = await service.forecast(tenantId);
+    const rows = all.filter((r) => r.runningOut || r.low || r.eventShort);
+    // この先の行事の分は、聞かれ方によらず必ず添える。入っていなければ、そう言う（行事の分まで足りると受け取られないように）
+    const events = !ahead ? [] : ahead.length ? ahead.slice(0, EVENT_MAX).flatMap((e) => eventLines(e, all)) : ['この先の会社の行事は、見込みに入っていません。'];
+    if (rows.length === 0) return { text: ['いま、足りなくなりそうなものはありません。', ...events].join('\n'), evidence: [] };
     const lines = rows.slice(0, LIST_MAX).flatMap((r) => [`- ${statusLine(r)}`, ...(proposalLine(r) ? [`  ${proposalLine(r)}`] : [])]);
     return {
       text: [`足りなくなりそうなものは ${rows.length} 件です。`, ...lines,
         ...(rows.length > LIST_MAX ? [`ほかに ${rows.length - LIST_MAX} 件あります。在庫管理の画面で見られます。`] : []),
         ...(rows.some((r) => r.proposal?.method === 'mail') ? ['「〇〇を発注して」と言っていただければ、発注のメールを作ります（送るのは確認のあとです）。'] : []),
+        ...events,
       ].join('\n'),
       evidence: [{ label: '出どころ', value: '在庫管理' }],
     };

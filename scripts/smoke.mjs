@@ -4317,10 +4317,10 @@ console.log('\n■ 60. 在庫管理（内蔵の拡張。第29章、ADR-0045）')
     closedRow?.events?.length === 1 && /は休業$/.test(closedRow.events[0]) && closedRow.daily === plainRow?.daily && Math.round((plainRow.next4w - closedRow.next4w) * 10) === Math.round(plainRow.daily * 4 * 10)
       ? ok('休業の 4 日は使う量を 0 と数え、ふだんの速さは変えない') : ng('休業の数え方が違う', JSON.stringify([plainRow, closedRow]));
     // 関わる品目は推論が選ぶ。ここでは選んだ後の形を置いて、答えに出ることを見る
-    await owner.query(`insert into inventory_event_items (tenant_id, event_id, item_id, factor, basis) values ('t-alpha', $1, $2, 2, 'guess')`, [found.find((r) => r.kind === 'event')?.id, spread]);
+    await owner.query(`insert into inventory_event_items (tenant_id, event_id, item_id, factor, basis) values ('t-alpha', $1, $2, 2, 'told')`, [found.find((r) => r.kind === 'event')?.id, spread]);
     const eventRow = await rowOf();
     const eventDetail = (await call('a', `/v1/inventory/items/${spread}`, {}, 'member')).body;
-    eventRow?.events?.some((t) => t.includes('創業祭') && t.includes('2 倍（初めての行事の見立て）')) && Math.round((eventRow.next4w - closedRow.next4w) * 10) === Math.round(plainRow.daily * 3 * 10)
+    eventRow?.events?.some((t) => t.includes('創業祭') && t.includes('2 倍（聞いた倍率）')) && Math.round((eventRow.next4w - closedRow.next4w) * 10) === Math.round(plainRow.daily * 3 * 10)
       && eventDetail.events?.[0]?.factor === 2 && eventDetail.events[0].actual === null
       ? ok('行事の 3 日だけ 2 倍に数え、減り具合と品目の詳細に見立てを出す') : ng('行事の数え方が違う', JSON.stringify([eventRow, eventDetail.events]));
     const otherUsage = await call('b', '/v1/inventory/usage');

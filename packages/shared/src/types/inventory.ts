@@ -706,7 +706,7 @@ export interface InventoryUsageRow {
   nextWeek?: number;
 }
 
-/** 倍率の根拠（第29.25.4節）。`past` は前の同じ行事の記録、`guess` は初めての行事の見立て、`told` は人から聞いたもの。 */
+/** 倍率の根拠（第29.25.4節）。`past` は前の同じ行事の記録、`guess` は初めての行事の見立て（発注の数に入れない）、`told` は人から聞いたもの。 */
 export type InventoryEventBasis = 'past' | 'guess' | 'told';
 
 /** 品目の詳細に出す、会社の行事 1 つの見立てと実際（第29.25.4節）。 */

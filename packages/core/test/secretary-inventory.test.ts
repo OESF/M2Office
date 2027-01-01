@@ -44,6 +44,45 @@ test('在庫の数の問いに、表の数どおりにその場で答える。�
   assert.match(e.text, /コピー用紙 A4: 使える数 7 冊/, '語順が違っても見つける');
 });
 
+test('足りるかの問いには、この先の行事の分を必ず添える。行事の名前を言われたら、その行事の分を答える', async () => {
+  const day = (n: number) => new Date(Date.now() + 9 * 3_600_000 + n * 86_400_000).toISOString().slice(0, 10);
+  const repo = {
+    getTenantSettings: async () => ({ ...DEFAULT_TENANT_SETTINGS, inventory: { ...DEFAULT_TENANT_SETTINGS.inventory, enabled: true, lowDefault: 0 }, company: { ...DEFAULT_TENANT_SETTINGS.company, businessDays: [0, 1, 2, 3, 4, 5, 6], closedOnHolidays: false } }),
+    appendAudit: async () => undefined,
+  } as unknown as Repository;
+  const store = new MemoryInventoryStore();
+  const service = new InventoryService({ store, repo });
+  const made = [];
+  for (const [name, qty] of [['焼き菓子', 760], ['包装紙', 5000]] as const) {
+    const r = await service.createItem('t1', 'u1', { name, unit: '個' }, qty);
+    assert.ok('item' in r);
+    const at = (await service.detail('t1', r.item.id))!.stock[0]!;
+    // 直近 40 日、1 日に 10 個ずつ
+    await store.applyMoves('t1', Array.from({ length: 40 }, (_, k) => ({
+      id: `${r.item.id}-${k}`, kind: 'out' as const, itemId: r.item.id, lotId: at.lotId, fromLocationId: at.locationId, toLocationId: null, delta: -10, reason: '', purpose: 'sale' as const,
+      source: 'manual' as const, sourceId: null, reversalOf: null, batchId: `${k}`, createdBy: 'u1', createdAt: `${day(-k - 1)}T03:00:00.000Z`,
+    })));
+    made.push(r.item.id);
+  }
+  const plain = await answerStock(service, 't1', '足りなくなりそうなものは？', 'low');
+  assert.equal(plain.text, 'いま、足りなくなりそうなものはありません。\nこの先の会社の行事は、見込みに入っていません。');
+  await store.saveEvent('t1', {
+    id: 'e1', name: '創業祭', detail: '', startDate: day(30), endDate: day(32), periodBy: null, kind: 'event', status: 'active', statusBy: null, source: 'secretary', announcementId: null, sameAs: null,
+    judgedAt: new Date().toISOString(), judgeTries: 0, triedAt: null, measuredAt: null, createdBy: 'u1', createdAt: new Date().toISOString(),
+  });
+  await store.judgeEventItems('t1', 'e1', made.map((itemId) => ({ itemId, factor: 3, basis: 'guess' as const })));
+  const first = await answerStock(service, 't1', '創業祭の分は足りる？', 'low');
+  assert.match(first.text, /^創業祭（.+）: 多く出るかもしれない品目は、焼き菓子・包装紙です。初めての行事なので、足りるかどうかの計算には入れていません。「焼き菓子が 2 倍出る」のように/);
+  await store.judgeEventItems('t1', 'e1', made.map((itemId) => ({ itemId, factor: 3, basis: 'past' as const })));
+  // 残りは 360 個。32 日後までに 10 × 29 ＋ 30 × 3 ＝ 380 個ほど使うので、焼き菓子だけ足りない
+  for (const [q, kind] of [['来月のセールで足りなくなるものは？', 'low'], ['創業祭の分は足りる？', 'low'], ['創業祭の分は足りる？', 'stock']] as const) {
+    const a = await answerStock(service, 't1', q, kind);
+    assert.match(a.text, /創業祭（.+）: 1 品目が足りなくなる見込みです。\n- 焼き菓子: 使う見込み 90 個・使える数 360 個。\d+ 個足りません/, `${q}（${kind}）`);
+  }
+  const wrap = await answerStock(service, 't1', '創業祭で包装紙は足りる？', 'stock');
+  assert.match(wrap.text, /^包装紙: 使える数 4600 個\n創業祭（.+）: 多く出そうな 1 品目とも、足りる見込みです。$/);
+});
+
 test('場所を言われたら、その場所の数で答える（「店頭在庫はいくつ？」「店頭のハンドクリームは何個？」）', async () => {
   const repo = {
     getTenantSettings: async () => ({ ...DEFAULT_TENANT_SETTINGS, inventory: { ...DEFAULT_TENANT_SETTINGS.inventory, enabled: true, features: { ...DEFAULT_TENANT_SETTINGS.inventory.features, lots: true } } }),

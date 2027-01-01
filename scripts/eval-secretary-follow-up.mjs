@@ -19,7 +19,7 @@
  * `--set <名前>` は `docs/evals/<名前>/cases.json` を使う（既定は secretary-follow-up）。問題の `connections` は会社の接続の名前、
  * `expect.routeIn` はどれかに回れば合格の先、`expect.notRoute` は回ってはならない先。先の `mail-check` はメールの確認、`open` は話に出たものを開く。
  * `features` は使える機能（inventory・notices・reservations・cards・approvals・plans・schedules・site・rules）。`expect.read` は読み取りが選ぶべき先（`inventory:stock` など。
- * 機能は見本なので、扱いの中身は採点しない）、`expect.notRead` は選んではならない先（`inventory:*` のように頭で指せる）、`expect.ownTodo` は本人の用事と読むか。
+ * 機能は見本なので、扱いの中身は採点しない）、`expect.readIn` はどれかなら合格の先、`expect.notRead` は選んではならない先（`inventory:*` のように頭で指せる）、`expect.ownTodo` は本人の用事と読むか。
  *
  * `--tenant <サブドメイン>` は、データベース（DATABASE_URL）からその会社を引き、アプリと同じ仕組み（TenantAiResolver）で
  * 会社の推論を開く。鍵は暗号化されたまま読み、この中で開くだけで、表に出さない（M2OFFICE_SECRET_KEY が要る）。
@@ -183,7 +183,7 @@ async function runCase(c, workingMemory) {
     reply = await withAiUsage({ userId: null, purpose: 'eval:secretary-follow-up' }, () => s.respond('t', 'u', c.message, undefined, c.screen ? { screen: c.screen } : {}));
   } catch (err) {
     // 機能の見本で扱いが止まっても、読み取りの採点はする
-    if (!c.expect.read && !c.expect.notRead && c.expect.ownTodo === undefined) return { ok: false, got: `例外: ${err.message}` };
+    if (!c.expect.read && !c.expect.readIn && !c.expect.notRead && c.expect.ownTodo === undefined) return { ok: false, got: `例外: ${err.message}` };
     reply = { text: `（見本の機能で止まりました: ${err.message}）`, evidence: [] };
   }
   const direct = repo.audits.find((a) => a.action === 'secretary.direct')?.targetId;
@@ -197,6 +197,7 @@ async function runCase(c, workingMemory) {
   if (c.expect.notRoute?.includes(got)) problems.push(`先: ${got}（この先に回してはならない）`);
   const read = reads[0] ?? '（読み取りなし）';
   if (c.expect.read && read !== c.expect.read) problems.push(`読み取り: ${read}（期待 ${c.expect.read}）`);
+  if (c.expect.readIn && !c.expect.readIn.includes(read)) problems.push(`読み取り: ${read}（期待 ${c.expect.readIn.join('か')}）`);
   for (const n of c.expect.notRead ?? []) if (n.endsWith('*') ? read.startsWith(n.slice(0, -1)) : read === n) problems.push(`読み取り: ${read}（選んではならない）`);
   if (c.expect.ownTodo !== undefined && ownTodo !== c.expect.ownTodo) problems.push(`本人の用事: ${ownTodo}（期待 ${c.expect.ownTodo}）`);
   for (const s of c.expect.answerContains ?? []) if (!reply.text.includes(s)) problems.push(`答えに「${s}」が無い`);

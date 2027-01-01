@@ -9,7 +9,7 @@ import type { InventoryEventBasis, InventoryItemView } from '@m2office/shared';
 import type { Tool, ToolContext } from '../tools/registry.js';
 import { dateIn } from '../cards/service.js';
 import { common, opt, rArr, rBool, rNum, rObj, rStr } from '../tools/returns.js';
-import { basisLabel, eventItem, factorText, isLive } from './events.js';
+import { basisLabel, eventItem, factorText, isLive, maybeItems } from './events.js';
 import type { EventFound, InventoryEvents } from './event-service.js';
 import { periodLabel } from './forecast.js';
 import { formatQty, type InventoryService } from './service.js';
@@ -101,11 +101,11 @@ export const inventoryEventOutlook: Tool = {
           name: rStr('品名', { label: true }),
           path: rStr('画面のアドレス'),
           times: rNum('ふだんの何倍の見立てか'),
-          basis: rStr('見立ての根拠（去年の実績・初めての行事の見立て など）'),
+          basis: rStr('見立ての根拠（去年の実績・聞いた倍率 など）。「発注の数には入れていない」とあれば、多く出るかもしれないというだけで、足りるかどうかは見ていない'),
           actual: rNum('終わった行事の、実際の倍率（まだ分からなければ null）', { nullable: true }),
           available: opt(rStr('いま使える数（単位つき）')),
           onOrder: opt(rStr('届く予定の数（単位つき）')),
-          need: opt(rStr('行事の間に使う見込みの数（単位つき）')),
+          need: opt(rStr('行事の間に使う見込みの数（単位つき）。発注の数に入れていない品目には無い')),
           short: opt(rStr('行事の終わりまでに足りなくなる数（単位つき）。足りていれば無い')),
         }, '品目 1 つ'), `関わる品目（倍率の大きい順。${ITEMS_MAX} 件まで）`),
       }, '行事 1 つ'), `行事（早い順。${EVENTS_MAX} 件まで）`),
@@ -174,7 +174,7 @@ export const inventoryEventAdd: Tool = {
       existed: opt(rBool('もう入っていた行事なら true')),
       event: opt(rObj(EVENT_RETURN, '入れた行事')),
       items: opt(rArr(rObj({
-        itemId: rStr('品目の ID'), name: rStr('品名', { label: true }), times: rNum('ふだんの何倍の見立てか'), basis: rStr('見立ての根拠'),
+        itemId: rStr('品目の ID'), name: rStr('品名', { label: true }), times: rNum('ふだんの何倍の見立てか'), basis: rStr('見立ての根拠。「発注の数には入れていない」とあれば、多く出るかもしれないというだけ'),
       }, '品目 1 つ'), `関わる品目（倍率の大きい順。${ITEMS_MAX} 件まで）`)),
       ...common('note'),
     },
@@ -193,6 +193,7 @@ export const inventoryEventAdd: Tool = {
       saved: true, existed: r.existed, event: view(e),
       items: items.map(({ item, factor, basis }) => ({ itemId: item.id, name: item.name, times: Math.round(factor * 10) / 10, basis })),
       ...(e.kind === 'event' && items.length === 0 ? { note: e.judgedAt ? '関わる品目は見つかりませんでした。多く出そうな品目があれば、教えてもらえれば入れられる' : '関わる品目は、このあと自動で選ぶ' } : {}),
+      ...(maybeItems(e).length ? { note: '初めての行事なので、多く出るかもしれない品目を選んだだけで、発注の数には入れていない。何倍くらい出そうかを聞いたら inventory.event_item で入れると、数に入る' } : {}),
     };
   },
 };

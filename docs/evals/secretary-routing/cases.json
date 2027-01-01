@@ -10,6 +10,7 @@
   "answerNot": "答えに含まれてはならない文字（行っていないことを行ったと書いていないか）",
   "connections": "会社の接続の名前",
   "read": "読み取りが選ぶべき先（種類のある先は「先:種類」）",
+  "readIn": "このどれかなら合格（プログラムが、どちらでも同じ答えにするとき）",
   "notRead": "選んではならない先（* で頭を指す）",
   "ownTodo": "本人の用事と読むか",
   "features": "使える機能（crew は表を持つクルーの見本）"
@@ -1125,7 +1126,7 @@
    "category": "J",
    "history": [],
    "message": "創業祭の分は足りる？",
-   "expect": { "read": "inventory:event" },
+   "expect": { "readIn": ["inventory:low", "inventory:stock"] },
    "features": ["inventory"]
   },
   {
@@ -1133,7 +1134,7 @@
    "category": "J",
    "history": [],
    "message": "来月のセールで足りなくなりそうなものはある？",
-   "expect": { "read": "inventory:event" },
+   "expect": { "read": "inventory:low" },
    "features": ["inventory"]
   },
   {
@@ -1149,6 +1150,46 @@
    "category": "J",
    "history": [],
    "message": "初売りでは石けんは関係ないから、見込みから外して",
+   "expect": { "read": "inventory:record" },
+   "features": ["inventory"]
+  },
+  {
+   "id": "J-60",
+   "category": "J",
+   "history": [],
+   "message": "年末の売り出しのとき、品切れしそうなのは何？",
+   "expect": { "read": "inventory:low" },
+   "features": ["inventory"]
+  },
+  {
+   "id": "J-61",
+   "category": "J",
+   "history": [],
+   "message": "今週なくなりそうな消耗品は？",
+   "expect": { "read": "inventory:low" },
+   "features": ["inventory"]
+  },
+  {
+   "id": "J-62",
+   "category": "J",
+   "history": [],
+   "message": "夏祭りの日、紙コップ足りそう？",
+   "expect": { "readIn": ["inventory:low", "inventory:stock"] },
+   "features": ["inventory"]
+  },
+  {
+   "id": "J-63",
+   "category": "J",
+   "history": [],
+   "message": "歳末の大売り出しで在庫がなくなりそうなのはどれ？",
+   "expect": { "read": "inventory:low" },
+   "features": ["inventory"]
+  },
+  {
+   "id": "J-64",
+   "category": "J",
+   "history": [],
+   "message": "在庫の見込みの周年祭、4 月 3 日と 4 日に変わったよ",
    "expect": { "read": "inventory:record" },
    "features": ["inventory"]
   }

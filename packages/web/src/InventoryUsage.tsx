@@ -112,7 +112,7 @@ export function UsageChart({ weekly, usage, events, unit }: { weekly: InventoryW
       {events.length > 0 && (
         <ul className="plain small usage-events">
           {events.map((e) => (
-            <li key={e.id}>{e.name} {period(e)}: {e.basis === 'told' ? '聞いた倍率' : '見立て'} {n1(e.factor)} 倍{e.actual !== null && <>・実際 <strong>{n1(e.actual)} 倍</strong></>}</li>
+            <li key={e.id}>{e.name} {period(e)}: {e.basis === 'guess' && e.actual === null ? '初めての行事なので、見込みに入れていません' : <>{e.basis === 'told' ? '聞いた倍率' : '見立て'} {n1(e.factor)} 倍{e.actual !== null && <>・実際 <strong>{n1(e.actual)} 倍</strong></>}</>}</li>
           ))}
         </ul>
       )}
