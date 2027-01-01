@@ -8,7 +8,7 @@ import type { BkWatched } from './accounting-deadlines.js';
 
 /** 質問の種類。`rule` は計算の付かない、決まりだけの質問。 */
 export const BK_TAX_TOPICS = {
-  asset: '買った物の処理', repair: '直した費用', measure: '特例の比べ', entertainment: '食事代・贈り物', withholding: '報酬の源泉徴収', stamp: '収入印紙', officer: '役員の報酬', filing: '届出の期限', rule: '税の決まり',
+  asset: '買った物の処理', repair: '直した費用', share: '事業と暮らしの按分', family: '家族への給与', measure: '特例の比べ', entertainment: '食事代・贈り物', withholding: '報酬の源泉徴収', stamp: '収入印紙', officer: '役員の報酬', filing: '届出の期限', rule: '税の決まり',
 } as const;
 /** 質問の種類の名前。 */
 export type BkTaxTopic = keyof typeof BK_TAX_TOPICS;
@@ -84,7 +84,7 @@ export interface BkTaxAnswer {
 }
 
 /** 答えを作るために、AI が質問から読み取ったもの（画面には出さない）。 */
-export interface BkTaxWork { topic: BkTaxTopic; values: Record<string, string | number | boolean>; pages: string[]; /** 国税庁の分類（近い事例を探す先） */ area?: 'hojin' | 'shohi' | 'gensen' | 'inshi' | 'hotei'; /** 計算で答えられない残りの質問 */ rest: string }
+export interface BkTaxWork { topic: BkTaxTopic; values: Record<string, string | number | boolean>; pages: string[]; /** 国税庁の分類（近い事例を探す先） */ area?: 'hojin' | 'shotoku' | 'shohi' | 'gensen' | 'inshi' | 'hotei'; /** 計算で答えられない残りの質問 */ rest: string }
 
 /** 残した質問と答え（帳簿と同じ年数、残す）。 */
 export interface BkTaxRecord {
@@ -97,6 +97,8 @@ export interface BkTaxRecord {
   askedBy: string;
   askedAt: string;
   updatedAt: string;
+  /** 事業主個人の税の質問（第61.22.7節）。**帳簿に残さない**ので、`id` は空 */
+  personal?: true;
 }
 
 /** 決まり。 */

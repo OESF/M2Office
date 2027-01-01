@@ -8,7 +8,7 @@
 import type { TaxPage, TaxPageStore } from './tax-pages.js';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
-import type { BkRental, BkRentalMark, BkRentalRule, BkBudget, BkMove, BkUnit, BkUnitMark, BkUnitRule, BkLoan, BkOpeningPart, BkPartyName, BkRepeat, BkSampleMark, BkDeadlineSaved, BkAccount, BkAdvice, BkAsset, BkBankAccount, BkClosingAnswers, BkCorpAnswers, BkCtAnswers, BkIncomeAnswers, BkIncomeFiled, BkSoleAnswers, BkFiler, BkBankRow, BkCsvLayout, BkEntry, BkLine, BkNote, BkOutlookSaved, BkPeriod, BkRule, BkShare, BkSource, BkTax, BkTaxRecord, BkTaxWork, BkVoucher } from '@m2office/shared';
+import type { BkRental, BkRentalMark, BkRentalRule, BkBudget, BkMove, BkUnit, BkUnitMark, BkUnitRule, BkLoan, BkOpeningPart, BkPartyName, BkRepeat, BkSampleMark, BkDeadlineSaved, BkAccount, BkAdvice, BkAsset, BkBankAccount, BkClosingAnswers, BkCorpAnswers, BkCtAnswers, BkIncomeAnswers, BkIncomeFiled, BkSoleAnswers, BkFiler, BkBankRow, BkCsvLayout, BkEntry, BkLine, BkNote, BkOwnerOutlookSaved, BkOutlookSaved, BkPeriod, BkRule, BkShare, BkSource, BkTax, BkTaxRecord, BkTaxWork, BkVoucher } from '@m2office/shared';
 import { insertSampleBooks, type SampleBefore } from './sample-store.js';
 import { createPool } from '../repository/pool.js';
 import { incomeKeptUntil } from './returns/income-keep.js';
@@ -191,6 +191,9 @@ export interface AccountingStore extends TaxPageStore {
   saveIncomeDeadline(tenantId: string, viewer: string, ownerId: string, key: string, data: BkDeadlineSaved): Promise<void>;
   /** その段を知らせたことにする。同じ段か、後の段をもう知らせていれば `false` */
   claimIncomeDeadline(tenantId: string, ownerId: string, key: string, stage: string): Promise<boolean>;
+  /** 事業主の見込みへの答え（第61.22.6節。確定申告の答えと同じ区画）。まだ無ければ `null` */
+  getOwnerOutlook(tenantId: string, viewer: string, ownerId: string, year: number): Promise<Partial<BkOwnerOutlookSaved> | null>;
+  saveOwnerOutlook(tenantId: string, viewer: string, ownerId: string, year: number, answers: BkOwnerOutlookSaved): Promise<void>;
   /** 年度の見込みの、会社の答えと、知らせたもの（第58.21節） */
   getOutlook(tenantId: string, yearTo: string): Promise<{ answers: Partial<BkOutlookSaved>; notified: string[] } | null>;
   saveOutlook(tenantId: string, yearTo: string, answers: BkOutlookSaved, by: string): Promise<void>;
@@ -781,6 +784,21 @@ export class PostgresAccountingStore implements AccountingStore {
     return (await this.q<{ year: number }>(tenantId, 'select m2o_purge_income() as year')).map((r) => r.year);
   }
 
+  async getOwnerOutlook(tenantId: string, viewer: string, ownerId: string, year: number): Promise<Partial<BkOwnerOutlookSaved> | null> {
+    return this.tx(tenantId, async (q) => {
+      await q(`select set_config('app.user_id', $1, true)`, [viewer]);
+      return (await q<{ answers: Partial<BkOwnerOutlookSaved> }>('select answers from bk_owner_outlooks where tenant_id = $1 and owner_user_id = $2 and year = $3', [tenantId, ownerId, year]))[0]?.answers ?? null;
+    });
+  }
+
+  async saveOwnerOutlook(tenantId: string, viewer: string, ownerId: string, year: number, answers: BkOwnerOutlookSaved): Promise<void> {
+    await this.tx(tenantId, async (q) => {
+      await q(`select set_config('app.user_id', $1, true)`, [viewer]);
+      await q(`insert into bk_owner_outlooks (tenant_id, owner_user_id, year, answers, updated_by) values ($1, $2, $3, $4, $5)
+        on conflict (tenant_id, owner_user_id, year) do update set answers = $4, updated_by = $5, updated_at = now()`, [tenantId, ownerId, year, JSON.stringify(answers), viewer]);
+    });
+  }
+
   async listIncomeDeadlines(tenantId: string, viewer: string, ownerId: string): Promise<StoredDeadline[]> {
     return this.tx(tenantId, async (q) => {
       await q(`select set_config('app.user_id', $1, true)`, [viewer]);
@@ -1283,8 +1301,12 @@ export class MemoryAccountingStore implements AccountingStore {
     const gone: number[] = [];
     for (const [k, d] of [...this.incomes]) { const year = Number(k.split('|')[2]); if (k.startsWith(`${t}|`) && incomeKeptUntil(year, d.filed?.on ?? null) < today) { this.incomes.delete(k); gone.push(year); } }
     for (const [o, m] of this.incomeDeadlines) for (const key of o.startsWith(`${t}|`) ? [...m.keys()] : []) { const year = Number(key.split(':')[1]?.slice(0, 4)); if (incomeKeptUntil(year, null) < today && !this.incomes.has(`${o}|${year}`)) m.delete(key); }
+    for (const k of [...this.ownerOutlooks.keys()]) if (k.startsWith(`${t}|`) && incomeKeptUntil(Number(k.split('|')[2]), null) < today && !this.incomes.has(k)) this.ownerOutlooks.delete(k);
     return gone;
   }
+  private readonly ownerOutlooks = new Map<string, BkOwnerOutlookSaved>();
+  async getOwnerOutlook(t: string, viewer: string, ownerId: string, year: number) { return this.mayIncome(t, viewer, ownerId) ? structuredClone(this.ownerOutlooks.get(`${t}|${ownerId}|${year}`) ?? null) : null; }
+  async saveOwnerOutlook(t: string, viewer: string, ownerId: string, year: number, a: BkOwnerOutlookSaved) { if (!this.mayIncome(t, viewer, ownerId)) throw new Error('row-level security'); this.ownerOutlooks.set(`${t}|${ownerId}|${year}`, structuredClone(a)); }
   private readonly incomeDeadlines = new Map<string, Map<string, { data: Partial<BkDeadlineSaved>; notified: string[] }>>();
   private ofOwner(t: string, ownerId: string) { const k = `${t}|${ownerId}`; const m = this.incomeDeadlines.get(k) ?? new Map<string, { data: Partial<BkDeadlineSaved>; notified: string[] }>(); this.incomeDeadlines.set(k, m); return m; }
   async listIncomeDeadlines(t: string, viewer: string, ownerId: string) { return this.mayIncome(t, viewer, ownerId) ? structuredClone([...this.ofOwner(t, ownerId)].map(([key, x]) => ({ key, ...x }))) : []; }

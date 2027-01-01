@@ -14,16 +14,23 @@ import type { Logger } from '../log/logger.js';
 /** 題名の一覧のページ。 */
 export const TAX_INDEX_URL = 'https://www.nta.go.jp/taxes/shiraberu/taxanswer/code/index.htm';
 const HOST = 'https://www.nta.go.jp';
-/** 会社に関わる分類（第58.22.4節）。 */
-const COMPANY_PAGE = /^\/taxes\/shiraberu\/taxanswer\/(hojin|shohi|gensen|inshi|hotei)\/([\d-]+)\.htm$/;
-const CASE_PAGE = /^\/law\/shitsugi\/(hojin|shohi|gensen|inshi|hotei)\/(\d+\/\d+)\.htm$/;
-const ALLOWED = [COMPANY_PAGE, CASE_PAGE, /^\/law\/shitsugi\/(hojin|shohi|gensen|inshi|hotei)\/01\.htm$/, /^\/taxes\/tetsuzuki\/shinsei\/annai\/[\w/-]+\.htm$/, /^\/about\/organization\/\w+\/bunshokaito\/[\w/-]+\.htm$/, /^\/taxes\/shiraberu\/taxanswer\/code\/index\.htm$/];
+/** 読む分類（第58.22.4節・第61.22.7節）。`shotoku`（所得税）は個人事業だけが使う。 */
+const COMPANY_PAGE = /^\/taxes\/shiraberu\/taxanswer\/(hojin|shotoku|shohi|gensen|inshi|hotei)\/([\d-]+)\.htm$/;
+const CASE_PAGE = /^\/law\/shitsugi\/(hojin|shotoku|shohi|gensen|inshi|hotei)\/(\d+\/\d+)\.htm$/;
+const ALLOWED = [COMPANY_PAGE, CASE_PAGE, /^\/law\/shitsugi\/(hojin|shotoku|shohi|gensen|inshi|hotei)\/01\.htm$/, /^\/taxes\/tetsuzuki\/shinsei\/annai\/[\w/-]+\.htm$/, /^\/about\/organization\/\w+\/bunshokaito\/[\w/-]+\.htm$/, /^\/taxes\/shiraberu\/taxanswer\/code\/index\.htm$/];
 
 /** 分類（国税庁のページの場所の名前）。 */
-export type TaxCategory = 'hojin' | 'shohi' | 'gensen' | 'inshi' | 'hotei';
+export type TaxCategory = 'hojin' | 'shotoku' | 'shohi' | 'gensen' | 'inshi' | 'hotei';
 /** ページの場所から、分類を読む。 */
-export const taxCategory = (url: string): TaxCategory | null => (/\/(hojin|shohi|gensen|inshi|hotei)\//.exec(url)?.[1] as TaxCategory | undefined) ?? null;
+export const taxCategory = (url: string): TaxCategory | null => (/\/(hojin|shotoku|shohi|gensen|inshi|hotei)\//.exec(url)?.[1] as TaxCategory | undefined) ?? null;
 const caseIndexUrl = (k: TaxCategory): string => `${HOST}/law/shitsugi/${k}/01.htm`;
+
+/** 法人の質問で使う分類と、個人事業の質問で使う分類。 */
+export const CORPORATE_AREAS: readonly TaxCategory[] = ['hojin', 'shohi', 'gensen', 'inshi', 'hotei'];
+export const SOLE_AREAS: readonly TaxCategory[] = ['shotoku', 'shohi', 'gensen', 'inshi', 'hotei'];
+/** 一覧の控えの名前。所得税の分類を足したので、前の名前の控えは読み直す。 */
+const INDEX_TITLE = '題名の一覧（所得税を含む）';
+const OLD_INDEX_TITLE = '題名の一覧';
 
 /** 題名の一覧の 1 行。 */
 export interface TaxIndexRow { code: string; title: string; url: string }
@@ -98,7 +105,7 @@ export class TaxPages {
     this.robots = deps.fetcher ? new RobotsCache(deps.fetcher, () => deps.now().getTime()) : null;
   }
 
-  private fresh(p: TaxPage | null): p is TaxPage { return !!p && this.deps.now().getTime() - Date.parse(p.readAt) < BK_TAX_LIMITS.pageDays * 86_400_000; }
+  private fresh(p: TaxPage | null): p is TaxPage { return !!p && p.title !== OLD_INDEX_TITLE && this.deps.now().getTime() - Date.parse(p.readAt) < BK_TAX_LIMITS.pageDays * 86_400_000; }
 
   /** 読む。控えが新しければそれを使い、読めなければ `null`。 */
   private async load(url: string, read: (html: string, url: string, at: string) => TaxPage): Promise<TaxPage | null> {
@@ -129,14 +136,18 @@ export class TaxPages {
   /** 1 つのページ。 */
   page(url: string): Promise<TaxPage | null> { return this.load(url, readTaxPage); }
 
-  /** 会社に関わるページの、題名の一覧。読めなければ空。 */
-  index(): Promise<TaxIndexRow[]> { return this.titles(TAX_INDEX_URL); }
+  /**
+   * 題名の一覧。読めなければ空。
+   *
+   * @param areas 使う分類。既定は会社に関わるもの
+   */
+  async index(areas: readonly TaxCategory[] = CORPORATE_AREAS): Promise<TaxIndexRow[]> { return (await this.titles(TAX_INDEX_URL)).filter((r) => areas.includes(taxCategory(r.url)!)); }
 
   /** 質疑応答事例の、分類ごとの題名の一覧。 */
   cases(k: TaxCategory): Promise<TaxIndexRow[]> { return this.titles(caseIndexUrl(k)); }
 
   private async titles(at: string): Promise<TaxIndexRow[]> {
-    const p = await this.load(at, (html, url, readAt) => ({ url, title: '題名の一覧', text: readTaxIndex(html, url).map((r) => `${r.code}\t${r.title}\t${r.url}`).join('\n'), asOf: '', links: [], readAt }));
+    const p = await this.load(at, (html, url, readAt) => ({ url, title: INDEX_TITLE, text: readTaxIndex(html, url).map((r) => `${r.code}\t${r.title}\t${r.url}`).join('\n'), asOf: '', links: [], readAt }));
     return (p?.text ?? '').split('\n').filter(Boolean).map((l) => { const [code, title, url] = l.split('\t'); return { code: code!, title: title!, url: url! }; });
   }
 }

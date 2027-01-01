@@ -103,14 +103,14 @@ test('収支内訳書（白色）: 家族の給与は経費にせず、専従者
   assert.deepEqual(whiteFamilyDeduction(600_000, [{ name: 'a', relation: '子', monthly: 0, bonus: 0 }, { name: 'b', relation: '妻', monthly: 0, bonus: 0 }]).amount, 400_000, '60 万 ÷ 3 = 20 万 を 2 人');
 });
 
-test('青色申告特別控除: e-Tax か優良な電子帳簿なら 65 万円、そうでなければ 55 万円。所得まで。令和 9 年分からは計算しない', () => {
+test('青色申告特別控除: e-Tax か優良な電子帳簿なら 65 万円、そうでなければ 55 万円。所得まで。令和 9 年分からは 65・75・10 万円', () => {
   assert.equal(blueDeduction(2026, 1_000_000, { etax: true, goodBooks: false }).amount, 650_000);
   assert.equal(blueDeduction(2026, 1_000_000, { etax: false, goodBooks: true }).amount, 650_000);
   assert.equal(blueDeduction(2026, 1_000_000, { etax: false, goodBooks: false }).amount, 550_000);
   assert.equal(blueDeduction(2026, 300_000, { etax: true, goodBooks: false }).amount, 300_000);
   assert.equal(blueDeduction(2026, -10, { etax: true, goodBooks: false }).amount, 0);
-  const later = blueDeduction(2027, 1_000_000, { etax: true, goodBooks: false });
-  assert.deepEqual([later.amount, /令和 9 年分/.test(later.why)], [0, true]);
+  const later = (etax: boolean, goodBooks: boolean) => blueDeduction(2027, 1_000_000, { etax, goodBooks }).amount;
+  assert.deepEqual([later(true, false), later(true, true), later(false, false), later(false, true)], [650_000, 750_000, 100_000, 100_000]);
   assert.equal(statement(false, { ...DEFAULT_SOLE_ANSWERS, etax: false }).deduction.amount, 550_000);
 });
 

@@ -65,6 +65,8 @@ export interface CashInput {
   /** これから納める税（出るお金はプラスで渡す。戻る税はマイナス） */
   taxes: { label: string; on: string; amount: number; sure: BkCashSure }[];
   sole: boolean;
+  /** 事業主の税と保険料（見てよい人のときだけ）。`isTax` は、その支払いの仕訳か（生活費の引き出しと二重に数えないため） */
+  owner?: { taxes: CashInput['taxes']; isTax: (e: BkEntry) => boolean };
   tries?: BkCashTry;
 }
 
@@ -415,10 +417,10 @@ export function planCash(i: CashInput): CashPlan {
     // 個人事業: 生活費として引き出すお金
     if (i.sole) {
       const owners = new Set(accounts.filter((a) => bkActsAs(a, 'owner-draw') || bkActsAs(a, 'owner-loan')).map((a) => a.id));
-      const draw = (m: string) => sum(entries.filter((e) => monthOf(e.date) === m && e.source !== 'opening' && e.lines.some((l) => i.cashIds.has(l.accountId))).flatMap((e) => e.lines.filter((l) => owners.has(l.accountId)).map(signedLine)));
+      const draw = (m: string) => sum(entries.filter((e) => monthOf(e.date) === m && e.source !== 'opening' && e.lines.some((l) => i.cashIds.has(l.accountId)) && !i.owner?.isTax(e)).flatMap((e) => e.lines.filter((l) => owners.has(l.accountId)).map(signedLine)));
       const n = Math.max(0, usual(shape.last3.map(draw)));
       for (const m of months) add({ ...within(m), mid: -Math.max(0, n - (m <= thisMonth ? draw(m) : 0)), group: 'out', sure: 'estimate', label: '生活費などの引き出し', from: 'usual', month: m });
-      notes.push('事業主の所得税と住民税は、入っていません。払う予定があれば、足してください');
+      notes.push(i.owner ? '事業主の所得税・住民税・個人事業税・国民健康保険は、「税の見込み」の額を入れました。経理の担当には見えません' : '事業主の所得税と住民税は、入っていません。払う予定があれば、足してください');
     }
 
     // 予定表の無い借入の返済
@@ -458,7 +460,7 @@ export function planCash(i: CashInput): CashPlan {
   }
 
   // ---- 税・借入 ----
-  for (const t of i.taxes) add({ on: t.on, mid: -t.amount, group: 'out', sure: t.sure, label: t.label, from: 'tax' });
+  for (const t of [...i.taxes, ...(i.owner?.taxes ?? [])]) add({ on: t.on, mid: -t.amount, group: 'out', sure: t.sure, label: t.label, from: 'tax' });
   for (const r of loanRows) {
     if (r.day <= asOf || monthOf(r.on) > lastMonth || isRepaid(entries, r.loan, r.on, i.cashIds)) continue;
     add({ on: r.day, mid: -(r.principal + r.interest), group: 'loan', sure: 'decided', label: `${r.loan.lender}への返済`, from: 'loan', month: monthOf(r.on) });

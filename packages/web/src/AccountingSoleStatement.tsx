@@ -67,7 +67,7 @@ export function AccountingSoleStatement({ o, changeKey, onTab }: { o: Accounting
         {blue && (
           <>
             <label className="exp-check"><input type="checkbox" checked={v.answers.etax} disabled={busy} onChange={(e) => void save({ etax: e.target.checked })} />確定申告を e-Tax で送る</label>
-            <label className="exp-check"><input type="checkbox" checked={v.answers.goodBooks} disabled={busy} onChange={(e) => void save({ goodBooks: e.target.checked })} />優良な電子帳簿の届出を出してある</label>
+            <label className="exp-check"><input type="checkbox" checked={v.answers.goodBooks} disabled={busy} onChange={(e) => void save({ goodBooks: e.target.checked })} />{v.year >= 2027 ? '優良な電子帳簿か、デジタルシームレス保存の届出を出してある' : '優良な電子帳簿の届出を出してある'}</label>
           </>
         )}
         <Notes value={v.answers.notes} busy={busy} onSave={(notes) => void save({ notes })} />

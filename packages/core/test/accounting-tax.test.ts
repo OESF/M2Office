@@ -5,13 +5,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { BK_TAX_LIMITS, bkShiftMonth, type BkTaxRecord } from '@m2office/shared';
-import { MockPageFetcher, type LlmProvider } from '../src/index.js';
+import { MemoryAccountingStore, MockPageFetcher, type LlmProvider } from '../src/index.js';
 import { ACCOUNTING_TOOLS } from '../src/accounting/tools.js';
 import { RULE_QUOTES, STAMP, STAMP_CUT, stampOf } from '../src/accounting/law/small-taxes.js';
 import { checkReading, readFacts, readValues } from '../src/accounting/tax-ai.js';
 import { completeJson } from '../src/expenses/json.js';
 import { taxCalc, withheld, type TaxCompany, type TaxValues } from '../src/accounting/tax-calc.js';
-import { TAX_INDEX_URL, isTaxUrl, readTaxIndex, readTaxPage } from '../src/accounting/tax-pages.js';
+import { SOLE_AREAS, TAX_INDEX_URL, TaxPages, isTaxUrl, readTaxIndex, readTaxPage } from '../src/accounting/tax-pages.js';
 import { company, ok } from './accounting-company.js';
 
 const CO: TaxCompany = {
@@ -159,9 +159,16 @@ const page = (title: string, body: string) => `<html><head><title>x｜国税庁<
 
 test('ページ: 国税庁の決まった場所だけを読み、本文と法令の時点を取り出す', () => {
   assert.ok(isTaxUrl(RULE_QUOTES.repairSmall.url) && isTaxUrl(TAX_INDEX_URL) && isTaxUrl(RULE_QUOTES.stampMail.url));
-  for (const u of ['https://www.nta.go.jp.example/taxes/shiraberu/taxanswer/hojin/5402.htm', 'http://www.nta.go.jp/taxes/shiraberu/taxanswer/hojin/5402.htm', `${RULE_QUOTES.cap.url}?q=1`, 'https://www.nta.go.jp/taxes/shiraberu/taxanswer/shotoku/1100.htm']) assert.ok(!isTaxUrl(u), u);
+  for (const u of ['https://www.nta.go.jp.example/taxes/shiraberu/taxanswer/hojin/5402.htm', 'http://www.nta.go.jp/taxes/shiraberu/taxanswer/hojin/5402.htm', `${RULE_QUOTES.cap.url}?q=1`, 'https://www.nta.go.jp/taxes/shiraberu/taxanswer/sozoku/4102.htm']) assert.ok(!isTaxUrl(u), u);
   const p = readTaxPage(page('No.9999 見本', '<p>本文の 1 行目です</p>'), RULE_QUOTES.cap.url, '2026-12-20T00:00:00Z');
   assert.deepEqual([p.title, p.asOf, p.text.includes('電話'), p.text.includes('ホーム')], ['No.9999 見本', '2026-04-01', false, false]);
+});
+
+test('題名の一覧: 法人には所得税のページを、個人事業には法人税のページを出さない', async () => {
+  const body = ['hojin/5402', 'shotoku/1120', 'shohi/6101'].map((x) => `<li><a href="/taxes/shiraberu/taxanswer/${x}.htm">${x.split('/')[1]} 見本</a></li>`).join('');
+  const pages = new TaxPages({ fetcher: new MockPageFetcher({ [TAX_INDEX_URL]: { body } }), store: new MemoryAccountingStore(), now: () => new Date('2027-01-01T00:00:00Z'), log: { warn() {}, info() {}, error() {} } as never });
+  assert.deepEqual((await pages.index()).map((r) => r.code), ['5402', '6101']);
+  assert.deepEqual((await pages.index(SOLE_AREAS)).map((r) => r.code), ['1120', '6101']);
 });
 
 test('確かめ: ページに無い抜き書き・数字・税の減る額は出さず、分からない条件があれば言い切らない', () => {

@@ -47,7 +47,9 @@ import { AccountingClosing, type ClosingBooks, type ClosingDeps } from './closin
 import { AccountingOutlook } from './outlook-service.js';
 import { matchLoan, type CashInput } from './cash.js';
 import { AccountingParties } from './parties-service.js';
-import { AccountingCash, accountingLoanKey, solePlans } from './cash-service.js';
+import { AccountingCash, accountingLoanKey } from './cash-service.js';
+import { OwnerOutlook } from './owner-outlook-service.js';
+import { solePlans } from './sole-plans.js';
 import { AccountingBank } from './bank-service.js';
 import { AccountingBudget } from './budget-service.js';
 import { AccountingMoves } from './moves.js';
@@ -243,6 +245,8 @@ export class AccountingService {
   /** 個人事業の、事業主の期限（第61.12節） */
   /** 個人事業の期限のうち、事業主のもの（区画を見られる人だけ） */
   readonly ownerDeadlines: OwnerDeadlines;
+  /** 事業主の、税と保険料の見込み（第61.22.6節） */
+  readonly ownerOutlook: OwnerOutlook;
   /** 科目の一覧の読み込み（第58.24節）。 */
   readonly accounts: AccountingAccounts;
   /** 意思決定支援へ会社の数字を渡す口（第58.25節） */
@@ -302,10 +306,11 @@ export class AccountingService {
     });
     this.outlook = new AccountingOutlook({
       store: deps.store, closing: this.closing, now: this.now, llmFor: deps.llmFor, cashAccounts: (c) => this.cashAccounts(c),
-      open: corporateOnly(viewerOpen),
+      open: corporateOnly(viewerOpen), openSole: async (who) => ((await this.form(who.tenantId)) === 'sole' ? viewerOpen(who) : null),
     });
+    this.ownerOutlook = new OwnerOutlook({ store: deps.store, closing: this.closing, income: this.income, cashAccounts: (c) => this.cashAccounts(c), llmFor: deps.llmFor, record, now: this.now, log: this.log });
     this.ownerDeadlines = new OwnerDeadlines({
-      store: deps.store, income: this.income, sole: this.sole, now: this.now, record,
+      store: deps.store, income: this.income, sole: this.sole, outlook: this.ownerOutlook, now: this.now, record,
       admins: async (tenantId) => (await deps.repo.listUsers(tenantId)).filter((u) => u.status === 'active' && u.roles.includes('admin')).map((u) => u.id),
     });
     this.deadlines = new AccountingDeadlines({
@@ -318,7 +323,7 @@ export class AccountingService {
       },
     });
     this.cash = new AccountingCash({
-      store: deps.store, files: deps.files, outlook: this.outlook, deadlines: this.deadlines, returns: this.returns, corporate: this.corporate, open: viewerOpen, officerOpen, record,
+      store: deps.store, files: deps.files, outlook: this.outlook, deadlines: this.deadlines, owner: this.ownerOutlook, returns: this.returns, corporate: this.corporate, open: viewerOpen, officerOpen, record,
       cashAccounts: (c) => this.cashAccounts(c), sync: (tenantId) => this.sync(tenantId), llmFor: deps.llmFor, now: this.now, log: this.log, records: (c) => this.cashRecords(c as Ctx),
     });
     this.parties = new AccountingParties({
@@ -402,7 +407,7 @@ export class AccountingService {
     });
     this.tax = new AccountingTax({
       store: deps.store, outlook: this.outlook, deadlines: this.deadlines, now: this.now, log: this.log, llmFor: deps.llmFor, fetcherFor: deps.taxPagesFor ?? (() => null),
-      open: corporateOnly(viewerOpen),
+      open: viewerOpen, mine: (who) => this.ownerOutlook.facts(who), openMine: async (who) => (await this.load(who.tenantId)) ?? { error: NO_START },
     });
   }
 
@@ -1890,10 +1895,9 @@ export class AccountingService {
 
   /**
    * 「相談する」の欄（第58.22.6節）。税の質問なら根拠を付けて答え、そうでなければ経営の相談に答える。どちらかは AI が見分ける。
+   * 個人事業で、事業主個人の所得税の質問なら、確定申告の区画を見られる人にだけ答え、残さない（第61.22.7節）。
    */
   async question(who: BkUser, input: TaxInput): Promise<Fail | { advice: BkAdvice } | { tax: BkTaxRecord }> {
-    // 個人事業の税の質問は、所得税の決まりで答えるまで（第61.18節の段 3）経営の相談として受ける
-    if ((await this.form(who.tenantId)) === 'sole') return this.consult(who, input.question);
     const r = await this.tax.ask(who, input);
     return 'advice' in r ? this.consult(who, input.question) : r;
   }

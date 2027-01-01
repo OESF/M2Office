@@ -67,6 +67,8 @@ export const bkCashLead = (v: Pick<BkCashView, 'lowest'>): string => (v.lowest.a
 /** 「お金の予定」の画面に出すもの。 */
 export interface BkCashView {
   today: string;
+  /** 事業主の税と保険料も入っているか（見てよい人の画面だけ。第61.22.6節） */
+  owner: boolean;
   /** 期間の終わりの日 */
   until: string;
   /** 帳簿の、いまの手元のお金 */

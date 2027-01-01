@@ -4,7 +4,7 @@
 
 import assert from 'node:assert/strict';
 import { HR_COMPARTMENT, DEFAULT_TENANT_SETTINGS, DEFAULT_USER_SETTINGS, type BkEntry, type Notification, type TenantSettings } from '@m2office/shared';
-import { AccountingService, MemoryAccountingStore, type AccountingStore, type BkUser, type Repository, type StoredDoc } from '../src/index.js';
+import { AccountingService, MemoryAccountingStore, type AccountingStore, type BkUser, type LlmProvider, type PageFetcher, type Repository, type StoredDoc } from '../src/index.js';
 
 /** 2026-12-03（木）10:00（日本時間） */
 export const NOW = new Date('2026-12-03T01:00:00Z');
@@ -20,7 +20,7 @@ export const invoice = (id: string, over: Partial<StoredDoc> = {}): StoredDoc =>
   items: [], taxLines: [{ rate: 10, base: 100_000, tax: 10_000 }], subtotal: 100_000, total: 110_000, deliveryIds: [], invoiceId: null, createdAt: '2026-11-10T00:00:00Z', updatedAt: '2026-11-10T00:00:00Z', ...over,
 } as unknown as StoredDoc);
 
-export function setup(o: { guess?: (text: string) => Guess; start?: string | null; settings?: Partial<TenantSettings['accounting']>; ai?: boolean; store?: AccountingStore; tenant?: string; hr?: boolean; form?: TenantSettings['company']['businessForm']; /** どの物件の分か（`business`・`R1`・`common`、借りている人なら `T1`。相手の名前から） */ rental?: (party: string) => string | null } = {}) {
+export function setup(o: { guess?: (text: string) => Guess; start?: string | null; settings?: Partial<TenantSettings['accounting']>; ai?: boolean; store?: AccountingStore; tenant?: string; hr?: boolean; form?: TenantSettings['company']['businessForm']; /** どの物件の分か（`business`・`R1`・`common`、借りている人なら `T1`。相手の名前から） */ rental?: (party: string) => string | null; /** 税の質問のテストで使う AI と、国税庁のページ */ llm?: LlmProvider; pages?: PageFetcher } = {}) {
   let clock = NOW;
   let settings: TenantSettings = {
     ...DEFAULT_TENANT_SETTINGS, hr: { ...DEFAULT_TENANT_SETTINGS.hr, enabled: o.hr === true }, company: { ...DEFAULT_TENANT_SETTINGS.company, fiscalYearStartMonth: 4, ...(o.form ? { businessForm: o.form } : {}) },
@@ -59,9 +59,9 @@ export function setup(o: { guess?: (text: string) => Guess; start?: string | nul
   const service = new AccountingService({
     store, repo, now: () => clock, files: { put: async (t: string, k: string, b: Uint8Array) => { files.set(`${t}/${k}`, b); }, get: async (t: string, k: string) => files.get(`${t}/${k}`) ?? null, remove: async () => undefined },
     expenses: { listItems: async () => data.expenses } as never, payroll: { listRuns: async () => data.runs, listSlips: async (_t: string, id: string) => (data.slips as { runId?: string }[]).filter((x) => !x.runId || !data.runs.some((r) => (r as { id: string }).id === x.runId) || x.runId === id) } as never, employees: { listEmployees: async () => data.people } as never,
-    sales: { listDocs: async () => docs, listOrders: async () => data.orders as never }, llmFor: async () => llm as never,
+    sales: { listDocs: async () => docs, listOrders: async () => data.orders as never }, llmFor: async () => (o.llm ?? llm) as never, ...(o.pages ? { taxPagesFor: () => o.pages! } : {}),
   });
-  return { service, store, notes, audits, docs, data, prompts, files, setClock: (s: string) => { clock = new Date(s); }, settings: () => settings };
+  return { service, store, notes, audits, docs, data, prompts, files, setClock: (s: string) => { clock = new Date(s); }, saveAccounting: (p: object) => { settings = { ...settings, accounting: { ...settings.accounting, ...p } }; }, settings: () => settings };
 }
 export type S = ReturnType<typeof setup>;
 

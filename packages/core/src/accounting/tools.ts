@@ -9,14 +9,15 @@
  * - 数字を調べる・書類を入れる・現金の出し入れを入れる・経営の相談・「もしも」の計算・事情を覚える
  * - 個人事業の家事按分を、根拠と一緒に決める（第61.7節）
  * - 貸している物件の収支を調べる・物件と借りている人を入れる・相手の支払いが不動産の分かを決める（第61.22.5節）
- * - 個人事業主の確定申告の、足りない答えと額を調べる・答えを 1 つ入れる・証明書を読み取る（第61.14節、ADR-0207）。**事業主と許した人だけ。拡張機能からは使えない**
+ * - 個人事業主の確定申告の、足りない答えと額を調べる・答えを 1 つ入れる・証明書を読み取る（第61.14節、ADR-0207）・税の見込み（第61.22.6節）・所得税の質問（第61.22.7節）。**事業主と許した人だけ。拡張機能からは使えない**
  * - **締める・開け直す・年度を閉じる・書き出すツールは持たない。** 月の締めはお金の確定なので、人が画面で押す（第58.8節・第9.4.0節）
  *
  * 会社が会計を切っているとき・利用範囲の外の人・帳簿を見られない人には「使えない」と返す（処理が呼ぶたびに確かめる）。
  * 明細と書類の言葉は社外の人の言葉なので、結果に `untrusted` を付ける（不変則 I-6）。
  */
 
-import { BK_BUDGET_LINES, BK_COMMON_NAME, BK_RENTAL_ALL, BK_RENTAL_KINDS, BK_RENTAL_USES, BK_INCOME_BILLS, BK_INCOME_CREDITS, BK_INCOME_DISABILITY, BK_INCOME_GIFTS, BK_INCOME_GIFT_WAYS, BK_INCOME_LIFE, BK_INCOME_QUAKE, BK_INCOME_SMALL, BK_INCOME_SPECIALS, BK_INCOME_WIDOW, BK_DEADLINE_KINDS, BK_OWNER_DEADLINES, BK_CASH_SURE, BK_DECIDED_LABELS, BK_MEASURES, BK_MEASURE_KINDS, BK_PLAN_KINDS, BK_SECTION_LABELS, bkEntryNumber, type BkBudgetSums, type BkBudgetView, type BkEntry, type BkLease, type BkRental, type BkPlan, type BkIncomeView, type BkMeasureId, type BkRange, type BkVoucher, type BkAccount, type BkRepeatView, type BkMoveView } from '@m2office/shared';
+import { BK_BUDGET_LINES, BK_OWNER_MEASURES, BK_COMMON_NAME, BK_RENTAL_ALL, BK_RENTAL_KINDS, BK_RENTAL_USES, BK_INCOME_BILLS, BK_INCOME_CREDITS, BK_INCOME_DISABILITY, BK_INCOME_GIFTS, BK_INCOME_GIFT_WAYS, BK_INCOME_LIFE, BK_INCOME_QUAKE, BK_INCOME_SMALL, BK_INCOME_SPECIALS, BK_INCOME_WIDOW, BK_DEADLINE_KINDS, BK_OWNER_DEADLINES, BK_CASH_SURE, BK_DECIDED_LABELS, BK_MEASURES, BK_MEASURE_KINDS, BK_PLAN_KINDS, BK_SECTION_LABELS, bkEntryNumber, type BkBudgetSums, type BkBudgetView, type BkEntry, type BkLease, type BkRental, type BkPlan, type BkIncomeView, type BkMeasureId, type BkRange, type BkVoucher, type BkAccount, type BkRepeatView, type BkMoveView } from '@m2office/shared';
+import type { BkOwnerMeasureId, BkTaxAnswer } from '@m2office/shared';
 import { loadFile } from '../files/service.js';
 import type { Tool, ToolContext } from '../tools/registry.js';
 import { common, opt, rArr, rNum, rObj, rStr } from '../tools/returns.js';
@@ -228,7 +229,7 @@ export const accountingOutlook: Tool = {
   risk: 'read',
   activityLabel: '年度の見込みを計算しています',
   helpText: '年度の終わりの利益・税金・手元のお金の見込みと、税を減らす方法を出します',
-  description: '年度の終わりまでの利益・法人税など・消費税・税を納めた後の手元のお金の見込みと、税を減らす特例の比べを返す。「今年の税金はいくらくらい？」「何か節税できる？」に使う。measure を渡すと、その特例を入れた見込みを after に返す（「共済に 120 万円入ったら」は measure: fund、amount: 1200000。残さない）。'
+  description: '年度の終わりまでの利益・法人税など・消費税・税を納めた後の手元のお金の見込みと、税を減らす特例の比べを返す。「今年の税金はいくらくらい？」「何か節税できる？」に使う。**個人事業では、利益と消費税の見込みだけを返す**（所得税などの見込みは、事業主と許された人だけが別の業務で聞ける。note をそのまま伝える）。measure を渡すと、その特例を入れた見込みを after に返す（「共済に 120 万円入ったら」は measure: fund、amount: 1200000。残さない）。'
     + '**返った額をそのまま伝え、新しい数字を作らない。** tax は税の増減（マイナスは減る）、cash は手元のお金の増減で、必ず並べて伝える。state が maybe は条件が分からないもの、no は使えないもの',
   args: { properties: { measure: { type: 'string', enum: Object.keys(BK_MEASURES), description: Object.entries(BK_MEASURES).map(([k, v]) => `${k}: ${v}`).join('、') }, amount: { type: 'number', description: 'その特例に使う額（円）。言われていなければ省く' } } },
   returns: { properties: {
@@ -246,8 +247,9 @@ export const accountingOutlook: Tool = {
     if ('error' in r) return { available: false, reason: r.error };
     const o = r.outlook;
     if (!o.base) return { available: false, reason: o.stop };
+    const note = o.taxStop || ((await service.form(ctx.tenantId)) === 'sole' ? '所得税・住民税・保険料の見込みと、税を減らす方法の比べは、事業主と許された人だけが、「確定申告の準備」に聞くか、個人事業会計の「税の見込み」で見られます' : '');
     return {
-      available: true, year: `${o.from}〜${o.to}`, closedTo: o.closedTo, ...(o.taxStop ? { note: o.taxStop } : {}), profit: o.base.pretax, tax: range(o.base.tax), consumption: range(o.base.consumption), cash: range(o.base.cash),
+      available: true, year: `${o.from}〜${o.to}`, closedTo: o.closedTo, ...(note ? { note } : {}), profit: o.base.pretax, tax: range(o.base.tax), consumption: range(o.base.consumption), cash: range(o.base.cash),
       ...(id && o.chosen ? { after: { tax: o.chosen.tax?.mid, consumption: o.chosen.consumption?.mid, cash: o.chosen.cash?.mid } } : {}), dues: o.dues,
       measures: o.measures.filter((m) => !id || m.id === id).map((m) => ({ id: m.id, title: m.title, kind: BK_MEASURE_KINDS[m.kind], state: m.state, amount: m.amount ?? undefined, tax: m.tax ?? undefined, cash: m.cash ?? undefined, later: m.later, until: m.untilText, how: m.how, gap: m.gap, asks: m.asks.map((a) => (a.words ? `${a.label}（${a.words.join('・')}）` : a.label)), filing: m.filing })),
       leftovers: o.leftovers.map((l) => l.body), planned: o.planned, notes: o.notes, path: `${ACCOUNTING_PATH}/outlook`,
@@ -255,8 +257,15 @@ export const accountingOutlook: Tool = {
   },
 };
 
+/** 税の質問への答えの、秘書に返す形。 */
+const taxOut = (a: BkTaxAnswer): Record<string, unknown> => ({
+  state: a.state, conclusion: a.conclusion, cases: a.cases, figures: a.figures, options: a.options.map((o) => ({ label: o.label, expense: o.expense ?? undefined, tax: o.tax ?? undefined, cash: o.cash ?? undefined, later: o.later })),
+  asks: a.asks.map((q) => ({ key: q.key, label: q.label, choices: q.choices.map((x) => `${x.value}: ${x.label}`) })), todo: a.todo, notes: a.notes, planned: a.planned, sources: a.sources.map((s) => ({ title: s.title, url: s.url, asOf: s.asOf })),
+  ...(a.help ? { phone: `${a.help.phone}（${a.help.menu}・${a.help.hours}）` } : {}),
+});
+
 /**
- * 税の質問に、国税庁のページと会社の帳簿を根拠に答える（第58.22節、ADR-0186）。
+ * 税の質問に、国税庁のページと会社の帳簿を根拠に答える（第58.22節、ADR-0186。個人事業は第61.22.7節）。
  *
  * @remarks 危険度 `read`。帳簿は変えない。外に出すのは国税庁のページの URL だけ。答えは「税の質問と答え」に残る
  */
@@ -282,16 +291,12 @@ export const accountingTax: Tool = {
   async invoke(args, ctx) {
     const service = ctx.accounting?.service;
     if (!service || !(await service.canView(who(ctx)))) return UNAVAILABLE;
+    // 事業主個人の所得税の質問には答えない（この業務の記録は、ほかの人も見られることがあり、7 日では消えない）
     const answers = Array.isArray(args['answers']) ? Object.fromEntries(args['answers'].flatMap((a: unknown) => { const m = /^(\w{1,60})\s{0,9}[=:：＝]/.exec(str(a)); const v = m ? str(a).slice(m[0].length).trim() : ''; return m && v ? [[m[1], v]] : []; })) : {};
-    const r = await service.tax.ask(who(ctx), str(args['id']) ? { id: args['id'], answers, wrong: args['wrong'] } : { question: args['question'] });
+    const r = await service.tax.ask(who(ctx), str(args['id']) ? { id: args['id'], answers, wrong: args['wrong'] } : { question: args['question'] }, 'point');
     if ('error' in r) return { available: false, reason: r.error };
     if ('advice' in r) return { available: false, reason: '税の決まりの質問ではありません。経営の相談は accounting.advise、税金の見込みは accounting.outlook で答えてください' };
-    const a = r.tax.answer;
-    return {
-      available: true, untrusted: true, id: r.tax.id, state: a.state, conclusion: a.conclusion, cases: a.cases, figures: a.figures, options: a.options.map((o) => ({ label: o.label, expense: o.expense ?? undefined, tax: o.tax ?? undefined, cash: o.cash ?? undefined, later: o.later })),
-      asks: a.asks.map((q) => ({ key: q.key, label: q.label, choices: q.choices.map((x) => `${x.value}: ${x.label}`) })), todo: a.todo, notes: a.notes, planned: a.planned, sources: a.sources.map((s) => ({ title: s.title, url: s.url, asOf: s.asOf })),
-      ...(a.help ? { phone: `${a.help.phone}（${a.help.menu}・${a.help.hours}）` } : {}), path: `${ACCOUNTING_PATH}/advice`,
-    };
+    return { available: true, untrusted: true, id: r.tax.id, ...taxOut(r.tax.answer), path: `${ACCOUNTING_PATH}/advice` };
   },
 };
 
@@ -315,10 +320,12 @@ export const accountingPlan: Tool = {
   async invoke(args, ctx) {
     const service = ctx.accounting?.service;
     if (!service) return UNAVAILABLE;
-    // 個人事業には年度の見込みが無いので、お金の予定にだけ入れる
+    // 個人事業の予定は、「お金の予定」と同じ 1 つの一覧に入れる（第61.22.6節）
     if (await service.form(ctx.tenantId) === 'sole') {
       const p = await service.cash.addPlan(who(ctx), readSpokenPlan(args));
-      return 'error' in p ? { available: false, reason: p.error } : { available: true, saved: planText(p.plan), path: `${ACCOUNTING_PATH}/advice` };
+      if ('error' in p) return { available: false, reason: p.error };
+      const now = await service.outlook.view(who(ctx));
+      return { available: true, saved: planText(p.plan), profit: 'error' in now ? undefined : range(now.outlook.base?.pretax ?? null), path: `${ACCOUNTING_PATH}/outlook` };
     }
     const r = await service.outlook.addPlan(who(ctx), readSpokenPlan(args));
     if ('error' in r) return { available: false, reason: r.error };
@@ -665,6 +672,76 @@ export const accountingIncome: Tool = {
       ...(v.answers.checked || v.stop ? {} : { specials: Object.values(BK_INCOME_SPECIALS) }),
       deadlines: (due?.rows ?? []).map((x) => x.item).filter((i) => (i.state === 'open' || i.state === 'late') && i.left <= 120).map((i) => ({ title: i.title, by: i.by, date: i.date, state: i.state, why: i.why, ...(i.miss ? { miss: i.miss } : {}), notes: i.notes })),
     };
+  },
+};
+
+const OWNER_STATE = { ok: '使える', maybe: '条件を確かめる', near: 'あと少し', no: 'いまは使えない' } as const;
+
+/**
+ * 事業主の「税の見込み」: 所得税・住民税・個人事業税・消費税・国民健康保険と、納めた後の手元のお金、税を減らす手の比べ（第61.22.6節）。
+ *
+ * @remarks 危険度 `read`。事業主本人と、本人が許した人だけ。額はすべて決まった計算が作る。`measure` を渡した「もしも」は残さない
+ */
+export const accountingIncomeOutlook: Tool = {
+  name: 'accounting.income_outlook',
+  risk: 'read',
+  activityLabel: '税の見込みを計算しています',
+  helpText: '今年の所得税・住民税・国民健康保険などの見込みと、税を減らす方法を比べます（個人事業主と、許した人だけ）',
+  description: '個人事業主の、この年の終わりまでの見込みを返す: 所得税・住民税・個人事業税・消費税・国民健康保険・国民年金と、すべて納めた後の手元のお金。「今年の税金はいくらくらい？」「住民税はいつ、いくら？」「節税できることはある？」に使う。measure を渡すと、その手を入れた見込みを after に返す（「共済に月 5 万円入ったら」は measure: mutual、amount: 50000。残さない）。'
+    + '**返った額をそのまま伝え、新しい数字を作らない。** tax と insurance は税と保険料の増減（マイナスは減る）、cash は手元のお金の増減で、必ず並べて伝える。later（受け取るときの税・引き出せない年数など）も省かない。「入るべき」とは言わない',
+  args: { properties: { measure: { type: 'string', enum: Object.keys(BK_OWNER_MEASURES), description: Object.entries(BK_OWNER_MEASURES).map(([k, v]) => `${k}: ${v}`).join('、') }, amount: { type: 'number', description: 'その手に使う額（円）。共済・iDeCo・経営セーフティ共済・家族への給与は 1 か月の額、ほかは今年の合計。言われていなければ省く' }, year: { type: 'number', description: '何年の分か（西暦）。言われていなければ渡さない' } } },
+  returns: { properties: {
+    ...common('available', 'reason'), year: opt(rNum('年')), closed_to: opt(rStr('締めた最後の月')), profit: RANGE('事業の利益の見込み'), income_tax: RANGE('所得税の見込み'), resident_tax: RANGE('住民税の見込み（翌年の 6 月から納める）'), business_tax: RANGE('個人事業税の見込み'), consumption: RANGE('消費税の見込み'), insurance: RANGE('国民健康保険の見込み'),
+    pension: opt(rNum('1 年の国民年金')), living: opt(rNum('1 か月の生活費')), cash: RANGE('すべて納めて、生活費を引いた後の手元のお金'),
+    after: opt(rObj({ income_tax: rNum('所得税'), resident_tax: rNum('住民税'), insurance: opt(rNum('国民健康保険')), cash: opt(rNum('手元のお金')) }, 'measure を入れた見込み（ふつうの額）')),
+    dues: opt(rArr(rObj({ label: rStr('税'), on: rStr('納める日'), amount: rNum('額（マイナスは戻る額）') }, '納めるもの'), 'これから納める日と額')),
+    measures: opt(rArr(rObj({ id: rStr('手の ID'), title: rStr('手'), kind: rStr('種類'), state: rStr('使えるか'), amount: opt(rNum('計算に使った額')), tax: opt(rNum('税の増減')), insurance: opt(rNum('保険料の増減')), cash: opt(rNum('手元のお金の増減')), later: rStr('後の年のこと'), until: rStr('いつまでに'), how: rArr(rStr('条件'), '条件と計算のもと'), asks: rArr(rStr('質問'), '本人に聞くこと') }, '手'), '税を減らす手')),
+    lacks: opt(rArr(rStr('中身'), '額を出せないものと、そのわけ')), notes: opt(rArr(rStr('中身'), 'どう見積もったか')), path: opt(rStr('画面の場所')),
+  } },
+  async invoke(args, ctx) {
+    const service = incomeOf(ctx);
+    if (!service) return INCOME_CLOSED;
+    const id = Object.hasOwn(BK_OWNER_MEASURES, str(args['measure'])) ? str(args['measure']) as BkOwnerMeasureId : null;
+    const r = await service.ownerOutlook.tryOut(who(ctx), id, typeof args['amount'] === 'number' ? args['amount'] : null, args['year']);
+    if ('error' in r) return { available: false, reason: r.error };
+    if ('closed' in r) return { available: false, reason: '税の見込みを見られるのは、事業主本人と、本人が許した人だけです' };
+    const o = r.outlook;
+    if (!o.base) return { available: false, reason: o.stop };
+    return {
+      available: true, year: o.year, closed_to: o.closedTo, profit: o.base.profit, income_tax: o.base.income, resident_tax: o.base.resident, business_tax: range(o.base.business), consumption: range(o.base.consumption), insurance: range(o.base.insurance), pension: o.pension ?? undefined, living: o.living.amount, cash: range(o.base.cash),
+      ...(id && o.chosen ? { after: { income_tax: o.chosen.income.mid, resident_tax: o.chosen.resident.mid, insurance: o.chosen.insurance?.mid, cash: o.chosen.cash?.mid } } : {}), dues: o.dues,
+      measures: o.measures.filter((m) => !id || m.id === id).map((m) => ({ id: m.id, title: m.title, kind: BK_MEASURE_KINDS[m.kind], state: OWNER_STATE[m.state], amount: m.amount ?? undefined, tax: m.tax ?? undefined, insurance: m.insurance ?? undefined, cash: m.cash ?? undefined, later: m.later, until: m.untilText, how: m.how, asks: m.asks.map((a) => a.label) })),
+      lacks: o.lacks, notes: o.notes, path: `${SOLE_ACCOUNTING_PATH}/forecast`,
+    };
+  },
+};
+
+/**
+ * 事業主個人の所得税の質問に、国税庁のページを根拠に答える（第61.22.7節）。
+ *
+ * @remarks 危険度 `read`。事業主本人と、本人が許した人だけ。**問いも答えも帳簿に残さない**（業務の記録は 7 日で消える）。外に出すのは国税庁のページの URL だけ
+ */
+export const accountingIncomeQuestion: Tool = {
+  name: 'accounting.income_question',
+  risk: 'read',
+  activityLabel: '国税庁のページで確かめています',
+  helpText: '「医療費はいくらから引ける？」などの所得税の質問に、国税庁のページを根拠に答えます（個人事業主と、許した人だけ）',
+  description: '事業主本人と家族の所得税・確定申告の決まりの質問に、国税庁のページを読んで答える。「医療費はいくらから引ける？」「妻がパートで 150 万円稼いだら、配偶者の控除はどうなる？」に使う。question は言われた言葉のまま（額と、だれのことかを落とさない）。人の名前は「妻」「子」などに言い換える。state が ask なら、asks の質問を聞き、答えをもらったら、同じ question と、これまでの答えすべてを told（「聞いたこと=答え」）に入れて、もう一度呼ぶ。'
+    + '**conclusion をそのまま伝え、自分の知識で足したり変えたりしない。** cases の holds が assumed のものは答えの前提で、結論のあとに短く添える。違うと言われたら、told に「前提の text=違う」を入れて呼び直す。unsure は確かめきれなかったもので、言い切らずに phone を伝える。税がいくらになるかは accounting.income_outlook か accounting.income',
+  args: { properties: { question: { type: 'string', description: '質問（利用者の言葉のまま。人の名前は入れない）' }, told: { type: 'array', description: 'これまでに聞いたことと、その答え', items: { type: 'string', description: '「聞いたこと=答え」の形' } } }, required: ['question'] },
+  returns: { properties: {
+    ...common('available', 'reason', 'untrusted'), state: opt(rStr('answer / ask / unsure / outside / refused')), conclusion: opt(rStr('結論')), cases: opt(rArr(rObj({ text: rStr('条件'), holds: rStr('yes / no / unknown（分からない）/ assumed（前提に置いた）/ todo（これからすれば満たせる）/ rare（めったに無い例外）') }, '条件'), '条件と、本人への当てはめ')),
+    asks: opt(rArr(rObj({ key: rStr('鍵'), label: rStr('質問'), choices: rArr(rStr('値: 言葉'), '選べる答え') }, '質問'), '利用者に聞くこと')), todo: opt(rArr(rStr('中身'), 'すること')), notes: opt(rArr(rStr('中身'), '添えること')),
+    sources: opt(rArr(rObj({ title: rStr('題名'), url: rStr('URL'), asOf: rStr('いつ現在の法令か') }, 'ページ'), '根拠のページ')), phone: opt(rStr('確かめる電話相談')),
+  } },
+  async invoke(args, ctx) {
+    const service = incomeOf(ctx);
+    if (!service) return INCOME_CLOSED;
+    const told = (Array.isArray(args['told']) ? args['told'] : []).flatMap((x: unknown) => { const s = str(x); const at = Math.max(s.lastIndexOf('='), s.lastIndexOf('＝')); return at > 0 ? [{ label: s.slice(0, at).trim(), text: s.slice(at + 1).trim() }] : []; });
+    const r = await service.tax.askPersonal(who(ctx), { question: args['question'], told });
+    if ('error' in r) return { available: false, reason: r.error };
+    const { figures: _f, options: _o, planned: _p, ...out } = taxOut(r.tax.answer);
+    return { available: true, untrusted: true, ...out };
   },
 };
 
@@ -1539,4 +1616,4 @@ function withSample(t: Tool): Tool {
 }
 
 /** 会計のツール。 */
-export const ACCOUNTING_TOOLS: Tool[] = [accountingNumbers, accountingAddVoucher, accountingAddCash, accountingAdvise, accountingWhatIf, accountingOutlook, accountingTax, accountingDeadlines, accountingFiled, accountingPlan, accountingCash, accountingCashLine, accountingAddLoan, accountingLate, accountingBreakdown, accountingRepeats, accountingAddRepeat, accountingStopRepeat, accountingUnits, accountingSetUnit, accountingMarkUnit, accountingRentals, accountingSetRental, accountingSetTenant, accountingAddLease, accountingMarkRental, accountingBudget, accountingBudgetDraft, accountingBudgetEdit, accountingBudgetUndo, accountingBudgetDecide, accountingBankDocs, accountingMoves, accountingChooseMove, accountingDropMove, accountingLateMailContext, accountingLateMailDraft, accountingLateMailSent, accountingRemember, accountingShare, accountingSoleChecks, accountingSoleSettings, accountingIncome, accountingIncomeAnswer, accountingIncomeProof].map(withSample);
+export const ACCOUNTING_TOOLS: Tool[] = [accountingNumbers, accountingAddVoucher, accountingAddCash, accountingAdvise, accountingWhatIf, accountingOutlook, accountingTax, accountingDeadlines, accountingFiled, accountingPlan, accountingCash, accountingCashLine, accountingAddLoan, accountingLate, accountingBreakdown, accountingRepeats, accountingAddRepeat, accountingStopRepeat, accountingUnits, accountingSetUnit, accountingMarkUnit, accountingRentals, accountingSetRental, accountingSetTenant, accountingAddLease, accountingMarkRental, accountingBudget, accountingBudgetDraft, accountingBudgetEdit, accountingBudgetUndo, accountingBudgetDecide, accountingBankDocs, accountingMoves, accountingChooseMove, accountingDropMove, accountingLateMailContext, accountingLateMailDraft, accountingLateMailSent, accountingRemember, accountingShare, accountingSoleChecks, accountingSoleSettings, accountingIncome, accountingIncomeAnswer, accountingIncomeProof, accountingIncomeOutlook, accountingIncomeQuestion].map(withSample);

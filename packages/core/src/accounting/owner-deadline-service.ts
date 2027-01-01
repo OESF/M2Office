@@ -16,12 +16,15 @@ import type { IncomeReturns } from './returns/income-service.js';
 import type { AccountingSole } from './sole.js';
 import { buildIncomeDeadlines } from './sole-deadlines.js';
 import type { AccountingStore } from './store.js';
+import type { OwnerOutlook } from './owner-outlook-service.js';
 
 /** `AccountingService` から借りる処理。 */
 export interface OwnerDeadlineDeps {
   store: AccountingStore;
   income: IncomeReturns;
   sole: AccountingSole;
+  /** 10 月と 12 月の、見込みの知らせ（第61.22.6節） */
+  outlook: OwnerOutlook;
   /** 会社の管理者（事業主がまだ決まっていないときに知らせる相手） */
   admins: (tenantId: string) => Promise<string[]>;
   record: (who: Who, action: string, detail: Record<string, unknown>) => Promise<void>;
@@ -106,7 +109,11 @@ export class OwnerDeadlines {
       if (stage === null || (m.notified.get(key) ?? []).some((x) => x >= String(stage))) continue;
       if (await (m.owner ? store.claimIncomeDeadline(c.tenantId, m.owner.userId, key, String(stage)) : store.claimDeadline(c.tenantId, key, String(stage)))) list.push(noticeOf(r.item));
     }
-    if (m.owner) list.push(...await this.expiring(c.tenantId, m.owner.userId, today));
+    if (m.owner) {
+      list.push(...await this.expiring(c.tenantId, m.owner.userId, today));
+      const o = await this.deps.outlook.notice(c.tenantId, m.owner.userId);
+      if (o) list.push({ ...o, managers: false });
+    }
     this.seen.set(c.tenantId, today);
     return { userIds: m.owner ? [m.owner.userId, ...m.owner.allowed] : admins, list };
   }

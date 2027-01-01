@@ -153,6 +153,45 @@ export function carryIncome(p: BkIncomeAnswers): BkIncomeAnswers {
   };
 }
 
+/** 事業主の見込みのもと。 */
+export interface OutlookGround {
+  c: ClosingBooks; owner: BkOwner; answers: BkIncomeAnswers;
+  /** 前の年の額で補ったものの名前 */
+  filled: string[];
+  filed: BkIncomeFiled | null; last: BkIncomeFiled | null; statement: BkSoleStatementView; withheld: number; losses: BkIncomeLoss[];
+  /** 前の年の申告納税額（予定納税のもと） */
+  priorTax: number | null;
+  /** 年の途中から付け始めた帳簿か（開業した年を除く） */
+  partial: boolean; years: number[];
+}
+
+/** 今年まだ聞いていない額を、前の年の答えで補う（見込みだけに使う。医療費と寄附は、年ごとに違うので補わない）。 */
+export function fillIncome(a: BkIncomeAnswers, prev: BkIncomeAnswers | null): { answers: BkIncomeAnswers; filled: string[] } {
+  if (!prev) return { answers: a, filled: [] };
+  const filled = new Set<string>();
+  const from = <T extends { amount: number | null }>(now: T[], was: T[], same: (x: T, y: T) => boolean, name: (x: T) => string): T[] => now.map((x, i) => {
+    const y = x.amount === null ? was.find((w, j) => j === i && same(x, w)) ?? was.find((w) => same(x, w)) : null;
+    if (!y?.amount) return x;
+    filled.add(name(x));
+    return { ...x, amount: y.amount };
+  });
+  const kin = (x: BkIncomeRelative, y: BkIncomeRelative | null | undefined): BkIncomeRelative => {
+    if (x.pay !== null || !y || y.pay === null) return x;
+    filled.add(`${x.name || 'ご家族'}の収入`);
+    return { ...x, pay: y.pay, pension: y.pension, other: y.other };
+  };
+  const answers: BkIncomeAnswers = {
+    ...a, social: from(a.social, prev.social, (x, y) => x.label === y.label, (x) => x.label), small: from(a.small, prev.small, (x, y) => x.kind === y.kind, (x) => BK_INCOME_SMALL[x.kind]),
+    life: from(a.life, prev.life, (x, y) => x.company === y.company && x.kind === y.kind, () => '生命保険料'), earthquake: from(a.earthquake, prev.earthquake, (x, y) => x.company === y.company && x.kind === y.kind, () => '地震保険料'),
+    spouse: a.spouse ? kin(a.spouse, prev.spouse) : null, relatives: a.relatives.map((x) => kin(x, prev.relatives.find((y) => y.name === x.name && y.birthDate === x.birthDate))),
+  };
+  const was = prev.housing;
+  if (answers.housing && was && answers.housing.loans.some((l) => l.balance === null)) {
+    answers.housing = { ...answers.housing, loans: answers.housing.loans.map((l, i) => { const y = was.loans[i]; if (l.balance !== null || !y?.balance) return l; filled.add('住宅ローンの残高'); return { ...l, balance: y.balance }; }) };
+  }
+  return { answers, filled: [...filled] };
+}
+
 /** 決算書から、申告書のもとになる額を取る。専従者給与と青色申告特別控除は、事業と不動産の計。 */
 export function incomeBooks(s: BkSoleStatementView): Omit<BkIncomeBooks, 'withheld' | 'workers'> {
   const blue = s.filing === 'blue';
@@ -360,6 +399,23 @@ export class IncomeReturns {
     return {
       c, owner, priorTax: last?.filed?.boxes['50'] ?? (current ? priorBoxes(current.answers, now - 1) : null), openedOn: dayOf(current?.answers.openedOn) ?? dayOf(last?.answers.openedOn),
       returns: saved.filter((s) => s.year >= Number(c.start.slice(0, 4))).map((s) => { const law = incomeTaxRules(s.year); return { year: s.year, due: law?.dueOn ?? `${s.year + 1}-03-15`, transferOn: law?.transferOn ?? '', filed: s.row?.filed?.on ?? null, loss: s.year === now - 1 && loss }; }),
+    };
+  }
+
+  /**
+   * 事業主の見込みのもと（第61.22.6節）。今年まだ聞いていない額は、前の年の答えで補う。
+   *
+   * @returns 区画を見られなければ `closed`。その年の帳簿が無ければ `null`
+   */
+  async forOutlook(who: Who, year: number): Promise<Fail | { closed: BkIncomeClosed } | OutlookGround | null> {
+    const g = await this.gate(who);
+    if ('error' in g || 'closed' in g) return g;
+    if (year < Number(g.c.start.slice(0, 4))) return null;
+    const [cur, prev, book] = await Promise.all([this.answers(who, g.owner.userId, year), this.deps.store.getIncome(who.tenantId, who.userId, g.owner.userId, year - 1), this.deps.sole.forIncome(g.c, year)]);
+    const { answers, filled } = fillIncome(cur.answers, prev ? mergeIncome(DEFAULT_INCOME_ANSWERS, obj(prev.answers)) : null);
+    return {
+      c: g.c, owner: g.owner, answers, filled, filed: cur.filed, last: cur.last, statement: book.statement, withheld: book.withheld.map((w) => answers.payers.find((p) => p.party === w.party)?.withheld ?? w.withheld).reduce((n, x) => n + x, 0),
+      losses: cur.last ? lossesAfter(cur.last, year - 1) : answers.losses, priorTax: cur.last?.boxes['50'] ?? priorBoxes(answers, year - 1), partial: book.partial && !book.founded, years: this.yearOf(g, year)?.years ?? [],
     };
   }
 

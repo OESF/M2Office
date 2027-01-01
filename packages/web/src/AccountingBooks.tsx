@@ -12,7 +12,7 @@ import { AccountingCash } from './AccountingCash.js';
 import { Breakdown, LatePayments } from './AccountingParties.js';
 import { api, describeError, type AccountingOverview } from './api.js';
 import { AccountSelect, EntryItem, monthText } from './AccountingEntry.js';
-import { TaxAnswer, type TaxSeed } from './AccountingTax.js';
+import { TaxAnswer, toldOf, type TaxSeed } from './AccountingTax.js';
 import { UnitBooks } from './AccountingUnits.js';
 import { ExpenseNoteText, today, yen, type ExpenseNote } from './ExpenseForm.js';
 
@@ -249,8 +249,11 @@ export function AccountingAdvice({ officer, seed, onSeedEnd, onSlip, onDebate, o
   const ask = (input: Parameters<typeof api.accounting.consult>[0]) => run('ask', async () => {
     const r = await api.accounting.consult(input);
     setAnswer(r);
-    if ('tax' in r) setPast((l) => [r.tax, ...l.filter((x) => x.id !== r.tax.id)]);
+    // 事業主個人の所得税の答えは残らないので、一覧に並べない
+    if ('tax' in r && r.tax.id) setPast((l) => [r.tax, ...l.filter((x) => x.id !== r.tax.id)]);
   });
+  /** 残していない答えの続き（事業主個人の所得税。第61.22.7節）。 */
+  const more = (r: BkTaxRecord, answers: Record<string, string>, wrong?: string) => run('ask', async () => { setAnswer(await api.accounting.incomeQuestion(r.question, toldOf(r, answers, wrong))); });
   const question = (text: string) => { setQ(text); window.scrollTo({ top: 0, behavior: 'smooth' }); void ask({ question: text }); };
   const earlier = past.filter((x) => !(answer && 'tax' in answer && answer.tax.id === x.id));
   const remember = (text: string) => run('note', async () => { const r = await api.accounting.addNote(text); setNotes((l) => [r.note, ...l]); setMemo(''); });
@@ -266,7 +269,7 @@ export function AccountingAdvice({ officer, seed, onSeedEnd, onSlip, onDebate, o
       {seed && <p className="small">{seed.label} について聞きます <button className="link small" onClick={onSeedEnd}>キャンセル</button></p>}
       <ExpenseNoteText note={note} />
       {answer && 'advice' in answer && <div className="card"><AdviceView a={answer.advice} onAnswer={(x) => setMemo(`${x} → `)} onAsk={question} />{onDebate && <button className="btn ghost small" disabled={!!busy} onClick={() => void run('debate', async () => onDebate((await api.decisions.start({ topic: answer.advice.question })).id))}>{busy === 'debate' ? '始めています…' : '討論にかける'}</button>}</div>}
-      {answer && 'tax' in answer && <div className="card"><TaxAnswer r={answer.tax} busy={!!busy} onAnswer={(answers) => void ask({ id: answer.tax.id, answers })} onWrong={(premise) => void ask({ id: answer.tax.id, wrong: [premise] })} onSlip={onSlip} /></div>}
+      {answer && 'tax' in answer && <div className="card"><TaxAnswer r={answer.tax} busy={!!busy} onAnswer={(answers) => void (answer.tax.personal ? more(answer.tax, answers) : ask({ id: answer.tax.id, answers }))} onWrong={(premise) => void (answer.tax.personal ? more(answer.tax, {}, premise) : ask({ id: answer.tax.id, wrong: [premise] }))} onSlip={onSlip} /></div>}
       {earlier.length > 0 && (
         <details className="exp-rules"><summary>これまでの税の質問（{earlier.length}）</summary>
           {earlier.map((x) => <details key={x.id} className="bk-past"><summary>{x.question} <span className="small muted">{new Date(x.askedAt).toLocaleDateString('ja-JP', { timeZone: 'Asia/Tokyo' })}</span></summary><TaxAnswer r={x} busy={!!busy} onAnswer={(answers) => void ask({ id: x.id, answers })} onWrong={(premise) => void ask({ id: x.id, wrong: [premise] })} onSlip={onSlip} /></details>)}

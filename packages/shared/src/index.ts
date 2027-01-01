@@ -59,6 +59,7 @@ export * from './types/accounting-income.js';
 export * from './my-number.js';
 export * from './types/accounting-corporate.js';
 export * from './types/accounting-outlook.js';
+export * from './types/accounting-owner-outlook.js';
 export * from './types/accounting-cash.js';
 export * from './types/accounting-parties.js';
 export * from './types/accounting-units.js';

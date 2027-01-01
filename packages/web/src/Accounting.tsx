@@ -1,7 +1,7 @@
 /**
  * @file 会計の画面（仕様書 第58章）。口座/カード/現金・伝票入力・確認待ち・月の締め・決算・申告・帳簿・年度の見込み・経営の相談・書き出し・設定。
  *
- * 個人事業会計（第61章）も同じ画面で、法人だけの部分（法人税の申告・年度の見込み）の代わりに「按分」と「決算書」を出す。申告は消費税だけ。
+ * 個人事業会計（第61章）も同じ画面で、法人だけの部分（法人税の申告）の代わりに「按分」「決算書」「確定申告」「税の見込み」を出す。申告は消費税だけ。
  * 月を締めるのは、経理の担当がこの画面で押したときだけ（お金の確定。第9.4.0節）。説明文は常に出さない（原則 u11）が、ベータ版であることだけはどのタブでも出す（第58.28節）。
  */
 
@@ -11,6 +11,7 @@ import { api, describeError, type AccountingOverview } from './api.js';
 import { AccountingAdvice, AccountingBooks } from './AccountingBooks.js';
 import { AccountingClosing } from './AccountingClosing.js';
 import { AccountingOutlook } from './AccountingOutlook.js';
+import { AccountingForecast } from './AccountingForecast.js';
 import { AccountingIncome } from './AccountingIncome.js';
 import { AccountingRentals } from './AccountingRentals.js';
 import { AccountingReturn } from './AccountingReturn.js';
@@ -24,10 +25,7 @@ import type { TaxSeed } from './AccountingTax.js';
 import { ExpenseNoteText, today, yen, type ExpenseNote } from './ExpenseForm.js';
 
 /** 帳簿の画面のタブ。 */
-export type AccountingTab = 'slip' | 'review' | 'close' | 'closing' | 'statement' | 'return' | 'books' | 'outlook' | 'advice' | 'export' | 'settings' | 'shares' | 'income' | 'rentals';
-
-/** 法人だけのタブ（個人事業会計では出さない。第61.18節）。 */
-const CORPORATE_TABS: ReadonlySet<AccountingTab | null> = new Set(['outlook']);
+export type AccountingTab = 'slip' | 'review' | 'close' | 'closing' | 'statement' | 'return' | 'books' | 'outlook' | 'advice' | 'export' | 'settings' | 'shares' | 'income' | 'forecast' | 'rentals';
 
 /** 会計の画面。`sole` なら個人事業会計の場所から開いた。出す部分は会社の事業の形態で決める。 */
 export function Accounting({ tab, onTab, changeKey, onDebate, onOpenRun, sole }: {
@@ -52,12 +50,12 @@ export function Accounting({ tab, onTab, changeKey, onDebate, onOpenRun, sole }:
   const isSole = (o.form ?? (sole ? 'sole' : 'corporation')) === 'sole';
   const tabs: [AccountingTab | null, string][] = [
     ...(work ? [[null, '口座/カード/現金'], ['slip', '伝票入力'], ['review', `確認待ち${o.toReview + o.loose > 0 ? `（${o.toReview + o.loose}）` : ''}`], ['close', '月の締め'], ['closing', '決算'], ...(isSole ? [['statement', '決算書']] : [])] as [AccountingTab | null, string][] : []),
-    ...(o.ready && o.income ? [['income', '確定申告']] as [AccountingTab, string][] : []),
+    ...(o.ready && o.income ? [['income', '確定申告'], ['forecast', '税の見込み']] as [AccountingTab, string][] : []),
     ...(work ? [['return', isSole ? '消費税の申告' : '申告']] as [AccountingTab, string][] : []),
-    ...(see ? [['books', '帳簿'], ...(isSole && o.rentals && (o.rentals.count > 0 || tab === 'rentals') ? [['rentals', `不動産${o.rentals.loose > 0 ? `（${o.rentals.loose}）` : ''}`]] : []), ...(isSole ? [['shares', '按分']] : []), ['outlook', '年度の見込み'], ['advice', '経営の相談']] as [AccountingTab, string][] : []),
+    ...(see ? [['books', '帳簿'], ...(isSole && o.rentals && (o.rentals.count > 0 || tab === 'rentals') ? [['rentals', `不動産${o.rentals.loose > 0 ? `（${o.rentals.loose}）` : ''}`]] : []), ...(isSole ? [['shares', '按分']] : []), ['outlook', isSole ? '利益の見込み' : '年度の見込み'], ['advice', '経営の相談']] as [AccountingTab, string][] : []),
     ...(work ? [['export', '書き出し']] as [AccountingTab, string][] : []),
     ...(officer || o.roles.admin || o.roles.hr ? [['settings', '設定']] as [AccountingTab, string][] : []),
-  ].filter(([t]) => !isSole || !CORPORATE_TABS.has(t));
+  ];
   if (tabs.length === 0) return <p className="muted">帳簿は、まだ始まっていません。経理の担当（{o.officers.map((u) => u.name).join('・')}）が、付け始める月を決めると見られます。</p>;
   const current = (tabs.some(([t]) => t === tab) ? tab : tabs[0]![0]);
   const key = `${changeKey}|${o.syncedAt ?? ''}`;
@@ -71,7 +69,7 @@ export function Accounting({ tab, onTab, changeKey, onDebate, onOpenRun, sole }:
       {officer && o.ready && !o.aiReady && <p className="exp-warn small">AI につながっていないため、科目を自動で決められません。分からないものは「確認待ち」に残ります。</p>}
       {current === null && <Money o={o} onChanged={load} />}
       {current === 'slip' && <AccountingSlip o={o} changeKey={key} start={words} onChanged={load} />}
-      {current === 'review' && <Review o={o} changeKey={key} onChanged={load} onTax={isSole ? undefined : (s) => { setSeed(s); onTab('advice'); }} />}
+      {current === 'review' && <Review o={o} changeKey={key} onChanged={load} onTax={(s) => { setSeed(s); onTab('advice'); }} />}
       {current === 'close' && <Close o={o} onChanged={load} onTab={onTab} sole={isSole} />}
       {current === 'rentals' && <AccountingRentals o={o} changeKey={key} onChanged={load} onTab={onTab} />}
       {current === 'shares' && <AccountingShares o={o} onChanged={load} />}
@@ -80,8 +78,9 @@ export function Accounting({ tab, onTab, changeKey, onDebate, onOpenRun, sole }:
       {current === 'return' && <AccountingReturn o={o} changeKey={key} onTab={onTab} sole={isSole} />}
       {current === 'income' && <AccountingIncome changeKey={key} onTab={work ? onTab : undefined} />}
       {current === 'books' && <AccountingBooks o={o} changeKey={key} onChanged={load} />}
-      {current === 'outlook' && <AccountingOutlook changeKey={key} onTab={onTab} />}
-      {current === 'advice' && <AccountingAdvice officer={work} key={seed?.entryId ?? ''} seed={isSole ? null : seed} onSeedEnd={() => setSeed(null)} onSlip={work ? (w) => { setWords(w); onTab('slip'); } : undefined} onDebate={onDebate} onOpenRun={onOpenRun} onReview={() => onTab('review')} />}
+      {current === 'outlook' && <AccountingOutlook changeKey={key} onTab={onTab} sole={isSole} />}
+      {current === 'forecast' && <AccountingForecast changeKey={key} onTab={onTab} />}
+      {current === 'advice' && <AccountingAdvice officer={work} key={seed?.entryId ?? ''} seed={seed} onSeedEnd={() => setSeed(null)} onSlip={work ? (w) => { setWords(w); onTab('slip'); } : undefined} onDebate={onDebate} onOpenRun={onOpenRun} onReview={() => onTab('review')} />}
       {current === 'export' && <Export o={o} />}
       {current === 'settings' && <AccountingSettingsForm o={o} onSaved={load} onTab={onTab} />}
     </div>

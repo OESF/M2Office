@@ -28,7 +28,9 @@ import { nextOpenDay } from './returns/books.js';
 import { obj, str } from './returns/common.js';
 import type { CorporateReturns } from './returns/corporate-service.js';
 import type { AccountingReturns } from './returns/service.js';
+import { solePlans } from './sole-plans.js';
 import type { AccountingStore } from './store.js';
+import type { OwnerOutlook } from './owner-outlook-service.js';
 
 type Fail = { error: string };
 type Who = { tenantId: string; userId: string };
@@ -39,6 +41,8 @@ export interface CashDeps {
   files: FileStore;
   outlook: AccountingOutlook;
   deadlines: AccountingDeadlines;
+  /** 事業主の税と保険料（第61.22.6節）。見てよい人のときだけ返る */
+  owner: OwnerOutlook;
   returns: AccountingReturns;
   corporate: CorporateReturns;
   /** 帳簿を見られる人（担当と、担当が許した人）なら帳簿の様子、そうでなければ断りの言葉 */
@@ -71,9 +75,6 @@ const yen = (n: number): string => `${n.toLocaleString('ja-JP')} 円`;
 const man = (n: number): string => (Math.abs(n) >= 10_000 ? `${Math.round(n / 10_000).toLocaleString('ja-JP')} 万円` : yen(n));
 const dayText = (d: string): string => `${Number(d.slice(5, 7))} 月 ${Number(d.slice(8))} 日`;
 const list = (v: unknown, max: number): Record<string, unknown>[] => (Array.isArray(v) ? v.slice(0, max).map(obj) : []);
-
-/** 個人事業の予定（法人は年度の見込みの予定を使う）。 */
-export const solePlans = (cash: Map<string, unknown>): BkPlan[] => list(cash.get('plans'), BK_OUTLOOK_LIMITS.plans) as unknown as BkPlan[];
 
 /** 「もしも」を読める形だけ受け取る。`plan` は予定 1 件の読み方（AI の答えには {@link readSpokenPlan} を渡す）。 */
 export function readTry(v: unknown, plan: typeof readPlan = readPlan): BkCashTry {
@@ -154,7 +155,8 @@ export class AccountingCash {
     return r?.value ? Math.round((r.value * 100) / 78) : null;
   }
 
-  private async input(c: ClosingBooks, months: number): Promise<{ input: CashInput; cash: Map<string, unknown>; plans: (BkPlan & { year: string })[] }> {
+  /** @param owner 事業主の税と保険料も入れるときの、見る人。見てよい人でなければ入らない */
+  private async input(c: ClosingBooks, months: number, owner?: Who): Promise<{ input: CashInput; cash: Map<string, unknown>; plans: (BkPlan & { year: string })[] }> {
     const { store } = this.deps;
     const today = this.today();
     const month = today.slice(0, 7);
@@ -170,9 +172,11 @@ export class AccountingCash {
     const y = bkFiscalYear(c.open, c.fiscalStartMonth);
     const shape = closedTo >= bkShiftMonth(c.start, BK_OUTLOOK_LIMITS.months - 1) ? shapeMonths(books, { start: c.start, closedTo, year: monthsBetween(y.from < c.start ? c.start : y.from, y.to) }) : null;
     const plans = await this.plansOf(c, months, cash);
+    const own = owner && c.form === 'sole' ? await this.deps.owner.cashTaxes(owner, until).catch((err: unknown) => { this.deps.log.warn('お金の予定に入れる事業主の税を計算できませんでした', { tenantId: c.tenantId, err }); return null; }) : null;
     return {
       cash, plans,
       input: {
+        ...(own ? { owner: own } : {}),
         today, months, books, closedTo: closedTo < c.start ? '' : closedTo, shape, entries, cashIds: this.deps.cashAccounts(c), ...records, plans, loans, sole: c.form === 'sole',
         banks: c.banks.map((b) => ({ name: b.name, accountId: b.accountId, kind: b.kind, last: last.get(b.id) ?? null })),
         vouchers: vouchers.map(({ id, party, date, dueOn }) => ({ id, party, date, dueOn })),
@@ -188,8 +192,8 @@ export class AccountingCash {
 
   private monthsOf(v: unknown): number { const n = Number(v); return Number.isInteger(n) && n >= 1 ? Math.min(n, BK_CASH_LIMITS.monthsMax) : BK_CASH_LIMITS.months; }
 
-  private async make(c: ClosingBooks, months: number): Promise<{ view: BkCashView; plan: CashPlan; input: CashInput; cash: Map<string, unknown> }> {
-    const { input, cash, plans } = await this.input(c, months);
+  private async make(c: ClosingBooks, months: number, owner?: Who): Promise<{ view: BkCashView; plan: CashPlan; input: CashInput; cash: Map<string, unknown> }> {
+    const { input, cash, plans } = await this.input(c, months, owner);
     const p = planCash(input);
     const line = this.line(cash, p);
     const { books, cashIds, today } = input;
@@ -199,27 +203,31 @@ export class AccountingCash {
     return {
       plan: p, input, cash,
       view: {
-        today, ...shown, line, alert: findShortage(p, line?.amount ?? 0), loans: loanViews(input.loans, books, today, asOf), plans: plans.map(({ year: _y, ...x }) => x),
+        today, ...shown, owner: !!input.owner, line, alert: findShortage(p, line?.amount ?? 0), loans: loanViews(input.loans, books, today, asOf), plans: plans.map(({ year: _y, ...x }) => x),
         past: ended.map((month) => { const s = Number(obj(cash.get(`snap:${month}`))['closing']); return { month, closing: closing(month), planned: cash.has(`snap:${month}`) && Number.isFinite(s) ? s : null }; }),
       },
     };
   }
 
-  /** 画面と秘書に出すもの。 */
-  async view(who: Who, months?: unknown): Promise<Fail | { cash: BkCashView }> {
+  /**
+   * 画面と秘書に出すもの。
+   *
+   * @param owner 事業主と許された人には、所得税・住民税・事業税・国保も入れる（個人事業の画面だけ）。**秘書・知らせ・経営の相談・銀行に出す資料では渡さない**（ほかの人の目に触れる所に残るため）
+   */
+  async view(who: Who, months?: unknown, owner = false): Promise<Fail | { cash: BkCashView }> {
     const c = await this.deps.open(who);
-    return 'error' in c ? c : { cash: (await this.make(c, this.monthsOf(months))).view };
+    return 'error' in c ? c : { cash: (await this.make(c, this.monthsOf(months), owner ? who : undefined)).view };
   }
 
   /** 残さずに、予定や遅れを入れて計算する（第58.31.3節「もしも」）。言葉で渡されたら、AI が予定に直す。 */
-  async tryOut(who: Who, v: unknown, months?: unknown): Promise<Fail | { result: BkCashTried }> {
+  async tryOut(who: Who, v: unknown, months?: unknown, owner = false): Promise<Fail | { result: BkCashTried }> {
     const c = await this.deps.open(who);
     if ('error' in c) return c;
     const text = str(obj(v)['text'], BK_OUTLOOK_LIMITS.textChars);
     const read = text ? await this.read(c, text) : readTry(v);
     if ('error' in read) return read;
     if (!read.plans?.length && !read.late?.length) return { error: '月と額が分かりませんでした。「3 月に 200 万円の機械を買う」「〇〇商事の入金が 1 か月遅れる」のように書いてください' };
-    const { input, cash } = await this.input(c, this.monthsOf(months));
+    const { input, cash } = await this.input(c, this.monthsOf(months), owner ? who : undefined);
     const before = planCash(input);
     // 買い物や売上の予定は、納める税も変える
     const taxes = read.plans?.length && c.form !== 'sole' ? await this.taxes(c, input.books, bkMonthEnd(bkShiftMonth(input.today.slice(0, 7), input.months)), read.plans) : input.taxes;

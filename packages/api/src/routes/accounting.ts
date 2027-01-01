@@ -163,9 +163,9 @@ export function accountingRoute(deps: AppDeps) {
   // ---- お金の予定と、借入の返済（第58.31節） ---------------------------------------------------------
 
   /** 日ごとの手元のお金と、いちばん少ない日（`months` は 12 まで）。担当と、見ることを許された人。 */
-  app.get('/cash', async (c) => send(c, await service.cash.view(who(c), c.req.query('months'))));
+  app.get('/cash', async (c) => send(c, await service.cash.view(who(c), c.req.query('months'), true)));
   /** 残さずに計算する（本文 `{ text }` か `{ plans, late }`）。 */
-  app.post('/cash/try', async (c) => send(c, await service.cash.tryOut(who(c), await body(c), c.req.query('months'))));
+  app.post('/cash/try', async (c) => send(c, await service.cash.tryOut(who(c), await body(c), c.req.query('months'), true)));
   app.post('/cash/plans', async (c) => send(c, await service.cash.addPlan(who(c), await body(c)), 201));
   app.delete('/cash/plans/:id', async (c) => send(c, ID.test(c.req.param('id')) ? await service.cash.dropPlan(who(c), c.req.param('id')) : { error: '予定が見つかりません' }));
   /** 知らせる境目（本文 `{ amount }`。`null` で元に戻す）。 */
@@ -300,6 +300,18 @@ export function accountingRoute(deps: AppDeps) {
   app.get('/income', async (c) => send(c, await service.income.view(who(c), c.req.query('year'))));
   /** 答えを残す（本文 `{ year, answers }`）。 */
   app.put('/income', async (c) => { const b = await body(c); return send(c, await service.income.answer(who(c), b['year'], b['answers'])); });
+  /** 税と保険料の見込みと、手の比べ（第61.22.6節）。 */
+  app.get('/income/outlook', async (c) => send(c, await service.ownerOutlook.view(who(c), c.req.query('year'))));
+  /** 業種・生活費・選んだ手・質問への答えを残す（本文 `{ year, answers }`）。 */
+  app.put('/income/outlook', async (c) => { const b = await body(c); return send(c, await service.ownerOutlook.save(who(c), b['year'], b['answers'])); });
+  /** 国民健康保険の納付通知書の写真か PDF を読む（`?year=`。本文はファイルの中身そのまま）。ファイルは残さない。 */
+  app.post('/income/outlook/insurance', receiptLimit, async (c) => {
+    const bytes = await bytesOf(c);
+    const kind = receiptKind(bytes);
+    return kind ? send(c, await service.ownerOutlook.readNotice(who(c), c.req.query('year'), { bytes, mimeType: kind === 'pdf' ? 'application/pdf' : `image/${kind}` })) : c.json({ error: '画像（JPEG・PNG・WebP）か PDF を選んでください' }, 415);
+  });
+  /** 事業主個人の所得税の質問（第61.22.7節。本文 `{ question, told: [{ label, text }] }`）。問いも答えも残さない。 */
+  app.post('/income/question', async (c) => { const b = await body(c); return send(c, await service.tax.askPersonal(who(c), { question: b['question'], told: b['told'] })); });
   /** 源泉徴収票・支払調書・控除証明書の写真か PDF を読み、答えに入れる（`?year=`。本文はファイルの中身そのまま）。ファイルは残さない。 */
   app.post('/income/proofs', receiptLimit, async (c) => {
     const bytes = await bytesOf(c);

@@ -367,6 +367,18 @@ iPhone で撮った名刺の写真を渡すと、読み取って Excel に追記
 | 東京都主税局 個人事業税 | 業種と率・年 290 万円の控除・青色申告特別控除を足し戻すこと（同） | https://www.tax.metro.tokyo.lg.jp/kazei/kojin_ji.html |
 | 日本年金機構 国民年金保険料 | 令和 8 年度は月 17,920 円（同） | https://www.nenkin.go.jp/service/kokunen/hokenryo/hokenryo.html |
 | 厚生労働省 iDeCo の拠出限度額の資料 | 自営業の人は、2026 年 12 月分の掛金から国民年金基金などと合わせて月 7.5 万円（検索の結果の抜き書きで読んだ。原文は作るときに読む） | https://www.mhlw.go.jp/content/12500000/001726959.pdf |
+| 租税特別措置法 第25条の2（e-Gov 法令検索） | 令和 9 年分からの青色申告特別控除の額と条件（第61.10節。同） | https://laws.e-gov.go.jp/law/332AC0000000026 |
+| 地方税法（e-Gov 法令検索） | 住民税の控除の額・所得割と均等割・個人事業税の業種と率・納期（第61.22.6節。同） | https://laws.e-gov.go.jp/law/325AC0000000226 |
+| 長野市 令和 9 年度の控除の種類 | 住民税の控除の額の照らし合わせ（同） | https://www.city.nagano.nagano.jp/n062000/contents/p005573.html |
+| 総務省 ふるさと納税のしくみ | 自己負担が 2,000 円で済む上限の計算（同） | https://www.soumu.go.jp/main_sosiki/jichi_zeisei/czaisei/czaisei_seido/furusato/mechanism/deduction.html |
+| 日本年金機構 国民年金の前納 | 先払いの割引と、払える期間（同） | https://www.nenkin.go.jp/service/kokunen/hokenryo/zenno.html |
+| 中小機構 小規模企業共済 | 掛金の上限・加入できる人・解約したときに戻る額（同） | https://www.smrj.go.jp/kyosai/skyosai/features/index.html ・ https://kyosai-web.smrj.go.jp/skyosai/entry/index_02.html ・ https://kyosai-web.smrj.go.jp/customer/skyosai/claim/index_03.html |
+| iDeCo 公式サイト・厚生労働省 国民年金基金の上限の資料 | 掛金の上限（月 7.5 万円）と、合わせて数えるもの（同） | https://www.ideco-koushiki.jp/start/index.html ・ https://www.mhlw.go.jp/content/12503000/001763980.pdf |
+| 厚生労働省 国民健康保険の賦課限度額 | 令和 8 年度の区分ごとの上限（同） | https://www.mhlw.go.jp/content/12401000/001768124.pdf |
+| 新宿区・名古屋市 国民健康保険料の案内 | 納付通知書に書いてあることと、計算のしかた（同） | https://www.city.shinjuku.lg.jp/kenkou/hoken01_000001_00058.html ・ https://www.city.nagoya.jp/kurashi/hoken/1011736/1011793/1011794/1011799.html |
+| 国税庁 No.1120・No.1122・No.1130・No.1155・No.1180・No.1195 | 税の質問の問題集の正解（第61.22.7節。同） | https://www.nta.go.jp/taxes/shiraberu/taxanswer/shotoku/1120.htm ・ https://www.nta.go.jp/taxes/shiraberu/taxanswer/shotoku/1122.htm ・ https://www.nta.go.jp/taxes/shiraberu/taxanswer/shotoku/1130.htm ・ https://www.nta.go.jp/taxes/shiraberu/taxanswer/shotoku/1155.htm ・ https://www.nta.go.jp/taxes/shiraberu/taxanswer/shotoku/1180.htm ・ https://www.nta.go.jp/taxes/shiraberu/taxanswer/shotoku/1195.htm |
+| 国税庁 No.1379・No.7105 | 修繕費・領収書の印紙（同） | https://www.nta.go.jp/taxes/shiraberu/taxanswer/shotoku/1379.htm ・ https://www.nta.go.jp/taxes/shiraberu/taxanswer/inshi/7105.htm |
+| 国税庁 電話相談 | 番号の選び方と受付の時間（同） | https://www.nta.go.jp/taxes/shiraberu/sodan/denwa-sodan/index.htm |
 | 令和 9 年度税制改正の大綱（2026-12-25 閣議決定） | 国民健康保険税の上限の引き上げ・住宅ローン控除の添付書類の見直し（同） | https://www.mof.go.jp/tax_policy/tax_reform/outline/fy2027/20261225taikou.pdf |
 
 国税庁の文が見つからなかったもの: 店舗だけの建物の火災保険と地震保険を全額経費にしてよいと名指しした文・自家用車の按分に絞った文・事業主本人の自宅と店舗の行き来の扱い（第61.7節・Q-609）。

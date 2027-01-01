@@ -48,6 +48,18 @@ export interface TaxCompany {
   asset: { kind: BkAssetKind; years: number | null; label: string } | null;
   /** もう費用の科目に入っている額（仕訳から聞いたとき） */
   booked: number;
+  /** 個人事業の事実（第61.22.7節）。法人なら無い */
+  sole?: SoleTaxFacts;
+}
+
+/** 個人事業の税の質問に使う、帳簿と設定の事実。 */
+export interface SoleTaxFacts {
+  /** 青色申告か */
+  blue: boolean;
+  /** 帳簿に、従業員か家族への給与の支払いがあるか（報酬から源泉徴収をするかが変わる） */
+  paysWages: boolean;
+  /** 家族の給与で届け出た額が、設定にあるか */
+  familyDeclared: boolean;
 }
 
 /** 計算した答え。 */
@@ -67,12 +79,12 @@ export interface TaxCalc {
   deadline?: { kind: BkWatchKind; meeting: string | null };
 }
 
-const yen = (n: number): string => `${Math.round(n).toLocaleString('ja-JP')} 円`;
-const day = (d: string): string => `${d.slice(0, 4)} 年 ${Number(d.slice(5, 7))} 月 ${Number(d.slice(8))} 日`;
+export const yen = (n: number): string => `${Math.round(n).toLocaleString('ja-JP')} 円`;
+export const day = (d: string): string => `${d.slice(0, 4)} 年 ${Number(d.slice(5, 7))} 月 ${Number(d.slice(8))} 日`;
 const before = (d: string): string => new Date(Date.parse(`${d}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
-const num = (v: TaxValues[string] | undefined): number | null => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null);
+export const num = (v: TaxValues[string] | undefined): number | null => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null);
 const planned = (id: (typeof PLANNED_CHANGES)[number]['id']): string[] => PLANNED_CHANGES.filter((p) => p.id === id).map((p) => p.text);
-const isDay = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v));
+export const isDay = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v));
 
 /** 聞くことの決まった形。AI が読み取れなかった値の名前で引く。 */
 export const TAX_ASKS: Record<string, Omit<BkTaxAsk, 'key'>> = {
@@ -91,11 +103,11 @@ export const TAX_ASKS: Record<string, Omit<BkTaxAsk, 'key'>> = {
   diff: { label: '1 か月にいくら変えますか（円）', type: 'yen', choices: [] },
   filing: { label: 'どの届出ですか', type: 'choice', choices: [{ value: 'simple', label: '簡易課税を選ぶ' }, { value: 'simple-off', label: '簡易課税をやめる' }, { value: 'blue', label: '青色申告の承認' }, { value: 'bonus', label: '役員の賞与（事前確定届出給与）' }, { value: 'half', label: '源泉所得税の納期の特例' }, { value: 'extend', label: '申告期限の延長' }] },
 };
-const ask = (...keys: string[]): BkTaxAsk[] => keys.map((key) => ({ key, ...TAX_ASKS[key]! }));
-const blank = (o: Partial<TaxCalc>): TaxCalc => ({ asks: [], conclusion: '', cases: [], figures: [], options: [], todo: [], notes: [], planned: [], rules: [], slip: '', ...o });
+export const ask = (...keys: string[]): BkTaxAsk[] => keys.map((key) => ({ key, ...TAX_ASKS[key]! }));
+export const blank = (o: Partial<TaxCalc>): TaxCalc => ({ asks: [], conclusion: '', cases: [], figures: [], options: [], todo: [], notes: [], planned: [], rules: [], slip: '', ...o });
 
 /** 会社の記帳の仕方に合わせた額（税抜の会社は、税込の額から 10% の消費税を除く）。 */
-function booked(v: TaxValues, total: number, c: TaxCompany): { cost: number; note: string } {
+export function booked(v: TaxValues, total: number, c: TaxCompany): { cost: number; note: string } {
   if (!c.excluded) return { cost: v['taxIncluded'] === false ? Math.floor((total * 110) / 100) : total, note: v['taxIncluded'] === false ? '税込で記帳しているため、10% の消費税を足した額で判定しました' : '' };
   if (v['taxIncluded'] === false) return { cost: total, note: '' };
   return { cost: total - Math.floor((total * 10) / 110), note: `税抜で記帳しているため、10% の消費税を除いた額で判定しました${v['taxIncluded'] === undefined ? '。言われた額は税込とみています' : ''}` };
@@ -103,7 +115,7 @@ function booked(v: TaxValues, total: number, c: TaxCompany): { cost: number; not
 
 /** 払った額のうち、納める消費税から引ける分（本則で納める会社だけ。10% とみる）。 */
 const credit = (c: TaxCompany, paid: number): number => (c.taxable && c.general ? Math.floor((paid * 10) / 110) : 0);
-const creditNote = (c: TaxCompany, paid: number): string => (credit(c, paid) > 0 ? `手元のお金は、納める消費税から ${yen(credit(c, paid))}を引けるとみています（インボイスを受け取っているとき）` : '');
+export const creditNote = (c: TaxCompany, paid: number): string => (credit(c, paid) > 0 ? `手元のお金は、納める消費税から ${yen(credit(c, paid))}を引けるとみています（インボイスを受け取っているとき）` : '');
 
 /** 税額の増減と、手元のお金。払う額はどの処理でも同じ。 */
 function option(c: TaxCompany, label: string, expense: number, paid: number, later: string, open = true): BkTaxOption {
@@ -111,7 +123,7 @@ function option(c: TaxCompany, label: string, expense: number, paid: number, lat
   return { label, expense, tax, cash: tax === null ? null : -paid - tax + credit(c, paid), later, open };
 }
 
-const fakeAsset = (kind: BkAssetKind, years: number | null, cost: number, on: string): BkAsset => ({
+export const fakeAsset = (kind: BkAssetKind, years: number | null, cost: number, on: string): BkAsset => ({
   id: 'x', name: '', kind, accountId: kind, entryId: null, bookedAccountId: null, acquiredOn: on, serviceOn: on, cost, method: 'none', legalYears: years, lifeYears: years, lifeCode: '', businessPct: null, usedMonths: null, openingMonth: null, openingBook: null, manual: {}, disposal: null, note: '', createdAt: '', updatedAt: '',
 });
 
@@ -240,7 +252,7 @@ export function withheld(kind: 'writer' | 'professional' | 'judicial' | 'sales',
 }
 
 /** 個人に払う報酬から、源泉所得税を引くか。 */
-function withholdingCalc(v: TaxValues, c: TaxCompany): TaxCalc {
+export function withholdingCalc(v: TaxValues, c: TaxCompany): TaxCalc {
   const kind = v['payee'];
   if (v['payeeIs'] === 'company') return blank({ conclusion: '会社（法人）への報酬からは、源泉所得税を引きません。請求された額をそのまま払います。', rules: ['company'], cases: [{ text: '相手が国内の会社（法人）', holds: 'yes' }], todo: ['請求書の名前が、法人の名前（株式会社・税理士法人など）かを確かめる'] });
   if (kind !== 'writer' && kind !== 'professional' && kind !== 'judicial' && kind !== 'sales') return blank({});
@@ -269,7 +281,7 @@ function withholdingCalc(v: TaxValues, c: TaxCompany): TaxCalc {
 }
 
 /** 収入印紙。 */
-function stampCalc(v: TaxValues, c: TaxCompany): TaxCalc {
+export function stampCalc(v: TaxValues, c: TaxCompany): TaxCalc {
   const doc = v['doc'];
   const plain = { receipt: [STAMP.receipt, 'stamp17'], 'receipt-other': [STAMP.other, 'stamp17'], contract: [STAMP.second, 'stamp2'], construction: [STAMP.second, 'stamp2'], realestate: [STAMP.first, 'stamp1'], loan: [STAMP.first, 'stamp1'], 'land-lease': [STAMP.first, 'stamp1'], transport: [STAMP.first, 'stamp1'], basic: [STAMP.basic, 'stamp7'], guarantee: [STAMP.guarantee, 'stampList2'], assignment: [STAMP.assignment, 'stampList2'] } as const;
   if (doc === undefined) return blank({ asks: ask('doc') });
@@ -344,7 +356,7 @@ function officerCalc(v: TaxValues, c: TaxCompany): TaxCalc {
 }
 
 /** 届出の期限。 */
-function filingCalc(v: TaxValues, c: TaxCompany): TaxCalc {
+export function filingCalc(v: TaxValues, c: TaxCompany): TaxCalc {
   const kind = v['filing'];
   if (kind === undefined) return blank({ asks: ask('filing') });
   // 締めが遅れている会社でも、今日のある年度で答える
@@ -389,16 +401,17 @@ function measureCalc(v: TaxValues, c: TaxCompany): TaxCalc {
 const CALCS: Partial<Record<BkTaxTopic, (v: TaxValues, c: TaxCompany) => TaxCalc>> = { asset: assetCalc, repair: repairCalc, entertainment: entertainmentCalc, withholding: withholdingCalc, stamp: stampCalc, officer: officerCalc, filing: filingCalc, measure: measureCalc };
 
 /**
- * 計算の付く質問に答える。
+ * 計算の付く質問に答える（法人）。
  *
+ * @param calcs 質問の種類ごとの計算。個人事業は `tax-calc-sole.ts` のものを渡す
  * @returns 計算の無い質問か、読み取った値では計算できないときは `null`（ページの決まりだけで答える）
  */
-export function taxCalc(topic: BkTaxTopic, v: TaxValues, c: TaxCompany): TaxCalc | null {
-  const r = CALCS[topic]?.(v, c);
+export function taxCalc(topic: BkTaxTopic, v: TaxValues, c: TaxCompany, calcs: typeof CALCS = CALCS): TaxCalc | null {
+  const r = calcs[topic]?.(v, c);
   return !r || (!r.conclusion && r.asks.length === 0) ? null : r;
 }
 
 /** 電話相談で選ぶ番号（第58.22.5節）。 */
-export const phoneMenu = (topic: BkTaxTopic, text: string): string => (topic === 'withholding' || /源泉/.test(text) ? '2 番（源泉徴収）' : topic === 'stamp' || /印紙|消費税|インボイス/.test(text) ? '5 番（消費税・印紙税）' : '4 番（法人税）');
+export const phoneMenu = (topic: BkTaxTopic, text: string, sole = false): string => (topic === 'withholding' || /源泉/.test(text) ? '2 番（源泉徴収）' : topic === 'stamp' || /印紙|消費税|インボイス/.test(text) ? '5 番（消費税・印紙税）' : sole ? '1 番（所得税）' : '4 番（法人税）');
 /** 聞き先の形。 */
 export type { BkTaxHelp };

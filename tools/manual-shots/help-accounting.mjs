@@ -12,7 +12,7 @@ import { bankCompany, lateCompany, sampleCompany, unitCompany } from './accounti
 import { ACCOUNT_KIN, ADVICE, LATER_PARTS, ONLY_ANSWER, REPAIR, SLIP, ask, keep, openStep, part, pickList, type, wait } from './accounting-steps.mjs';
 import { GUTTER, marks, takeHelpShots } from './help.mjs';
 import { mount } from './shots.mjs';
-import { MIHON_HOME, NOW_FILING, soleShop } from './sole-sample.mjs';
+import { MIHON_HOME, NOW_FILING, NOW_MIDYEAR, soleShop } from './sole-sample.mjs';
 
 const WIDE = { width: 900, path: '/expense-entry' };
 const office = (tab) => mount('法人会計（ベータ版・評価用）', '/src/Accounting.tsx', 'Accounting', tab);
@@ -74,7 +74,7 @@ await scene(company('may'), [
   ['acc-return', office('return'), bare, part('国に納める税金', '確かめること'), marks([[1, '.segmented, .seg'], [2, 'h3', '国に納める'], [3, 'button', 'e-Tax に読み込むファイル'], [4, 'button', '出したことを残す', 'after'], [5, 'h3', '確かめること']])],
 ]);
 await scene(async () => ({ answer: await soleShop(), now: NOW_FILING }), [
-  ['sole-money', sole(null), wait(500), marks([[1, '[role=tab]', '決算書', 'top'], [2, '[role=tab]', '確定申告', 'top'], [3, '[role=tab]', '消費税の申告'], [4, '[role=tab]', '按分', 'bottom']])],
+  ['sole-money', sole(null), wait(500), marks([[1, '[role=tab]', '決算書', 'top'], [2, '[role=tab]', '確定申告', 'top'], [3, '[role=tab]', '税の見込み', 'bottom'], [4, '[role=tab]', '消費税の申告', 'bottom'], [5, '[role=tab]', '按分', 'bottom']])],
   ['sole-shares', sole('shares'), bare, wait(500), marks([[1, '.exp-item'], [2, 'button', '按分を決める', 'top'], [3, 'button', '全額が事業', 'top'], [4, '.exp-name', '自宅の電気']])],
   ['sole-statement', sole('statement'), bare, wait(800), "for (const r of document.querySelectorAll('tbody tr')) if (r.lastElementChild.textContent.trim() === '0') r.remove()", marks([[1, 'h3, strong, p', '所得金額'], [2, 'label', '確定申告を e-Tax'], [3, 'button', '1 ページ'], [4, 'button', '控え（PDF）', 'left']])],
   ['sole-income', sole('income'), bare, wait(1200), "{ const h = [...document.querySelectorAll('h3')].find((x) => x.textContent === '申告書の欄'); (h.closest('section') ?? h.parentElement).style.display = 'none'; }", marks([[1, 'h3', '期限'], [2, 'h3', '所得税の確定申告'], [3, 'button', 'e-Tax に読み込むファイル'], [4, 'h3', 'あなたのこと'], [5, 'button, label', '源泉徴収票・証明書', 'top']])],
@@ -82,6 +82,9 @@ await scene(async () => ({ answer: await soleShop(), now: NOW_FILING }), [
 ]);
 await scene(async () => ({ answer: await soleShop({}, true), now: NOW_FILING }), [
   ['sole-rentals', sole('rentals'), bare, wait(800), "{ const e = document.querySelector('.exp-bar select'); Object.getOwnPropertyDescriptor(Object.getPrototypeOf(e), 'value').set.call(e, '2026'); e.dispatchEvent(new Event('change', { bubbles: true })); }", wait(800), "document.querySelector('[data-shot] .exp-review > .exp-form:last-of-type')?.remove()", marks([[1, 'button, label', '契約書を読み込む', 'top'], [2, '.bk-checks li', 'みどり荘 佐藤 花子'], [3, 'h3', '不動産の分か'], [4, '.exp-name', 'みどり荘'], [5, 'p', '収入 2,382,000']])],
+]);
+await scene(async () => ({ answer: await soleShop({}, false, 9), now: NOW_MIDYEAR }), [
+  ['sole-forecast', sole('forecast'), bare, wait(1500), keep('.exp-item:has(.bk-measure)', "/^(経営セーフティ共済|ふるさと納税)/.test(x.textContent)"), marks([[1, 'table'], [2, 'summary', 'これから納める日と額'], [3, 'button, label', '国民健康保険の納付通知書'], [4, '.bk-measure'], [5, '.bk-measure label', '使う', 'after'], [6, 'input[placeholder*="医療費"]']])],
 ]);
 await scene(async () => ({ answer: await soleShop({ housing: MIHON_HOME }), now: NOW_FILING }), [
   ['sole-housing', sole('income'), bare, wait(1200), openStep('住宅ローン'), wait(500), part('あなたのこと'), "document.querySelectorAll('.bk-step').forEach((x) => { if (!x.textContent.includes('住宅ローン')) (x.closest('li') ?? x.parentElement).style.display = 'none'; })", "document.querySelectorAll('.bk-closing > .row, .row').forEach((x) => { if (!x.closest('section')) x.style.display = 'none'; })", marks([[1, 'label', '住み始めた日'], [2, 'legend', '家'], [3, 'label', '2026 年の年末の残高', 'top']])],

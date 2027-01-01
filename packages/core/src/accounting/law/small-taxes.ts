@@ -104,6 +104,21 @@ export const RULE_QUOTES = {
   carryback: { url: `${ANSWER}hojin/5763.htm`, text: '青色申告書である確定申告書を提出する事業年度に欠損金額が生じた場合' },
   blue: { url: 'https://www.nta.go.jp/taxes/tetsuzuki/shinsei/annai/hojin/annai/1554_14.htm', text: '青色申告によって申告書を提出しようとする事業年度開始の日の前日まで' },
   extend: { url: `${ANSWER}hojin/5100.htm`, text: '適用を受けようとする事業年度終了の日まで' },
+  // 個人事業（第61.22.7節。2027-01-01 に、同じ時点のページの原文から）
+  sole10: { url: `${ANSWER}shotoku/2100.htm`, text: '取得価額が10万円未満のものは、その取得に要した金額の全額を業務の用に供した年分の必要経費とします' },
+  soleLump3: { url: `${ANSWER}shotoku/2100.htm`, text: 'その一括した減価償却資産の取得価額の合計額の3分の1に相当する金額をその業務の用に供した年以後3年間の各年分において必要経費に算入することができます' },
+  sole40: { url: `${ANSWER}shotoku/2100.htm`, text: '一定の要件を満たす青色申告者が、平成18年4月1日から令和11年3月31日までに取得した取得価額10万円以上40万円未満' },
+  soleRepairKeep: { url: `${ANSWER}shotoku/1379.htm`, text: '通常の維持管理や修理のために支出されるものは必要経費になります' },
+  soleRepairUp: { url: `${ANSWER}shotoku/1379.htm`, text: '資産の使用可能期間を延長させたり、資産の価値を高めたりする部分の支出は資本的支出とされ、修繕費とは区別されます' },
+  soleRepair20: { url: `${ANSWER}shotoku/1379.htm`, text: 'おおむね3年以内の期間を周期として行われる修理、改良などであるとき、または一つの修理、改良などの金額が20万円未満のとき' },
+  soleRepair60: { url: `${ANSWER}shotoku/1379.htm`, text: 'その金額が60万円未満のときまたはその資産の前年末の取得価額のおおむね10パーセント相当額以下であるとき' },
+  soleShare: { url: `${ANSWER}shotoku/2210.htm`, text: 'この家事関連費のうち必要経費になるのは、取引の記録などに基づいて、業務遂行上直接必要であったことが明らかに区分できる場合のその区分できる金額に限られます' },
+  soleFamily: { url: `${ANSWER}shotoku/2075.htm`, text: '専らその事業に従事している人に給与を支払っている場合、その支払った金額のうち、相当であると認められる金額を必要経費とすることができます' },
+  soleFamilyBy: { url: `${ANSWER}shotoku/2075.htm`, text: 'その開始した日や専従者がいることとなった日から2か月以内）までです' },
+  soleFamilyWhite: { url: `${ANSWER}shotoku/2075.htm`, text: '事業専従者控除として、配偶者は最高86万円、15歳以上のその他の親族は最高50万円を必要経費として差し引くことができます' },
+  soleNoWithhold: { url: `${ANSWER}gensen/2502.htm`, text: '給与所得について源泉徴収義務を有する個人以外の個人が支払う弁護士報酬などの報酬・料金については、源泉徴収をする必要はありません' },
+  soleStamp: { url: `${ANSWER}inshi/7125.htm`, text: '自分の生産物を販売する行為や医師、歯科医師、弁護士、公認会計士などの行為は、一般に営業に当たらないとされています' },
+  soleBlue: { url: `${ANSWER}shotoku/2070.htm`, text: '青色申告をしようとする年の3月15日までに「青色申告承認申請書」を納税地の所轄税務署長に提出してください' },
   half: { url: `${ANSWER}gensen/2505.htm`, text: '申請書を提出した月の翌月に源泉徴収する所得税および復興特別所得税から、納期の特例の適用の対象になります' },
 } as const;
 /** 決まりの名前。 */

@@ -268,7 +268,7 @@ export function soleStatement(i: SoleStatementInput): Omit<BkSoleStatementView, 
       rows: [
         { no: '⑥', label: '本年分の不動産所得の金額', amount: Math.max(0, i.property?.before ?? 0) },
         { no: '⑦', label: '青色申告特別控除前の所得金額', amount: Math.max(0, g43) },
-        { no: '⑧', label: deduction.max > 100_000 ? '65 万円又は 55 万円と⑥のいずれか少ない方の金額' : '10 万円と⑥のいずれか少ない方の金額', amount: fromProperty },
+        { no: '⑧', label: i.year >= 2027 && deduction.max > 100_000 ? `${deduction.max / 10_000} 万円と⑥のいずれか少ない方の金額` : deduction.max > 100_000 ? '65 万円又は 55 万円と⑥のいずれか少ない方の金額' : '10 万円と⑥のいずれか少ない方の金額', amount: fromProperty },
         { no: '⑨', label: '青色申告特別控除額', amount: deduction.amount },
       ], total: null,
     };
@@ -289,7 +289,8 @@ export function soleStatement(i: SoleStatementInput): Omit<BkSoleStatementView, 
 
 /**
  * 青色申告特別控除（No.2072）。複式簿記で付け、貸借対照表を付けて期限までに出せば 55 万円、さらに e-Tax で送るか
- * 優良な電子帳簿の届出をすれば 65 万円。所得が少なければ所得まで。令和 9 年分から要件と額が変わるので、その年からは計算しない。
+ * 優良な電子帳簿の届出をすれば 65 万円。令和 9 年分からは、e-Tax で送れば 65 万円、そのうえで優良な電子帳簿か、デジタルシームレス保存の届出があれば 75 万円、
+ * 紙で出せば 10 万円（租税特別措置法 25 条の 2）。どの年も、所得が少なければ所得まで。
  */
 export function blueDeduction(year: number, before: number, a: Pick<BkSoleAnswers, 'etax' | 'goodBooks'>): { amount: number; why: string } {
   const { business, why } = blueDeductions(year, { business: before, property: null, scale: true }, a);
@@ -302,10 +303,11 @@ export function blueDeduction(year: number, before: number, a: Pick<BkSoleAnswer
  * @param p 控除前の所得（無ければ `null`）。`scale` は不動産を事業としての規模で貸しているか。規模でなく、事業の所得も無ければ 10 万円まで
  */
 export function blueDeductions(year: number, p: { business: number | null; property: number | null; scale: boolean }, a: Pick<BkSoleAnswers, 'etax' | 'goodBooks'>): { max: number; business: number; property: number; why: string } {
-  if (year >= 2027) return { max: 0, business: 0, property: 0, why: '令和 9 年分からの青色申告特別控除の決まり（65 万円・75 万円）は、まだ M2Office に入っていません。更新を待ってください' };
   const big = p.business !== null || p.scale;
-  const max = !big ? 100_000 : a.etax || a.goodBooks ? 650_000 : 550_000;
-  const why = !big ? '事業としての規模（おおむね 5 棟か 10 室）ではなく、ほかに事業の所得も無いので 10 万円' : a.etax ? 'e-Tax で期限までに送るので 65 万円' : a.goodBooks ? '優良な電子帳簿の届出をしたので 65 万円' : 'e-Tax で送らないので 55 万円（e-Tax で送れば 65 万円）';
+  const small = '事業としての規模（おおむね 5 棟か 10 室）ではなく、ほかに事業の所得も無いので 10 万円';
+  const [max, why] = !big ? [100_000, small]
+    : year >= 2027 ? (!a.etax ? [100_000, 'e-Tax で送らないので 10 万円（令和 9 年分から）'] : a.goodBooks ? [750_000, 'e-Tax で期限までに送り、優良な電子帳簿などの届出をしたので 75 万円'] : [650_000, 'e-Tax で期限までに送るので 65 万円'])
+      : a.etax ? [650_000, 'e-Tax で期限までに送るので 65 万円'] : a.goodBooks ? [650_000, '優良な電子帳簿の届出をしたので 65 万円'] : [550_000, 'e-Tax で送らないので 55 万円'];
   const [rent, own] = [Math.max(0, p.property ?? 0), Math.max(0, p.business ?? 0)];
   const before = rent + own;
   const property = Math.min(max, rent);

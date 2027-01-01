@@ -63,7 +63,7 @@ test('ワークスペースの画面と URL は行き来できる', () => {
 });
 
 test('知らない URL・読めない ID は、知らない画面として扱う（最初の画面に戻す）', () => {
-  for (const path of ['/unknown', '/sole-accounting/outlook', '/accounting/statement', '/runs', '/runs/a/b', '/agents/%E0%A4%A', '/agents/<script>', '/approvals/x']) {
+  for (const path of ['/unknown', '/accounting/forecast', '/accounting/statement', '/runs', '/runs/a/b', '/agents/%E0%A4%A', '/agents/<script>', '/approvals/x']) {
     assert.deepEqual(parseRoute(path), { kind: 'unknown' }, path);
   }
   assert.equal(routePath({ kind: 'unknown' }), '/');

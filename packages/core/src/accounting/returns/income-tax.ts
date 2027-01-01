@@ -89,6 +89,19 @@ function toPerson(law: IncomeTaxRules, p: BkIncomeRelative): YeaPerson {
   return { name: p.name, relation: p.relation, birthDate: p.birthDate, incomeEstimate: relativeIncome(law, p), disability: p.disability === 'special' && p.cohabiting ? 'special-cohabiting' : p.disability, cohabiting: p.cohabiting };
 }
 
+/** 控除の計算に渡す、本人・家族・保険料。住民税の見込みも、同じものから計算する。 */
+export function incomeFacts(law: IncomeTaxRules, a: BkIncomeAnswers): DeductionFacts {
+  const [L, Q] = [bkPolicyTotals(BK_INCOME_LIFE, a.life), bkPolicyTotals(BK_INCOME_QUAKE, a.earthquake)];
+  return {
+    self: { otherIncome: 0, disability: a.disability, widow: a.widow, workingStudent: a.student },
+    spouse: a.spouse ? toPerson(law, a.spouse) : null, dependents: a.relatives.map((p) => toPerson(law, p)),
+    insurance: {
+      lifeNewGeneral: L.newGeneral, lifeOldGeneral: L.oldGeneral, lifeNewCare: L.care, lifeNewPension: L.newPension, lifeOldPension: L.oldPension,
+      earthquake: Q.quake, oldLongTerm: Q.oldLong, social: 0, smallBusiness: 0,
+    },
+  };
+}
+
 /** 課税される所得金額から、税額を出す（速算表）。 */
 export function incomeTaxOf(law: IncomeTaxRules, taxable: number): { tax: number; percent: number; deduction: number } {
   const b = law.rates.find((x) => x.max === null || taxable <= x.max)!;
@@ -124,14 +137,7 @@ export function calcIncomeTax(i: IncomeTaxInput): IncomeTaxResult {
   if (received > 0) put('カ', received, '源泉徴収票の支払金額の合計');
 
   const [L, Q] = [bkPolicyTotals(BK_INCOME_LIFE, a.life), bkPolicyTotals(BK_INCOME_QUAKE, a.earthquake)];
-  const facts: DeductionFacts = {
-    self: { otherIncome: 0, disability: a.disability, widow: a.widow, workingStudent: a.student },
-    spouse: a.spouse ? toPerson(law, a.spouse) : null, dependents: a.relatives.map((p) => toPerson(law, p)),
-    insurance: {
-      lifeNewGeneral: L.newGeneral, lifeOldGeneral: L.oldGeneral, lifeNewCare: L.care, lifeNewPension: L.newPension, lifeOldPension: L.oldPension,
-      earthquake: Q.quake, oldLongTerm: Q.oldLong, social: 0, smallBusiness: 0,
-    },
-  };
+  const facts = incomeFacts(law, a);
   const family = familyOf(r, law.year, facts);
   const gross = employmentIncome(r, pay);
   const ia = r.incomeAdjustment;

@@ -12,6 +12,17 @@ import { yen } from './ExpenseForm.js';
 /** 仕訳から税の質問をするときに、相談の欄へ渡すもの。 */
 export interface TaxSeed { entryId: string; label: string }
 
+/**
+ * 残していない質問（事業主個人の所得税）の続きに渡す、それまでの答えすべて。
+ *
+ * @param wrong 「違う」と言われた前提
+ */
+export const toldOf = (r: BkTaxRecord, answers: Record<string, string>, wrong?: string): { label: string; text: string }[] => [
+  ...r.facts.map(({ label, text }) => ({ label, text })),
+  ...r.answer.asks.flatMap((a) => (answers[a.key] ? [{ label: a.label, text: a.choices.find((c) => c.value === answers[a.key])?.label ?? answers[a.key]! }] : [])),
+  ...(wrong ? [{ label: wrong, text: '違う' }] : []),
+];
+
 const HOLDS: Record<BkTaxCase['holds'], string> = { yes: '満たす', no: '満たさない', unknown: '分からない', assumed: '前提', todo: 'これからすること', rare: 'めったに無い例外' };
 const signed = (n: number | null): string => (n === null ? '—' : n === 0 ? '変わらない' : `${n > 0 ? '+' : '−'}${yen(Math.abs(n))}`);
 const day = (d: string): string => `${d.slice(0, 4)} 年 ${Number(d.slice(5, 7))} 月 ${Number(d.slice(8, 10))} 日`;
@@ -21,6 +32,9 @@ export function TaxAnswer({ r, busy, onAnswer, onWrong, onSlip }: { r: BkTaxReco
   const a = r.answer;
   const premises = a.state === 'answer' ? a.cases.filter((c) => c.holds === 'assumed') : [];
   const money = a.options.some((o) => o.tax !== null || o.expense !== null);
+  // 個人事業の答えは、所得税の額を出さない（帳簿の担当も読むため）。無い列は出さない
+  const taxes = a.options.some((o) => o.tax !== null);
+  const cashes = a.options.some((o) => o.cash !== null);
   return (
     <div className="bk-advice bk-tax">
       <p className="bk-question">{r.question}</p>
@@ -34,8 +48,8 @@ export function TaxAnswer({ r, busy, onAnswer, onWrong, onSlip }: { r: BkTaxReco
       {a.asks.length > 0 && onAnswer && <AskForm key={a.asks.map((q) => q.key + q.label).join()} asks={a.asks} busy={busy} onAnswer={onAnswer} />}
       {a.options.length > 0 && (
         <div className="table-scroll"><table className="table bk-table bk-return">
-          <thead><tr><th>{money ? '選べる処理' : '場合'}</th>{money && <th className="num">今年の費用</th>}{money && <th className="num">今年の法人税など</th>}<th className="num">手元のお金</th></tr></thead>
-          <tbody>{a.options.map((o) => <tr key={o.label} className={o.open ? '' : 'muted'}><th scope="row">{o.label}{o.later && <span className="small muted">{o.later}</span>}</th>{money && <td className="num">{o.expense === null ? '—' : yen(o.expense)}</td>}{money && <td className="num">{signed(o.tax)}</td>}<td className="num">{signed(o.cash)}</td></tr>)}</tbody>
+          <thead><tr><th>{money ? '選べる処理' : '場合'}</th>{money && <th className="num">{taxes ? '今年の費用' : '今年の経費'}</th>}{taxes && <th className="num">今年の法人税など</th>}{cashes && <th className="num">手元のお金</th>}</tr></thead>
+          <tbody>{a.options.map((o) => <tr key={o.label} className={o.open ? '' : 'muted'}><th scope="row">{o.label}{o.later && <span className="small muted">{o.later}</span>}</th>{money && <td className="num">{o.expense === null ? '—' : yen(o.expense)}</td>}{taxes && <td className="num">{signed(o.tax)}</td>}<td className="num">{signed(o.cash)}</td></tr>)}</tbody>
         </table></div>
       )}
       {a.figures.length > 0 && <dl className="bk-effect">{a.figures.map((f) => <div key={f.label}><dt>{f.label}</dt><dd>{f.value}</dd></div>)}</dl>}

@@ -8,7 +8,7 @@
  */
 
 import type { CompanyDesignView, LawGap, MailOverview, OnsiteLawWatchView, MailThreadDetail, SiteEditView, SlideDesign,
-  BkAccount, BkAccountFile, BkAccountItem, BkAccountPlan, BkListRow, BkAdvice, BkAsset, BkAssetGuess, BkAssetOption, BkBankAccount, BkBankRow, BkCashTried, BkCashView, BkPlan, BkLoanView, BkLoanReading, BkCheck, BkClosingAnswers, BkClosingKind, BkClosingView, BkCorpAnswers, BkCorpFormat, BkCorpView, BkIncomeAnswers, BkIncomeClosed, BkIncomeFormat, BkIncomeRead, BkPriorRead, BkPriorUndo, BkIncomeView, BkCtAnswers, BkDeadlineView, BkOutlookDeals, BkOutlookView, BkPlanDraft, BkFiler, BkReturnFormat, BkReturnView, BkEntry, BkExportFormat, BkMonthResult, BkNote, BkPeriod, BkRule, BkLateView, BkRepeatView, BkBudgetSums, BkBudgetView, BkBankView, BkMoveView, BkStoryPart, BkBreakdown, BkPartyName, BkOpeningPart, BkShare, BkSlipDraft, BkStatements, BkSection, BkTaxRecord, BkTrial, BkUnit, BkUnitResult, BkUnitRule, BkLease, BkPropertyStatement, BkRental, BkRentalResult, BkRentalRule, BkRentCheck, BkUnitShare, BkVoucher, BkWhatIf, BkWhatIfResult, AccountingSettings, BkSampleMark,
+  BkAccount, BkAccountFile, BkAccountItem, BkAccountPlan, BkListRow, BkAdvice, BkAsset, BkAssetGuess, BkAssetOption, BkBankAccount, BkBankRow, BkCashTried, BkCashView, BkPlan, BkLoanView, BkLoanReading, BkCheck, BkClosingAnswers, BkClosingKind, BkClosingView, BkCorpAnswers, BkCorpFormat, BkCorpView, BkIncomeAnswers, BkIncomeClosed, BkIncomeFormat, BkIncomeRead, BkPriorRead, BkPriorUndo, BkIncomeView, BkCtAnswers, BkDeadlineView, BkOutlookDeals, BkOutlookView, BkOwnerOutlookView, BkPlanDraft, BkFiler, BkReturnFormat, BkReturnView, BkEntry, BkExportFormat, BkMonthResult, BkNote, BkPeriod, BkRule, BkLateView, BkRepeatView, BkBudgetSums, BkBudgetView, BkBankView, BkMoveView, BkStoryPart, BkBreakdown, BkPartyName, BkOpeningPart, BkShare, BkSlipDraft, BkStatements, BkSection, BkTaxRecord, BkTrial, BkUnit, BkUnitResult, BkUnitRule, BkLease, BkPropertyStatement, BkRental, BkRentalResult, BkRentalRule, BkRentCheck, BkUnitShare, BkVoucher, BkWhatIf, BkWhatIfResult, AccountingSettings, BkSampleMark,
 } from '@m2office/shared';
 import type { SiteChatAiField, SiteChatConfig, SiteChatQa, SiteChatState } from '@m2office/shared';
 import type { ReceptionCheckinView, ReceptionDevice, ReceptionDeviceRole, ReceptionPurpose, ReceptionResponseKind, ReceptionLanguage, ReceptionSettings, ReceptionSummary, ReceptionVisitView } from '@m2office/shared';
@@ -3016,6 +3016,11 @@ export const api = {
   /** 会計（仕様書 第58章）。 */
   accounting: {
     overview: () => call<AccountingOverview>('/accounting'),
+    /** 事業主の税の見込み（第61.22.6節）と、所得税の質問（第61.22.7節。残らない）。見られるのは事業主本人と、本人が許した人だけ。 */
+    incomeOutlook: (year?: number) => call<{ outlook: BkOwnerOutlookView } | { closed: BkIncomeClosed }>(`/accounting/income/outlook${year ? `?year=${year}` : ''}`),
+    saveIncomeOutlook: (year: number, answers: object) => call<{ outlook: BkOwnerOutlookView }>('/accounting/income/outlook', { method: 'PUT', body: JSON.stringify({ year, answers }) }),
+    readInsuranceNotice: (year: number, file: File) => sendRaw<{ outlook: BkOwnerOutlookView; check: string[] }>('POST', `/accounting/income/outlook/insurance?year=${year}`, file),
+    incomeQuestion: (question: string, told: { label: string; text: string }[]) => call<{ tax: BkTaxRecord }>('/accounting/income/question', { method: 'POST', body: JSON.stringify({ question, told }) }),
     /** 個人事業主の所得税の確定申告（第61.11節）。見られるのは事業主本人と、本人が許した人だけ。 */
     income: (year?: string) => call<{ return: BkIncomeView } | { closed: BkIncomeClosed }>(`/accounting/income${year ? `?year=${year}` : ''}`),
     answerIncome: (year: number, answers: Partial<BkIncomeAnswers>) => call<{ return: BkIncomeView }>('/accounting/income', { method: 'PUT', body: JSON.stringify({ year, answers }) }),

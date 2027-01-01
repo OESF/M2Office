@@ -103,6 +103,7 @@ export const EXPORT_SHEETS: readonly ExportSheet[] = [
   own('decision_check_values', '意思決定支援の確かめた値', 'check_id', { where: MY_CHECK }),
   own('decision_lookbacks', '意思決定支援の振り返り', 'session_id', { where: MY_SESSION }),
   own('bk_income_returns', '所得税の確定申告の答え', 'owner_user_id'),
+  own('bk_owner_outlooks', '税と保険料の見込みへの答え', 'owner_user_id'),
   { table: 'exp_items', part: 'mine', label: '自分の経費', where: "(t.person_kind = 'user' and t.person_id = $2)" },
   { table: 'exp_receipts', part: 'mine', label: '自分の経費の領収書', where: MY_EXPENSE, stored: [{ key: (id) => `expense-receipt-${id}` }] },
   own('exp_passes', '自分の通勤の定期', 'person_id', { where: "(t.person_kind = 'user' and t.person_id = $2)" }),

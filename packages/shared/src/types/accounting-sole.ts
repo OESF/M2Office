@@ -50,9 +50,9 @@ export const BK_SOLE_LIMITS = { familyMax: 10, nameChars: 40, relationChars: 20,
 
 /** 年ごとの、決算書への答え（申告の答えの表に `sole` として残す）。 */
 export interface BkSoleAnswers {
-  /** e-Tax で送るか（65 万円の控除の条件）。送らなければ 55 万円 */
+  /** e-Tax で送るか（65 万円の控除の条件）。送らなければ 55 万円。令和 9 年分からは 10 万円 */
   etax: boolean;
-  /** 優良な電子帳簿の届出をしたか（e-Tax で送らなくても 65 万円になる） */
+  /** 優良な電子帳簿の届出をしたか（e-Tax で送らなくても 65 万円になる）。令和 9 年分からは、優良な電子帳簿かデジタルシームレス保存の届出で、e-Tax と合わせて 75 万円になる */
   goodBooks: boolean;
   /** 本年中における特殊事情 */
   notes: string;

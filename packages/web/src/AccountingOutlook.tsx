@@ -5,7 +5,7 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import { BK_MEASURE_KINDS, BK_OUTLOOK_LIMITS, BK_PLAN_KINDS, bkShiftMonth, type BkMeasure, type BkMeasureAsk, type BkOutlookFacts, type BkOutlookSaved, type BkOutlookTotals, type BkOutlookDeals, type BkOutlookView, type BkPlanDraft, type BkPlanKind, type BkRange } from '@m2office/shared';
+import { BK_MEASURE_KINDS, BK_OUTLOOK_LIMITS, BK_PLAN_KINDS, bkShiftMonth, type BkMeasure, type BkMeasureAsk, type BkOutlookSaved, type BkOutlookTotals, type BkOutlookDeals, type BkOutlookView, type BkPlanDraft, type BkPlanKind, type BkRange } from '@m2office/shared';
 import type { AccountingTab } from './Accounting.js';
 import { monthText } from './AccountingEntry.js';
 import { AccountingDeadlines } from './AccountingDeadlines.js';
@@ -14,12 +14,15 @@ import { api, describeError } from './api.js';
 import { yen, ExpenseNoteText, type ExpenseNote } from './ExpenseForm.js';
 
 const dayText = (d: string) => `${Number(d.slice(0, 4))} 年 ${Number(d.slice(5, 7))} 月 ${Number(d.slice(8))} 日`;
-const signed = (n: number) => `${n > 0 ? '+' : n < 0 ? '−' : ''}${yen(Math.abs(n))}`;
+/** 符号を付けた額。 */
+export const signed = (n: number) => `${n > 0 ? '+' : n < 0 ? '−' : ''}${yen(Math.abs(n))}`;
+/** 低めと高めの幅。同じなら「—」。 */
+export const spanText = (r: BkRange) => (r.low === r.high ? '—' : `${yen(Math.min(r.low, r.high))} 〜 ${yen(Math.max(r.low, r.high))}`);
 const ROWS: [keyof BkOutlookTotals, string][] = [['sales', '売上'], ['pretax', '税引前の利益'], ['tax', '法人税・住民税・事業税'], ['consumption', '消費税'], ['cash', '納めた後の手元のお金']];
 type Save = (p: Partial<BkOutlookSaved> | { facts: Record<string, unknown> }) => void;
 
 /** 「年度の見込み」の画面。 */
-export function AccountingOutlook({ changeKey, onTab }: { changeKey: string; onTab: (t: AccountingTab) => void }) {
+export function AccountingOutlook({ changeKey, onTab, sole = false }: { changeKey: string; onTab: (t: AccountingTab) => void; /** 個人事業会計か（事業の利益と消費税だけを出す。第61.22.6節） */ sole?: boolean }) {
   const [v, setV] = useState<BkOutlookView | null>(null);
   const [deals, setDeals] = useState<BkOutlookDeals | null>(null);
   const [year, setYear] = useState<string | undefined>();
@@ -39,12 +42,12 @@ export function AccountingOutlook({ changeKey, onTab }: { changeKey: string; onT
   return (
     <div className="exp-review bk-closing">
       <div className="row wrap exp-bar">
-        <label>年度<select value={v.to} disabled={busy} onChange={(e) => setYear(e.target.value)}>{[...new Set([v.to, ...v.years])].map((y) => <option key={y} value={y}>{monthText(bkShiftMonth(y, -11))} から {monthText(y)}</option>)}</select></label>
-        {v.closedTo && <span className="muted small">{v.left > 0 ? `${monthText(v.closedTo)}まで締めた帳簿と、残り ${v.left} か月の見積もり` : 'すべて締めた帳簿の額'}</span>}
+        <label>{sole ? '年' : '年度'}<select value={v.to} disabled={busy} onChange={(e) => setYear(e.target.value)}>{[...new Set([v.to, ...v.years])].map((y) => <option key={y} value={y}>{sole ? `${y.slice(0, 4)} 年` : `${monthText(bkShiftMonth(y, -11))} から ${monthText(y)}`}</option>)}</select></label>
+        {v.closedTo && !v.stop && <span className="muted small">{v.left > 0 ? `${monthText(v.closedTo)}まで締めた帳簿と、残り ${v.left} か月の見積もり` : 'すべて締めた帳簿の額'}</span>}
       </div>
       <ExpenseNoteText note={note} />
       {v.stop && <p className="exp-warn small">{v.stop}</p>}
-      {v.base && <Totals v={v} />}
+      {v.base && <Totals v={v} sole={sole} />}
       {v.taxStop && <p className="exp-warn small">{v.taxStop}</p>}
       {v.taxStop && <div className="row"><button className="btn ghost small" onClick={() => onTab('closing')}>決算を開く</button></div>}
       {v.base && <Plans v={v} busy={busy} save={save} onError={(text) => setNote({ kind: 'error', text })} />}
@@ -73,7 +76,7 @@ export function AccountingOutlook({ changeKey, onTab }: { changeKey: string; onT
           <div className="row"><button className="btn ghost small" onClick={() => onTab('closing')}>決算を開く</button></div>
         </section>
       )}
-      <AccountingDeadlines changeKey={changeKey} onTab={onTab} managers />
+      {!sole && <AccountingDeadlines changeKey={changeKey} onTab={onTab} managers />}
       {v.planned.length > 0 && (
         <details className="exp-month"><summary className="small">近く変わる予定（まだ法律ではありません。計算には入れていません）</summary><ul className="bk-checks small">{v.planned.map((t) => <li key={t}>予定: {t}</li>)}</ul></details>
       )}
@@ -83,20 +86,19 @@ export function AccountingOutlook({ changeKey, onTab }: { changeKey: string; onT
 }
 
 /** 利益・税・手元のお金の表と、納める日。 */
-function Totals({ v }: { v: BkOutlookView }) {
+function Totals({ v, sole }: { v: BkOutlookView; sole: boolean }) {
   const now = v.chosen ?? v.base!;
   const wide = v.left > 0;
-  const span = (r: BkRange) => (r.low === r.high ? '—' : `${yen(Math.min(r.low, r.high))} 〜 ${yen(Math.max(r.low, r.high))}`);
   const before = (k: keyof BkOutlookTotals): number | null => (v.previous && k !== 'cash' ? v.previous[k] : null);
   return (
     <section className="card exp-form">
-      <div className="table-scroll"><table className="table bk-table" aria-label="年度の見込み">
-        <thead><tr><th></th>{v.chosen && <th className="num">何もしない</th>}<th className="num">{v.chosen ? '選んだものを入れると' : '見込み'}</th>{wide && <th className="num">低め 〜 高め</th>}{v.previous && <th className="num">前の年度との差</th>}</tr></thead>
+      <div className="table-scroll"><table className="table bk-table" aria-label={sole ? '今年の見込み' : '年度の見込み'}>
+        <thead><tr><th></th>{v.chosen && <th className="num">何もしない</th>}<th className="num">{v.chosen ? '選んだものを入れると' : '見込み'}</th>{wide && <th className="num">低め 〜 高め</th>}{v.previous && <th className="num">{sole ? '前の年との差' : '前の年度との差'}</th>}</tr></thead>
         <tbody>{ROWS.map(([k, label]) => {
           const r = now[k];
           if (!r) return null;
           const p = before(k);
-          return <tr key={k}><th scope="row">{label}</th>{v.chosen && <td className="num muted">{yen(v.base![k]!.mid)}</td>}<td className="num"><strong>{yen(r.mid)}</strong></td>{wide && <td className="num small">{span(r)}</td>}{v.previous && <td className="num small">{p === null ? '—' : signed(r.mid - p)}</td>}</tr>;
+          return <tr key={k}><th scope="row">{sole && k === 'pretax' ? '事業の利益' : label}</th>{v.chosen && <td className="num muted">{yen(v.base![k]!.mid)}</td>}<td className="num"><strong>{yen(r.mid)}</strong></td>{wide && <td className="num small">{spanText(r)}</td>}{v.previous && <td className="num small">{p === null ? '—' : signed(r.mid - p)}</td>}</tr>;
         })}</tbody>
       </table></div>
       {v.dues.map((d) => <p key={d.label} className="small">{d.label}: {dayText(d.on)}までに {d.amount >= 0 ? `${yen(d.amount)}を納めます` : `${yen(-d.amount)}が戻る申告をします`}</p>)}
@@ -150,7 +152,8 @@ function Plans({ v, busy, save, onError }: { v: BkOutlookView; busy: boolean; sa
   );
 }
 
-const STATE: Record<BkMeasure['state'], string> = { ok: '使えます', maybe: '使えるかもしれません', near: 'あと少しで届きます', no: '使えません' };
+/** 使えるかの言葉。 */
+export const MEASURE_STATE: Record<BkMeasure['state'], string> = { ok: '使えます', maybe: '使えるかもしれません', near: 'あと少しで届きます', no: '使えません' };
 
 /** 特例の 1 つ。税と手元のお金を、必ず並べて出す。 */
 function Measure({ m, v, busy, save }: { m: BkMeasure; v: BkOutlookView; busy: boolean; save: Save }) {
@@ -163,7 +166,7 @@ function Measure({ m, v, busy, save }: { m: BkMeasure; v: BkOutlookView; busy: b
   const inReturn = m.id === 'wages' && m.done && !v.saved.chosen.some((x) => x.id === 'wages');
   return (
     <li className="exp-item"><div className="bk-detail exp-outside bk-measure">
-      <div className="row wrap exp-bar"><strong>{m.title}</strong><span className="bk-tag">{BK_MEASURE_KINDS[m.kind]}</span><span className={`bk-state${m.state === 'ok' ? ' is-posted' : ''}`}>{m.done ? '行いました' : STATE[m.state]}</span><span className="grow" />{m.state !== 'no' && m.untilText && <span className="muted small">{m.untilText}</span>}</div>
+      <div className="row wrap exp-bar"><strong>{m.title}</strong><span className="bk-tag">{BK_MEASURE_KINDS[m.kind]}</span><span className={`bk-state${m.state === 'ok' ? ' is-posted' : ''}`}>{m.done ? '行いました' : MEASURE_STATE[m.state]}</span><span className="grow" />{m.state !== 'no' && m.untilText && <span className="muted small">{m.untilText}</span>}</div>
       {m.state !== 'no' && m.tax !== null && m.cash !== null && (
         <dl className="bk-effect">
           <div><dt>{m.kind === 'next' ? '来年度の消費税' : '今年の税'}</dt><dd>{signed(m.tax)}</dd></div>
@@ -186,7 +189,7 @@ function Measure({ m, v, busy, save }: { m: BkMeasure; v: BkOutlookView; busy: b
 }
 
 /** 条件の質問の 1 つ。 */
-function Ask({ a, facts, busy, save }: { a: BkMeasureAsk; facts: BkOutlookFacts; busy: boolean; save: (v: unknown) => void }) {
+export function Ask<K extends string>({ a, facts, busy, save }: { a: Omit<BkMeasureAsk, 'key'> & { key: K }; facts: { [P in K]?: unknown }; busy: boolean; save: (v: unknown) => void }) {
   const cur = facts[a.key];
   const [n, setN] = useState(typeof cur === 'number' ? cur : 0);
   if (a.type === 'yesno') return <Pick label={a.label} value={cur === undefined ? '' : String(cur)} options={{ true: a.words?.[0] ?? 'はい', false: a.words?.[1] ?? 'いいえ' }} blank="選んでください" onChange={(s) => { if (!busy) save(s === '' ? null : s === 'true'); }} />;

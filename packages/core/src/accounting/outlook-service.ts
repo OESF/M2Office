@@ -15,7 +15,8 @@ import type { LlmProvider } from '../llm/provider.js';
 import type { AccountingClosing, ClosingBooks, ClosingBuilt } from './closing-service.js';
 import { compareMeasures, previousTo, previousYear } from './measures.js';
 import { project, totalsAt } from './outlook.js';
-import { returnDue } from './returns/books.js';
+import { nextOpenDay, returnDue } from './returns/books.js';
+import { solePlans } from './sole-plans.js';
 import { isDay, obj, str } from './returns/common.js';
 import type { AccountingStore } from './store.js';
 import type { TaxCompany } from './tax-calc.js';
@@ -29,6 +30,8 @@ export interface OutlookDeps {
   closing: AccountingClosing;
   /** 帳簿を見られる人なら帳簿の様子、そうでなければ断りの言葉 */
   open: (who: Who) => Promise<ClosingBooks | Fail>;
+  /** 個人事業の会社なら、帳簿を見られる人に帳簿の様子（見られなければ断りの言葉）。法人なら `null` */
+  openSole: (who: Who) => Promise<ClosingBooks | Fail | null>;
   cashAccounts: (c: ClosingBooks) => Set<string>;
   llmFor: (tenantId: string) => Promise<LlmProvider>;
   now: () => Date;
@@ -149,14 +152,51 @@ export class AccountingOutlook {
     return { ...result, chosen: chosen?.totals ?? null, dues, measures: compared.measures, leftovers: compared.leftovers, planned: compared.planned };
   }
 
+  /**
+   * 個人事業の見込み（第61.22.6節）。**利益と消費税だけ。** 所得税と保険料、それを引いた手元のお金は、事業主の見込み（`owner-outlook-service.ts`）だけが出す。
+   *
+   * @remarks 予定は「お金の予定」と同じもの。特例の比べも、所得税の率が分かるので出さない
+   */
+  private async makeSole(c: ClosingBooks, yearTo: unknown): Promise<BkOutlookView> {
+    const closedTo = bkShiftMonth(c.open, -1);
+    const b = await this.deps.closing.build(c, isMonth(yearTo) ? yearTo : `${closedTo.slice(0, 4)}-12`);
+    const { to, from, years } = b.view;
+    const plans = solePlans(await this.deps.store.listCash(c.tenantId));
+    const prev = previousTo(to) >= bkFiscalYear(c.start, c.fiscalStartMonth).to ? await this.deps.closing.build(c, previousTo(to)) : null;
+    const view: BkOutlookView = {
+      from, to, years, closedTo: closedTo < c.start ? '' : closedTo, left: 0, stop: '', taxStop: '', base: null, chosen: null, dues: [], measures: [], leftovers: [], notes: [], planned: [], saved: { ...structuredClone(DEFAULT_OUTLOOK), plans },
+      previous: prev && !prev.view.partial ? { sales: prev.ledger.totals.filter((t) => t.month >= prev.began && t.month <= prev.view.to && c.accounts.find((a) => a.id === t.accountId)?.section === 'sales').reduce((n, t) => n + (t.side === 'credit' ? t.amount : -t.amount), 0), pretax: prev.view.tax.pretax, tax: null, consumption: c.settings.taxpayer === 'taxable' ? prev.view.consumption.due : null } : null,
+    };
+    if (closedTo < bkShiftMonth(c.start, BK_OUTLOOK_LIMITS.months - 1)) return { ...view, stop: `見込みには、${BK_OUTLOOK_LIMITS.months} か月分の、締めた帳簿が要ります` };
+    const p = project(b, closedTo, plans, this.deps.cashAccounts(c));
+    if (!p || p.closed.length === 0) return { ...view, stop: '締めた月がありません' };
+    const { totals } = totalsAt(p, p.scene);
+    if (totals.consumption === null && c.settings.taxpayer !== 'exempt') p.notes.push('消費税を計算できません。「設定」の消費税と、簡易課税なら「決算」のみなし仕入率を確かめてください');
+    const { interimConsumption } = b.view.answers;
+    return {
+      ...view, left: p.left.length, base: { ...totals, tax: null, cash: null }, notes: p.notes.filter((x) => !/手元のお金|借入の元金/.test(x)),
+      dues: totals.consumption ? [{ label: '消費税', on: nextOpenDay(`${Number(to.slice(0, 4)) + 1}-03-31`), amount: totals.consumption.mid - (interimConsumption?.amount ?? 0) }] : [],
+    };
+  }
+
   /** 画面に出すもの。 */
   async view(who: Who, yearTo?: unknown): Promise<Fail | { outlook: BkOutlookView }> {
+    const s = await this.deps.openSole(who);
+    if (s && 'error' in s) return s;
+    if (s) return { outlook: await this.makeSole(s, yearTo) };
     const c = await this.deps.open(who);
     return 'error' in c ? c : { outlook: await this.make(c, yearTo) };
   }
 
   /** 予定・選んだ特例・質問への答えを残し、計算し直す。 */
   async save(who: Who, yearTo: unknown, patch: unknown): Promise<Fail | { outlook: BkOutlookView }> {
+    const s = await this.deps.openSole(who);
+    if (s && 'error' in s) return s;
+    if (s) {
+      const { plans } = mergeOutlook({ ...structuredClone(DEFAULT_OUTLOOK), plans: solePlans(await this.deps.store.listCash(s.tenantId)) }, { plans: obj(patch)['plans'] });
+      await this.deps.store.saveCash(s.tenantId, 'plans', plans, who.userId);
+      return { outlook: await this.makeSole(s, yearTo) };
+    }
     const c = await this.deps.open(who);
     if ('error' in c) return c;
     const next = bkFiscalYear(bkShiftMonth(this.today().slice(0, 7), 12), c.fiscalStartMonth).to;
@@ -205,6 +245,9 @@ export class AccountingOutlook {
 
   /** 残さずに、特例を 1 つ入れて計算する（「共済に入ったらどうなる？」）。 */
   async tryOut(who: Who, id: BkMeasureId | null, amount: number | null): Promise<Fail | { outlook: BkOutlookView }> {
+    const s = await this.deps.openSole(who);
+    if (s && 'error' in s) return s;
+    if (s) return { outlook: await this.makeSole(s, undefined) };
     const c = await this.deps.open(who);
     if ('error' in c) return c;
     return { outlook: await this.make(c, undefined, id ? (s) => mergeOutlook(s, { chosen: [...s.chosen.filter((x) => x.id !== id), { id, amount, done: false }] }) : undefined) };
@@ -217,6 +260,8 @@ export class AccountingOutlook {
    */
   async forTax(c: ClosingBooks, measure: { id: BkMeasureId; amount: number | null } | null): Promise<{ built: ClosingBuilt; measures: BkMeasure[]; taxStop: string; effect: TaxCompany['effect'] }> {
     const b = await this.deps.closing.build(c, bkFiscalYear(c.open, c.fiscalStartMonth).to);
+    // 所得税の増減は、帳簿の担当も読む答えには出さない（第61.22.6節）
+    if (c.form === 'sole') return { built: b, measures: [], taxStop: '所得税の見込みは、事業主と許した人だけが「税の見込み」で見られます', effect: () => null };
     const v = await this.make(c, b.view.to, measure?.amount ? (s) => mergeOutlook(s, { chosen: [...s.chosen.filter((x) => x.id !== measure.id), { ...measure, done: false }] }) : undefined);
     const p = v.stop ? null : project(b, bkShiftMonth(c.open, -1), v.saved.plans, this.deps.cashAccounts(c));
     const taxStop = v.stop || v.taxStop;
@@ -237,7 +282,7 @@ export class AccountingOutlook {
 
   /** 会社の言葉から、予定の案を作る。**残さない。会社が月と額を見てから、{@link save} で残す。** */
   async draft(who: Who, text: unknown): Promise<Fail | { plans: BkPlanDraft[] }> {
-    const c = await this.deps.open(who);
+    const c = await this.deps.openSole(who) ?? await this.deps.open(who);
     if ('error' in c) return c;
     const t = str(text, BK_OUTLOOK_LIMITS.textChars);
     if (!t) return { error: '予定を書いてください' };

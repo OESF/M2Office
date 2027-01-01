@@ -6,7 +6,7 @@
  * 並べ忘れは `test/describe-choices.test.ts` が見つける。
  */
 
-import { BK_RENTAL_KINDS, BK_RENTAL_USES, COMPANY_RULE_LABELS, CRM_ACCOUNT_STATUS_LABELS, CRM_LOST_REASON_LABELS, CRM_RELATION_LABELS, DECISION_CHOICE_LABELS, LIBRARY_SHARE_LABELS, PROJECT_STATUS_LABELS } from '@m2office/shared';
+import { BK_OWNER_MEASURES, BK_RENTAL_KINDS, BK_RENTAL_USES, COMPANY_RULE_LABELS, CRM_ACCOUNT_STATUS_LABELS, CRM_LOST_REASON_LABELS, CRM_RELATION_LABELS, DECISION_CHOICE_LABELS, LIBRARY_SHARE_LABELS, PROJECT_STATUS_LABELS } from '@m2office/shared';
 
 /** お客様から見て、相手の会社が何に当たるか。 */
 const CRM_RELATION_NAMES: Record<string, string> = Object.fromEntries(Object.entries(CRM_RELATION_LABELS).map(([k, v]) => [k, v.label]));
@@ -58,6 +58,7 @@ const LABELS: Record<string, Record<string, string>> = {
   'accounting.budget_edit.change': { more: '増やす', less: '減らす', set: 'その額にする' },
   'accounting.budget_edit.measure': { percent: '割合', yen_monthly: '毎月の額', yen_whole: '期間の全体の額' },
   'accounting.sole_settings.filing': { blue: '青色申告', white: '白色申告' },
+  'accounting.income_outlook.measure': BK_OWNER_MEASURES,
   'accounting.income_answer.item': {
     social: '社会保険料', small: '小規模企業共済・iDeCo などの掛金', life: '生命保険料', earthquake: '地震保険料', gift: '寄附（ふるさと納税を含む）',
     medical_notice: '「医療費のお知らせ」の合計', medical_bill: '医療費の領収書', slip: '源泉徴収票', spouse: '配偶者', relative: '扶養している家族', worker: '家族の従業員',
