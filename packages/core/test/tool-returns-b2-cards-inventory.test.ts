@@ -14,7 +14,7 @@ import {
 } from '@m2office/shared';
 import {
   CARD_TOOLS, CONTRACT_TOOLS, CardService, ContractService, GoogleContactsService, INVENTORY_TOOLS, InventoryBookings, InventoryService,
-  MEMBER_TOOLS, MemberService, MemoryContractStore, MemoryFileStore, MemoryInventoryStore, MemoryMemberStore, MockLineVerifier,
+  MEMBER_TOOLS, MemberService, MemoryContractStore, MemoryFileStore, InventoryEvents, MemoryInventoryStore, MemoryMemberStore, MockLineVerifier,
   MockWorkspaceConnector, checkToolReturns, inventoryAccess, saveFile,
   type GoogleContactLink, type GoogleContactPrefs, type Repository, type Tool, type ToolContext, type WorkspaceConnector,
 } from '../src/index.js';
@@ -23,7 +23,7 @@ import type { LlmProvider } from '../src/llm/provider.js';
 /** 担当の道具（第54.4.4節の B2 のうち、名刺・在庫・契約・会員）。 */
 const NAMES = [
   'contacts.save', 'contacts.google_push',
-  'inventory.move', 'inventory.transfer_done', 'inventory.transfer_skip', 'inventory.record_order', 'inventory.reserve', 'inventory.receive_slip', 'inventory.mark_discontinued',
+  'inventory.move', 'inventory.transfer_done', 'inventory.transfer_skip', 'inventory.event_add', 'inventory.event_cancel', 'inventory.event_move', 'inventory.event_item', 'inventory.record_order', 'inventory.reserve', 'inventory.receive_slip', 'inventory.mark_discontinued',
   'contracts.register', 'contracts.update', 'members.points',
 ];
 const TOOLS = new Map<string, Tool>([...CARD_TOOLS, ...INVENTORY_TOOLS, ...CONTRACT_TOOLS, ...MEMBER_TOOLS].map((t) => [t.name, t]));
@@ -230,11 +230,12 @@ async function inventorySetup() {
   const store = new MemoryInventoryStore();
   const service = new InventoryService({ store, repo, llm: async () => llm });
   const bookings = new InventoryBookings({ store, service, repo });
+  const events = new InventoryEvents({ service, repo });
   let withBookings = true;
   const ctx = {
     tenantId: 't1', userId: 'u1', runId: 'r1', repo, files,
     inventory: {
-      service, llm: async () => llm, access: () => inventoryAccess(repo)('t1', 'u1'),
+      service, events, llm: async () => llm, access: () => inventoryAccess(repo)('t1', 'u1'),
       get bookings() { return withBookings ? bookings : undefined; },
     },
   } as unknown as ToolContext;
@@ -379,6 +380,42 @@ test('inventory.transfer_done・inventory.transfer_skip: 案のとおりに移�
   s.turnOff();
   assert.equal((await call('inventory.transfer_done', pair, s.ctx))['available'], false);
   assert.equal((await call('inventory.transfer_skip', { ...pair, skip: true }, s.ctx))['available'], false);
+});
+
+test('inventory.event_*: 会社の行事を入れて、日にち・品目・中止を直す。行えなければ理由か候補を返す（第29.25.4節）', async () => {
+  const s = await inventorySetup();
+  const ahead = (n: number) => new Date(Date.now() + 9 * 3_600_000 + n * 86_400_000).toISOString().slice(0, 10);
+  const party = { name: '創業祭', startDate: ahead(10), endDate: ahead(12), about: 'ハンドクリームを安くする', closed: false };
+  const added = await call('inventory.event_add', party, s.ctx);
+  assert.deepEqual([added['saved'], added['existed'], added['event'].name, added['items']], [true, false, '創業祭', []], added['reason']);
+  assert.ok(added['note'], '推論が使えなければ、このあと選ぶと伝える');
+  assert.equal((await call('inventory.event_add', party, s.ctx))['existed'], true);
+  assert.equal((await call('inventory.event_add', { ...party, name: '冬休み', startDate: ahead(20), endDate: ahead(21), closed: true }, s.ctx))['event'].closed, true);
+  // 名前でも ID でも指せる。倍率の分からない品目は、推測せずに尋ねる
+  const unknown = await call('inventory.event_item', { event: '創業祭', item: 'ハンドクリーム', related: true, times: 0 }, s.ctx);
+  assert.equal(unknown['saved'], false);
+  assert.match(unknown['reason'], /何倍/);
+  const set = await call('inventory.event_item', { event: added['event'].eventId, item: 'ハンドクリーム', related: true, times: 3 }, s.ctx);
+  assert.deepEqual([set['saved'], set['itemId'], set['times']], [true, s.cream.id, '3 倍'], set['reason']);
+  assert.deepEqual(labels(await call('inventory.event_item', { event: '創業祭', item: 'コピー用紙', related: false, times: 0 }, s.ctx)), ['コピー用紙 A4', 'コピー用紙 B5']);
+  assert.equal((await call('inventory.event_item', { event: '創業祭', item: 'ハンドクリーム', related: false, times: 0 }, s.ctx))['related'], false);
+  assert.equal((await call('inventory.event_move', { event: '創業祭', startDate: ahead(15), endDate: ahead(17) }, s.ctx))['event'].startDate, ahead(15));
+  assert.equal((await call('inventory.event_cancel', { event: '創業祭', cancel: true }, s.ctx))['event'].cancelled, true);
+  const again = await call('inventory.event_cancel', { event: '創業祭', cancel: true }, s.ctx);
+  assert.equal(again['saved'], false);
+  assert.equal(labels(again).length, 1, '中止にできる行事を候補に返す');
+  assert.equal((await call('inventory.event_cancel', { event: '創業祭', cancel: false }, s.ctx))['event'].cancelled, false);
+  const bad = [
+    ['inventory.event_add', { ...party, endDate: ahead(5) }], ['inventory.event_add', { ...party, closed: 'はい' }], ['inventory.event_cancel', { event: '', cancel: true }],
+    ['inventory.event_move', { event: '雪まつり', startDate: ahead(1), endDate: ahead(2) }], ['inventory.event_item', { event: '創業祭', item: 'いない品目', related: true, times: 2 }],
+  ] as const;
+  for (const [name, args] of bad) {
+    const r = await call(name, { ...args }, s.ctx);
+    assert.deepEqual([r['saved'], r['available']], [false, false], name);
+    assert.ok(r['reason']);
+  }
+  s.turnOff();
+  for (const [name, args] of bad) assert.equal((await call(name, { ...args }, s.ctx))['available'], false, name);
 });
 
 test('inventory.reserve: 取り置き・使った・メニューを覚える。品目は ID でも指せ、決まらなければ共通の候補を返す', async () => {

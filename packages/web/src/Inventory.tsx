@@ -906,7 +906,7 @@ function ItemView({ id, onBack, userId, initialMessage = null, onDeleted }: {
           </tbody>
         </table>
       )}
-      <UsageChart weekly={detail.weekly ?? []} usage={detail.usage ?? null} unit={item.unit} />
+      <UsageChart weekly={detail.weekly ?? []} usage={detail.usage ?? null} events={detail.events ?? []} unit={item.unit} />
       {list.settings.features.market !== false && <MarketSection item={item} admin={list.admin} />}
       <ItemFields item={item} unitsOn={list.settings.features.units} lotsOn={list.settings.features.lots} suppliers={suppliers} onSaved={load} admin={list.admin} />
       {detail.moves.length > 0 && (

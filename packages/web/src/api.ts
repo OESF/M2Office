@@ -18,7 +18,7 @@ import type { BkSoleAnswers, BkSoleChecks, BkSoleStatementView } from '@m2office
 import type { Project, ProjectAlert, ProjectCalendarChoice, ProjectEvent, ProjectForEmployee, ProjectImpact, ProjectLink, ProjectLinkedInfo, ProjectMember, ProjectPartner, ProjectStatus, ProjectTask, ProjectTaskRef, ProjectTaskStatus, ProjectVisibility } from '@m2office/shared';
 import type { AnyCompanyRuleKind, CompanyRuleAnswer, CompanyRuleDocKind, CompanyRuleDraftView, CompanyRuleReading, CompanyRulesOverview, RuleTermsCheck, WorkRulesForm } from '@m2office/shared';
 import type { ExportExternalView, ExportOptionsView, ExportRequest, ExportResultView, ExportSourceKind } from '@m2office/shared';
-import type { RuntimeEnvironment, RuntimeNetTotal, RuntimeSampleDays, RuntimeSamplePoint, RunQueueReport, NodeSecurityNotice, DeliveryView, DataRecipient, InventoryMarketCheck, InventoryUsageRow, InventoryWeeklyUsage, CardCorners, CardEnglish, LibraryFacets, LibraryItem, LibraryGraph, LibraryItemPage, LibraryItemView, LibraryMailState, LibraryProgress, LibraryShareScope, MediaKind, MediaScreen, MediaScriptPatch, MediaSeconds, MediaSide, MediaSolidWork, MediaText, MediaVersion, MediaWork, MediaWorkDetail, PrintDesign, PrintDesignDetailView, PrintKind, PrintSize, PrintState,
+import type { RuntimeEnvironment, RuntimeNetTotal, RuntimeSampleDays, RuntimeSamplePoint, RunQueueReport, NodeSecurityNotice, DeliveryView, DataRecipient, InventoryItemEvent, InventoryMarketCheck, InventoryUsageRow, InventoryWeeklyUsage, CardCorners, CardEnglish, LibraryFacets, LibraryItem, LibraryGraph, LibraryItemPage, LibraryItemView, LibraryMailState, LibraryProgress, LibraryShareScope, MediaKind, MediaScreen, MediaScriptPatch, MediaSeconds, MediaSide, MediaSolidWork, MediaText, MediaVersion, MediaWork, MediaWorkDetail, PrintDesign, PrintDesignDetailView, PrintKind, PrintSize, PrintState,
   Approval, Artifact, Brief, InventoryOrder, Notification, Run, RunStep, Schedule, ScheduleRule, Tenant,
   TenantSettings, User, UserSettings, CardFields, Contact, ContactChange, ContactScope,
   InventoryItem, InventoryItemKind, InventoryItemView, InventoryLocation, InventoryMove, InventoryMoveKind, InventoryOutPurpose, InventorySettings, InventoryStockRow, InventoryTaxReview,
@@ -955,6 +955,8 @@ export interface InventoryDetail {
   moves: InventoryMove[];
   /** 直近 12 週の週ごとの使用（第29.14.1節）。 */
   weekly: InventoryWeeklyUsage[];
+  /** 関わる会社の行事の、見立てと実際（新しい順。第29.25.4節）。 */
+  events?: InventoryItemEvent[];
   /** 減り具合と次の 4 週の見込み。 */
   usage: InventoryUsageRow | null;
 }
@@ -1050,6 +1052,8 @@ export interface InventoryForecastRow {
   /** 入荷待ちの数といちばん早い届く予定の日（第29.14.4節）。 */
   onOrder?: number;
   onOrderDue?: string | null;
+  /** もうすぐ始まる行事の終わりまでに足りなくなるなら、その行事（第29.25.4節）。 */
+  eventShort?: string;
 }
 
 /** 在庫の Web への公開のまとまり 1 つ（管理者向け。仕様書 第29.12.1節・第29.12.2節）。 */

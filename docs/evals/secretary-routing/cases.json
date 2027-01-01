@@ -1119,6 +1119,38 @@
    "message": "交通費と備品だけです",
    "expect": { "route": "company-rules" },
    "features": ["rules"]
+  },
+  {
+   "id": "J-56",
+   "category": "J",
+   "history": [],
+   "message": "創業祭の分は足りる？",
+   "expect": { "read": "inventory:event" },
+   "features": ["inventory"]
+  },
+  {
+   "id": "J-57",
+   "category": "J",
+   "history": [],
+   "message": "来月のセールで足りなくなりそうなものはある？",
+   "expect": { "read": "inventory:event" },
+   "features": ["inventory"]
+  },
+  {
+   "id": "J-58",
+   "category": "J",
+   "history": [],
+   "message": "来月 10 日から 3 日間、創業祭をやるから、在庫の見込みに入れておいて",
+   "expect": { "read": "inventory:record" },
+   "features": ["inventory"]
+  },
+  {
+   "id": "J-59",
+   "category": "J",
+   "history": [],
+   "message": "初売りでは石けんは関係ないから、見込みから外して",
+   "expect": { "read": "inventory:record" },
+   "features": ["inventory"]
   }
  ]
 }

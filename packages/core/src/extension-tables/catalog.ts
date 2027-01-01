@@ -19,7 +19,7 @@ export const BUILDER_TOOL_CATALOG: readonly string[] = [
   'slides.template', 'sheet.read', 'file.compare', 'meet.transcript', 'forms.responses',
   // 読む（段 B1。業務の記録。その業務を使っていない会社では「行えなかった」を返す。仕様書 第54.4.4節）
   'contacts.search', 'contacts.get', 'contacts.changes', 'card.read',
-  'inventory.search', 'inventory.history', 'inventory.orders', 'inventory.forecast', 'inventory.use_order', 'inventory.transfer_plan', 'inventory.market', 'inventory.check_market', 'inventory.read_slip',
+  'inventory.search', 'inventory.history', 'inventory.orders', 'inventory.forecast', 'inventory.use_order', 'inventory.transfer_plan', 'inventory.event_outlook', 'inventory.market', 'inventory.check_market', 'inventory.read_slip',
   'inquiries.list', 'inquiries.review', 'inquiries.faq', 'contracts.find', 'members.find',
   'sales.documents', 'sales.orders', 'quote.search', 'library.search', 'library.read', 'subsidies.find', 'subsidies.search',
   'announcements.list', 'announcements.closures', 'print.find',
@@ -32,7 +32,7 @@ export const BUILDER_TOOL_CATALOG: readonly string[] = [
   'pdf.render', 'sheet.render',
   // 下書き・社内に書く（段 B2。業務の記録に書く・書類の下書きを作る。発行（お金を確定する）はしない。仕様書 第54.4.4節）
   'contacts.save', 'contacts.google_push',
-  'inventory.move', 'inventory.transfer_done', 'inventory.transfer_skip', 'inventory.record_order', 'inventory.reserve', 'inventory.receive_slip', 'inventory.mark_discontinued',
+  'inventory.move', 'inventory.transfer_done', 'inventory.transfer_skip', 'inventory.event_add', 'inventory.event_cancel', 'inventory.event_move', 'inventory.event_item', 'inventory.record_order', 'inventory.reserve', 'inventory.receive_slip', 'inventory.mark_discontinued',
   'inquiries.record', 'inquiries.reply_draft', 'contracts.register', 'contracts.update', 'members.points',
   'sales.record_order', 'sales.update_order', 'sales.import_order', 'sales.create_document', 'sales.revise',
   'quote.create', 'quote.revise', 'quote.lost',

@@ -75,6 +75,7 @@ import type { CounterpartService } from '../counterparts/counterparts.js';
 import type { InventoryService } from '../inventory/service.js';
 import type { InventoryBookings } from '../inventory/bookings.js';
 import type { InventoryMarketService } from '../inventory/market.js';
+import type { InventoryEvents } from '../inventory/event-service.js';
 import type { ColumnService } from '../columns/service.js';
 import type { InquiryService } from '../inquiries/service.js';
 import type { SiteChatService } from '../site-chat/service.js';
@@ -248,6 +249,8 @@ export interface RunEngineDeps {
     bookings?: InventoryBookings;
     /** 販売品の相場の比較（第29.24節）。ツール `inventory.market`・`inventory.check_market` に渡す。 */
     market?: InventoryMarketService;
+    /** 会社の行事（第29.25.4節）。ツール `inventory.event_outlook` などに渡す。 */
+    events?: InventoryEvents;
     access(tenantId: string, userId: string): Promise<InventorySettings | null>;
   };
   /**
@@ -2110,6 +2113,7 @@ export class RunEngine {
           service: this.deps.inventory.service, access: () => this.deps.inventory!.access(run.tenantId, requestedBy),
           ...(this.deps.inventory.bookings ? { bookings: this.deps.inventory.bookings } : {}),
           ...(this.deps.inventory.market ? { market: this.deps.inventory.market } : {}),
+          ...(this.deps.inventory.events ? { events: this.deps.inventory.events } : {}),
           // 納品書の読み取り（第29.15節）。その会社の推論を使う
           ...(llm ? { llm: async () => llm } : {}),
         },

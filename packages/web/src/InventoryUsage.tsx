@@ -5,11 +5,18 @@
  * 品目の詳細の週ごとの使用のグラフ（直近 12 週と次の 4 週の見込み）。数は見張りと同じ計算で、人に入れさせない。
  */
 import { useEffect, useState } from 'react';
-import { inventoryKindLabel, type InventoryUsageRow, type InventoryWeeklyUsage } from '@m2office/shared';
+import { inventoryKindLabel, type InventoryItemEvent, type InventoryUsageRow, type InventoryWeeklyUsage } from '@m2office/shared';
 import { api, describeError } from './api.js';
 
 /** 数の表記（小数第 1 位まで）。 */
 const n1 = (v: number) => (Math.round(v * 10) / 10).toLocaleString('ja-JP');
+
+/** 行事の期間（例: 「1/10〜12」）。 */
+function period(e: InventoryItemEvent): string {
+  const md = (d: string) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
+  if (e.startDate === e.endDate) return md(e.startDate);
+  return `${md(e.startDate)}〜${e.startDate.slice(0, 7) === e.endDate.slice(0, 7) ? Number(e.endDate.slice(8, 10)) : md(e.endDate)}`;
+}
 
 /** 前の 4 週との増減の表記。 */
 function Change({ pct }: { pct: number | null }) {
@@ -51,6 +58,8 @@ export function UsagePanel({ itemIds, onOpenItem }: { itemIds: Set<string>; onOp
                   {r.factor !== 1 ? `${r.factor} 倍${r.note ? `（${r.note}）` : ''}` : <span className="muted">いつもどおり</span>}
                   {/* 曜日の波（第29.14.3節） */}
                   {r.weekdayNote && <span className="badge"> {r.weekdayNote}</span>}
+                  {/* 会社の行事と休業（第29.25.4節） */}
+                  {r.events?.map((e) => <div key={e}>{e}</div>)}
                 </td>
               </tr>
             ))}
@@ -63,10 +72,12 @@ export function UsagePanel({ itemIds, onOpenItem }: { itemIds: Set<string>; onOp
 
 /**
  * 品目の詳細の、週ごとの使用のグラフ（直近 12 週の棒と、次の 4 週の見込み）。
+ *
+ * @param events 関わる会社の行事の、見立てと実際（第29.25.4節）。行事と休業のあった週には、棒の上に印を付ける
  */
-export function UsageChart({ weekly, usage, unit }: { weekly: InventoryWeeklyUsage[]; usage: InventoryUsageRow | null; unit: string }) {
+export function UsageChart({ weekly, usage, events, unit }: { weekly: InventoryWeeklyUsage[]; usage: InventoryUsageRow | null; events: InventoryItemEvent[]; unit: string }) {
   if (weekly.length === 0) return null;
-  const nextWeek = usage ? usage.next4w / 4 : 0;
+  const nextWeek = usage ? usage.nextWeek ?? usage.next4w / 4 : 0;
   const max = Math.max(1, ...weekly.map((w) => w.qty), nextWeek);
   const W = 560;
   const H = 120;
@@ -85,7 +96,8 @@ export function UsageChart({ weekly, usage, unit }: { weekly: InventoryWeeklyUsa
       <svg viewBox={`0 0 ${W} ${H + 18}`} role="img" aria-label={`直近 ${weekly.length} 週の出庫と来週の見込み`} className="usage-svg">
         {weekly.map((w, k) => (
           <g key={w.week}>
-            <rect x={k * bw + 3} y={y(w.qty)} width={bw - 6} height={H - y(w.qty)} className="usage-bar"><title>{`${w.week} の週: ${n1(w.qty)} ${unit}`}</title></rect>
+            <rect x={k * bw + 3} y={y(w.qty)} width={bw - 6} height={H - y(w.qty)} className="usage-bar"><title>{`${w.week} の週: ${n1(w.qty)} ${unit}${w.events ? `（${w.events.join('・')}）` : ''}`}</title></rect>
+            {w.events && <text x={k * bw + bw / 2} y={y(w.qty) - 4} textAnchor="middle" className="usage-label usage-event">{short(w.events[0]!)}{w.events.length > 1 ? '…' : ''}<title>{w.events.join('・')}</title></text>}
             {k % 2 === 0 && <text x={k * bw + bw / 2} y={H + 13} textAnchor="middle" className="usage-label">{w.week.slice(5).replace('-', '/')}</text>}
           </g>
         ))}
@@ -97,10 +109,20 @@ export function UsageChart({ weekly, usage, unit }: { weekly: InventoryWeeklyUsa
         )}
         <text x={weekly.length * bw + bw / 2} y={H + 13} textAnchor="middle" className="usage-label">来週</text>
       </svg>
+      {events.length > 0 && (
+        <ul className="plain small usage-events">
+          {events.map((e) => (
+            <li key={e.id}>{e.name} {period(e)}: {e.basis === 'told' ? '聞いた倍率' : '見立て'} {n1(e.factor)} 倍{e.actual !== null && <>・実際 <strong>{n1(e.actual)} 倍</strong></>}</li>
+          ))}
+        </ul>
+      )}
       {usage?.weekdays && <WeekdayBars weights={usage.weekdays} />}
     </div>
   );
 }
+
+/** 棒の上に置く行事の名前（隣の週に重ならない長さ）。 */
+const short = (name: string) => (name.length > 4 ? `${name.slice(0, 3)}…` : name);
 
 /** 曜日ごとの棒（月曜はじまりの 7 本。重み 1 が営業日の平均。第29.14.3節）。 */
 function WeekdayBars({ weights }: { weights: number[] }) {

@@ -15,6 +15,8 @@ import { readSlip } from './slip.js';
 import { toInstant, type InventoryBookings } from './bookings.js';
 import { inventoryItemPath, proposalLine } from './watch.js';
 import type { InventoryMarketService } from './market.js';
+import type { InventoryEvents } from './event-service.js';
+import { INVENTORY_EVENT_TOOLS } from './event-tools.js';
 import { common, opt, rArr, rBool, rNum, rObj, rStr } from '../tools/returns.js';
 
 /** ツールに渡す在庫管理の文脈。 */
@@ -24,6 +26,8 @@ export interface InventoryToolContext {
   bookings?: InventoryBookings;
   /** 販売品の相場の比較（第29.24節）。無ければ `inventory.market`・`inventory.check_market` は「使えない」と返す。 */
   market?: InventoryMarketService;
+  /** 会社の行事（第29.25.4節）。無ければ `inventory.event_outlook` などは「使えない」と返す。 */
+  events?: InventoryEvents;
   /** 納品書を読み取る推論（その会社のもの）。無ければ `inventory.read_slip` は「使えない」と返す。 */
   llm?: () => Promise<LlmProvider>;
   /**
@@ -478,6 +482,7 @@ export const inventoryForecast: Tool = {
           days: rNum('期限までの日数（切れていれば負）'),
           newerFirst: opt(rBool('後から期限の来るロットが先に使われているか（そのときだけ true）')),
         }, 'ロット 1 つ'), '使用期限の近いロット'),
+        events: opt(rArr(rStr('行事か休業の一言（例「創業祭 1/10〜12 は 3.1 倍（去年の実績）」）', { external: true }), 'この先の会社の行事と休業')),
         proposal: rObj({
           text: rStr('発注の案の 1 行', { nullable: true }),
           qty: rNum('発注する数（使う単位）'),
@@ -498,7 +503,7 @@ export const inventoryForecast: Tool = {
     if (!inv) return UNAVAILABLE;
     const q = str(args['query']).normalize('NFKC').toLowerCase();
     const rows = (await inv.service.forecast(ctx.tenantId))
-      .filter((r) => (args['all'] === true || r.runningOut || r.low || r.expiring.length > 0) && (!q || r.name.normalize('NFKC').toLowerCase().includes(q)))
+      .filter((r) => (args['all'] === true || r.runningOut || r.low || !!r.eventShort || r.expiring.length > 0) && (!q || r.name.normalize('NFKC').toLowerCase().includes(q)))
       .slice(0, 30);
     return {
       available: true, untrusted: true, count: rows.length,
@@ -507,6 +512,7 @@ export const inventoryForecast: Tool = {
         daysLeft: r.daysLeft, leadDays: r.leadDays, low: r.low, runningOut: r.runningOut,
         ...(r.forecastNote ? { forecast: r.forecastNote } : {}),
         ...(r.weekdayNote ? { weekday: r.weekdayNote } : {}),
+        ...(r.events?.length ? { events: r.events.map((e) => e.text) } : {}),
         ...(r.onOrder ? { onOrder: formatQty(r, r.onOrder), onOrderDue: r.onOrderDue ?? null } : {}),
         ...(r.discontinued ? { discontinued: discontinuedText(r.discontinued) } : {}),
         expiring: r.expiring.map((e) => ({ lot: e.lot, expiresOn: e.expiresOn, qty: formatQty(r, e.qty), days: e.days, ...(e.newerFirst ? { newerFirst: true } : {}) })),
@@ -1132,4 +1138,4 @@ export const inventoryRecordOrder: Tool = {
   },
 };
 
-export const INVENTORY_TOOLS: Tool[] = [inventoryUseOrder, inventoryTransferPlan, inventoryTransferDone, inventoryTransferSkip, inventorySearch, inventoryHistory, inventoryMove, inventoryForecast, inventoryReadSlip, inventoryReceiveSlip, inventoryReserve, inventoryMarket, inventoryCheckMarket, inventoryMarkDiscontinued, inventoryOrders, inventoryRecordOrder];
+export const INVENTORY_TOOLS: Tool[] = [inventoryUseOrder, inventoryTransferPlan, inventoryTransferDone, inventoryTransferSkip, inventorySearch, inventoryHistory, inventoryMove, inventoryForecast, inventoryReadSlip, inventoryReceiveSlip, inventoryReserve, inventoryMarket, inventoryCheckMarket, inventoryMarkDiscontinued, inventoryOrders, inventoryRecordOrder, ...INVENTORY_EVENT_TOOLS];

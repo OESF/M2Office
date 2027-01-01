@@ -4,6 +4,7 @@
  * 推論を使わない決まった計算にする（同じ記録からは同じ答えを出す）。需要の予測（Q-116。`demand.ts`）があれば、
  * その倍率で使う速さを、その目安で残りわずかを決める（会社が品目に目安を決めていればそれが先）。
  * 使う速さは過去 4 週の「使用」の合計から出す。調整（棚卸しの差・廃棄）は使う速さに入れない。
+ * 会社の行事と休業（第29.25.4節。`events.ts`）が効く品目だけ、先の日を 1 日ずつ数え、行事の日に倍率をかけ、休業の日を 0 にする。
  */
 
 import { discontinuedText, type InventoryDiscontinued, type InventoryItemView, type InventorySettings, type InventorySupplier } from '@m2office/shared';
@@ -44,6 +45,45 @@ export interface OrderProposal {
   reason: string;
 }
 
+/** 品目 1 つに効く、この先の行事か休業（第29.25.4節）。 */
+export interface EventMark {
+  id: string;
+  name: string;
+  startDate: string;
+  endDate: string;
+  /** ふだんの 1 日に対する倍率。休業は 0。 */
+  factor: number;
+  /** 明日を 0 とした、始めと終わりの日（もう始まっていれば `from` は負）。 */
+  from: number;
+  to: number;
+  /** 一言（例: 「創業祭 1/10〜12 は 3.1 倍（去年の実績）」）。 */
+  text: string;
+}
+
+/** 行事と休業の効き方（第29.25.4節）。効かない品目には渡さず、いままでの計算のままにする。 */
+export interface ItemSpecial {
+  /** 行事と休業を除いた、ふだんの日の数と営業日の数（過去に外す日があるときだけ。使った数もその日の分だけを渡す）。 */
+  days?: number;
+  openDays?: number;
+  /** 明日から k 日目の倍率。ふだんの日は `null`、休業は 0。 */
+  times: (number | null)[];
+  marks: EventMark[];
+}
+
+/** 行事 1 つについての、品目の足り方（第29.25.4節）。 */
+export interface EventNeed {
+  id: string;
+  name: string;
+  startDate: string;
+  endDate: string;
+  factor: number;
+  text: string;
+  /** 行事の間（始まっていれば明日から）に使う見込み。 */
+  need: number;
+  /** 行事の終わりまでに足りなくなる数（入荷待ちを足して見る）。足りていれば 0。 */
+  short: number;
+}
+
 /** 品目 1 つの見張りの結果。 */
 export interface ForecastRow {
   itemId: string;
@@ -73,6 +113,10 @@ export interface ForecastRow {
   /** 入荷待ちの数といちばん早い届く予定の日（第29.14.4節）。 */
   onOrder?: number;
   onOrderDue?: string | null;
+  /** この先の行事と休業（第29.25.4節）。効かない品目は無い。 */
+  events?: EventNeed[];
+  /** もうすぐ始まる行事の終わりまでに足りなくなるなら、その行事の名前と期間（例: 「創業祭（1/10〜12）」）。 */
+  eventShort?: string;
 }
 
 /**
@@ -93,6 +137,8 @@ export const WEEKDAY_MIN_AGE_DAYS = 56;
 export const WEEKDAY_WEEKS = 12;
 /** 先の日を数える上限（日）。 */
 export const HORIZON_DAYS = 90;
+/** 行事の始まりがこの日数（入荷日数に足す）のうちなら、行事の分まで見て発注の案を出す（第29.25.4節）。 */
+export const EVENT_AHEAD_DAYS = 7;
 
 /**
  * 品目の曜日の重みを出す（第29.14.3節）。営業日 1 日あたりの平均に対する、曜日ごとの比。営業しない曜日は 0。
@@ -100,14 +146,15 @@ export const HORIZON_DAYS = 90;
  * @param rows その品目の曜日ごとの使用（直近 12 週。予約の外・廃棄を除く）
  * @param openDows 営業する曜日（0 = 日曜）
  * @param today 今日（YYYY-MM-DD。使いはじめてからの日数を見る）
+ * @param counts 曜日ごとの、数えた日の数（行事と休業の日を外したとき。第29.25.4節）。省けばどの曜日も同じ
  * @returns 7 つの重み。記録が足りなければ `null`（平らに数える）
  */
-export function weekdayWeights(rows: { dow: number; qty: number; days: number; first: string }[], openDows: number[], today: string): number[] | null {
+export function weekdayWeights(rows: { dow: number; qty: number; days: number; first: string }[], openDows: number[], today: string, counts?: number[]): number[] | null {
   const open = openDows.length ? openDows : [0, 1, 2, 3, 4, 5, 6];
   const days = rows.reduce((a, r) => a + r.days, 0);
   const first = rows.map((r) => r.first).sort()[0];
   const ageDays = first ? (Date.parse(`${today}T00:00:00+09:00`) - Date.parse(first)) / 86_400_000 : 0;
-  const perDow = Array.from({ length: 7 }, (_, d) => rows.filter((r) => r.dow === d).reduce((a, r) => a + r.qty, 0));
+  const perDow = Array.from({ length: 7 }, (_, d) => rows.filter((r) => r.dow === d).reduce((a, r) => a + r.qty, 0) * (counts ? WEEKDAY_WEEKS / Math.max(1, counts[d]!) : 1));
   const total = open.reduce((a, d) => a + perDow[d]!, 0);
   if (days < WEEKDAY_MIN_DAYS || ageDays < WEEKDAY_MIN_AGE_DAYS || total <= 0) return null;
   const avg = total / open.length;
@@ -133,6 +180,13 @@ export function effectiveLow(item: Pick<InventoryItemView, 'lowThreshold' | 'for
   return item.lowThreshold ?? predicted ?? settings.lowDefault;
 }
 
+/** 期間の短い言い方（例: 「1/10〜12」「12/30〜1/3」「1/10」）。 */
+export function periodLabel(start: string, end: string): string {
+  const md = (d: string) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
+  if (start === end) return md(start);
+  return `${md(start)}〜${start.slice(0, 7) === end.slice(0, 7) ? Number(end.slice(8, 10)) : md(end)}`;
+}
+
 /** 2 つの日付（YYYY-MM-DD）の間の日数。 */
 export function daysBetween(from: string, to: string): number {
   return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
@@ -148,28 +202,42 @@ export interface UsePace {
   on(k: number): number;
   /** 明日から n 日に使う見込みの合計。 */
   within(n: number): number;
+  /** そのうち、行事と休業で、ふだんより増える分（a 日目から b 日目の前まで。減るなら負）。行事の無い品目は 0。 */
+  extra(a: number, b: number): number;
 }
 
 /**
  * 過去 4 週に使った数から、使う速さを出す。会社の全体（発注の案）と倉庫ごと（移動の案。第29.25.3節）で同じ数え方をする。
  *
- * @param used 過去 4 週に使った数（使う単位）
+ * @param used 過去 4 週に使った数（使う単位）。`special.days` があるときは、そのふだんの日に使った数
+ * @param special 行事と休業の効き方（第29.25.4節）。効かない品目には渡さない
  */
-export function usePace(item: Pick<InventoryItemView, 'forecast'>, used: number, settings: Pick<InventorySettings, 'features'>, calendar?: ForecastCalendar): UsePace {
+export function usePace(item: Pick<InventoryItemView, 'forecast'>, used: number, settings: Pick<InventorySettings, 'features'>, calendar?: ForecastCalendar, special?: ItemSpecial): UsePace {
   // 需要の予測の倍率（次の 4 週の見込み）。切っている会社と、予測の無い品目は 1
   const factor = settings.features.forecast !== false ? item.forecast?.factor ?? 1 : 1;
-  const dailyUse = round2((Math.max(0, used) / USAGE_DAYS) * factor);
+  const dailyUse = round2((Math.max(0, used) / (special?.days ?? USAGE_DAYS)) * factor);
   // 曜日の波（第29.14.3節）。重みのある品目は、明日から日ごとに曜日の量を引いて数える。無ければ平らに割る
   const weights = calendar && settings.features.forecast !== false && item.forecast?.weekdays?.length === 7 ? item.forecast.weekdays : null;
-  const perOpen = weights && calendar ? (Math.max(0, used) / Math.max(1, calendar.openLast28)) * factor : 0;
-  const on = (k: number) => (weights && calendar ? (calendar.open[k] ? perOpen * weights[calendar.dows[k]!]! : 0) : dailyUse);
+  const perOpen = weights && calendar ? (Math.max(0, used) / Math.max(1, special?.openDays ?? calendar.openLast28)) * factor : 0;
+  const plain = (k: number) => (weights && calendar ? (calendar.open[k] ? perOpen * weights[calendar.dows[k]!]! : 0) : dailyUse);
+  const on = (k: number) => {
+    const t = special?.times[k] ?? null;
+    if (t === null) return plain(k);
+    // 営業しない曜日に行う行事は、営業日の平均に倍率をかける
+    return (weights && calendar && !calendar.open[k] ? perOpen : plain(k)) * t;
+  };
+  const extra = (a: number, b: number) => {
+    let sum = 0;
+    for (let k = Math.max(0, a); special && k < Math.min(b, HORIZON_DAYS); k++) sum += on(k) - plain(k);
+    return sum;
+  };
   const within = (n: number) => {
-    if (!weights) return dailyUse * Math.max(0, n);
+    if (!weights) return dailyUse * Math.max(0, n) + extra(0, n);
     let sum = 0;
     for (let k = 0; k < Math.min(n, HORIZON_DAYS); k++) sum += on(k);
     return sum;
   };
-  return { dailyUse, weights, on, within };
+  return { dailyUse, weights, on, within, extra };
 }
 
 /**
@@ -178,13 +246,14 @@ export function usePace(item: Pick<InventoryItemView, 'forecast'>, used: number,
  * @param used 過去 4 週に使った数（使う単位。使用の取り消しを差し引いたもの）
  * @param lots 残っているロット（数が正のもの）
  * @param today 今日（YYYY-MM-DD）
+ * @param special 行事と休業の効き方（第29.25.4節）。効かない品目には渡さない
  */
 export function forecastItem(
   item: InventoryItemView, used: number, lots: { lot: string | null; expiresOn: string | null; qty: number; openedAt?: string | null; expiresAt?: string | null; newerFirst?: boolean }[],
-  supplier: InventorySupplier | null, settings: InventorySettings, today: string, calendar?: ForecastCalendar,
+  supplier: InventorySupplier | null, settings: InventorySettings, today: string, calendar?: ForecastCalendar, special?: ItemSpecial,
 ): ForecastRow {
   const factor = settings.features.forecast !== false ? item.forecast?.factor ?? 1 : 1;
-  const { dailyUse, weights, on: useOn, within: useWithin } = usePace(item, used, settings, calendar);
+  const { dailyUse, weights, on: useOn, within: useWithin, extra } = usePace(item, used, settings, calendar, special);
   const leadDays = item.leadDays ?? supplier?.leadDays ?? settings.leadDaysDefault;
   // 入荷待ちの数は使える数に足して見る（発注してから届くまで「足りなくなりそう」を出さない。第29.14.4節）
   const onOrder = Math.max(0, item.onOrder ?? 0);
@@ -197,9 +266,19 @@ export function forecastItem(
       rest -= useOn(k);
       if (rest < 0) { daysLeft = k; break; }
     }
+  } else if (dailyUse > 0 && special) {
+    let rest = supply;
+    for (let k = 0; daysLeft === null && k < HORIZON_DAYS; k++) {
+      rest -= useOn(k);
+      if (rest < -1e-9) daysLeft = k;
+    }
+    daysLeft ??= HORIZON_DAYS + Math.floor(Math.max(0, rest) / dailyUse);
   } else if (dailyUse > 0) {
     daysLeft = Math.max(0, Math.floor(supply / dailyUse));
   }
+  // もうすぐ始まる行事の終わりまでに足りなくなるか（第29.25.4節）。長い行事は、入荷日数＋7 日＋届いてから持つ 14 日まで
+  const untilEnd = (m: EventMark) => Math.min(m.to + 1, leadDays + EVENT_AHEAD_DAYS + COVER_DAYS);
+  const ahead = dailyUse > 0 ? (special?.marks ?? []).find((m) => m.factor > 1 && m.from + 1 <= leadDays + EVENT_AHEAD_DAYS && useWithin(untilEnd(m)) > supply + 1e-9) : undefined;
   const waveNote = weights ? weekdayNote(weights) : '';
   const disc = item.discontinued ?? null;
   const threshold = effectiveLow(item, settings);
@@ -214,12 +293,14 @@ export function forecastItem(
     .sort((a, b) => a.days - b.days);
   let proposal: OrderProposal | null = null;
   // 終売済みの品目は発注の案を出さない（仕入れられないため。第29.24.1節）
-  if (settings.features.order && item.status === 'active' && (item.low || runningOut) && disc?.status !== 'ended') {
+  if (settings.features.order && item.status === 'active' && (item.low || runningOut || ahead) && disc?.status !== 'ended') {
     // 届くまでに使う分（曜日の波を入れる）と、届いてから 2 週間分と、目安の数を持てるだけ。
     // 終売予定の品目は、終売の日までに使う分を上限にする（日付が分からなければ、届いてから 2 週間分を足さない）
-    const target = disc
+    const usual = disc
       ? (disc.date ? useWithin(daysBetween(today, disc.date)) : useWithin(leadDays) + threshold)
-      : useWithin(leadDays) + dailyUse * COVER_DAYS + threshold;
+      : useWithin(leadDays) + dailyUse * COVER_DAYS + extra(leadDays, leadDays + COVER_DAYS) + threshold;
+    // 行事の終わりが「届いてから 2 週間」より後なら、行事の終わりまでの分を持つ
+    const target = ahead && !disc ? Math.max(usual, useWithin(untilEnd(ahead)) + threshold) : usual;
     // 入荷待ちの分は差し引き、まかなえていれば案を出さない
     let qty = disc || onOrder > 0 ? Math.ceil(target - supply) : Math.max(Math.ceil(target - item.available), Math.max(1, threshold));
     let packs: number | null = null;
@@ -230,9 +311,12 @@ export function forecastItem(
     // 案を出した理由と同じことを書く（無くなる見込みなら日数、そうでなければ目安）
     const basis = (factor !== 1 && item.forecast?.note ? `見込みで 1 日 ${dailyUse} ${item.unit}（${item.forecast.note}）` : `過去 4 週で 1 日 ${dailyUse} ${item.unit}使用`)
       + (waveNote ? `。${waveNote}` : '');
+    const shown = (special?.marks ?? []).filter((m) => m.from < Math.max(leadDays + COVER_DAYS, ahead ? untilEnd(ahead) : 0)).slice(0, 3);
     const reason = (runningOut
       ? `${basis}。あと ${daysLeft} 日で無くなる見込み（仕入れに ${leadDays} 日）`
-      : `使える数が目安（${threshold} ${item.unit}）以下${dailyUse > 0 ? `。${basis}` : ''}`)
+      : item.low || !ahead ? `使える数が目安（${threshold} ${item.unit}）以下${dailyUse > 0 ? `。${basis}` : ''}`
+        : `${basis}。${ahead.name}の終わりまでに足りなくなる見込み`)
+      + shown.map((m) => `。${m.text}`).join('')
       + (disc ? `。${discontinuedText(disc)}のため、最後の発注として終売までに使う分だけ（出典: ${disc.source}）` : '');
     if (qty > 0) proposal = {
       qty, packs, supplierId: supplier?.id ?? null, supplierName: supplier?.name ?? null,
@@ -245,12 +329,23 @@ export function forecastItem(
     forecastNote: factor !== 1 && item.forecast?.note ? item.forecast.note : null,
     weekdayNote: waveNote || null, discontinued: disc,
     ...(onOrder > 0 ? { onOrder, onOrderDue: item.onOrderDue ?? null } : {}),
+    ...(special?.marks.length && dailyUse > 0 ? {
+      events: special.marks.map((m) => {
+        let need = 0;
+        for (let k = Math.max(0, m.from); k <= Math.min(m.to, HORIZON_DAYS - 1); k++) need += useOn(k);
+        return {
+          id: m.id, name: m.name, startDate: m.startDate, endDate: m.endDate, factor: m.factor, text: m.text,
+          need: Math.max(0, Math.ceil(need - 1e-9)), short: m.factor > 0 ? Math.max(0, Math.ceil(useWithin(m.to + 1) - supply - 1e-9)) : 0,
+        };
+      }),
+    } : {}),
+    ...(ahead ? { eventShort: `${ahead.name}（${periodLabel(ahead.startDate, ahead.endDate)}）` } : {}),
   };
 }
 
 /** 見張りの結果を、急ぐ順（無くなる見込みの早い順・残りわずか・期限の近い順）に並べる。 */
 export function sortForecast(rows: ForecastRow[]): ForecastRow[] {
-  const rank = (r: ForecastRow) => (r.runningOut ? 0 : r.low ? 1 : r.expiring.length ? 2 : 3);
+  const rank = (r: ForecastRow) => (r.runningOut ? 0 : r.low || r.eventShort ? 1 : r.expiring.length ? 2 : 3);
   return [...rows].sort((a, b) => rank(a) - rank(b)
     || (a.daysLeft ?? Infinity) - (b.daysLeft ?? Infinity)
     || (a.expiring[0]?.days ?? Infinity) - (b.expiring[0]?.days ?? Infinity)

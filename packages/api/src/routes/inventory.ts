@@ -122,7 +122,7 @@ export function inventoryRoute(deps: AppDeps) {
     ]);
     return c.json({
       items, locations, settings: { features: settings.features, lowDefault: settings.lowDefault }, admin: isAdmin(c),
-      runningOut: forecast.filter((r) => r.runningOut).map((r) => r.itemId),
+      runningOut: forecast.filter((r) => r.runningOut || r.eventShort).map((r) => r.itemId),
       // 販売品の在庫額の端数の扱い（会社情報の「端数の扱い」。第29.6.1節）
       taxRounding: company.taxRounding,
       todayOut, taxReview,

@@ -182,6 +182,8 @@ export const EXPORT_SHEETS: readonly ExportSheet[] = [
   company('inventory_stock', '在庫の数'),
   company('inventory_moves', '在庫の入出庫'),
   company('inventory_transfer_skips', '移動の案を出さない倉庫の組'),
+  company('inventory_events', '会社の行事（在庫の見込み）'),
+  company('inventory_event_items', '会社の行事と品目の倍率'),
   company('inventory_counts', '棚卸'),
   company('inventory_count_lines', '棚卸の明細'),
   company('inventory_orders', '発注', { fileIds: ['file_id'] }),

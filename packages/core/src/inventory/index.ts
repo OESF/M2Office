@@ -5,7 +5,7 @@
  */
 
 export { PostgresInventoryStore, MemoryInventoryStore } from './store.js';
-export type { InventoryStore, BookingSourceRecord, PublicationRecord, ItemRecord, NewMove, StockRecord, LotRecord, MoveQuery, CountEntry, CountLineRecord, BookingRecord, ReservationRecord, MenuItemRecord, BookingQuery } from './store.js';
+export type { InventoryStore, BookingSourceRecord, PublicationRecord, ItemRecord, NewMove, StockRecord, LotRecord, MoveQuery, CountEntry, CountLineRecord, BookingRecord, ReservationRecord, EventRecord, EventItemRecord, UsageFilter, MenuItemRecord, BookingQuery } from './store.js';
 export { parseCode, gs1Date, validGtin, type ParsedCode } from './gs1.js';
 export {
   InventoryService, inventoryAccess, formatQty, toNumber, toDate, splitUnit, UNIT_IS_NAME, MOVE_KIND_LABELS, DEFAULT_WAREHOUSE, IMPORT_MAX_ROWS,
@@ -19,6 +19,10 @@ export { forecastItem, sortForecast, USAGE_DAYS, COVER_DAYS, EXPIRY_NOTICE_DAYS 
 export type { ForecastRow, OrderProposal, ExpiringLot } from './forecast.js';
 export { planTransfers, groupTransfers, TRANSFER_SHORT_DAYS, TRANSFER_UNSURE_MAX } from './transfer-plan.js';
 export type { TransferGroup, TransferLine, TransferPart, TransferStock, TransferItemInput } from './transfer-plan.js';
+export { measureEvent, normalWindow, specialOf, skipDaysOf, basisLabel, ACTUAL_FACTOR_MAX, NORMAL_MIN_DAYS } from './events.js';
+export { readEvent, pickEventItems, GUESS_MAX, type EventText, type EventReading, type KnownEvent, type EventItemChoice } from './event-read.js';
+export { INVENTORY_EVENT_TOOLS } from './event-tools.js';
+export { InventoryEvents, type InventoryEventsDeps, type EventFound } from './event-service.js';
 export { InventoryWatch, proposalLine, statusLine, transferLine, type InventoryWatchDeps } from './watch.js';
 export { readSlip, parseSlipReading, matchLine, SLIP_PROMPT, type SlipLine, type SlipReading } from './slip.js';
 export {

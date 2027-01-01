@@ -215,9 +215,9 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `/v1/signage-play/...` | 再生のページ（端末）。**ログインを使わず、画面の鍵（`Authorization: Bearer`）で名乗る**。`POST /pairings`（登録の番号。1 時間に 20 回まで）・`GET /pairings/qr.svg`・`POST /pairings/poll`（登録されたら鍵を 1 度だけ返す）・`GET /state`・`GET /assets/:id`（`Range`）・`GET /assets/:id/thumbnail`・`GET /events`（SSE。流れ・設定・外された・割り込み・消す・音の大きさ）・`POST /heartbeat`（停止中も受ける）・`GET /interrupts`（待っているものと出しているもの。経過はサーバーが数える）・`POST /interrupts/:id/started`・`/ended`（`ended` は停止中も受ける）・`GET /sounds/:id`。鍵が無い・違う会社は 401、切った会社は 404 |
 | `GET /v1/inventory` | 在庫の品目の一覧（`q`・`stopped=1`）と使える数・場所・会社の機能の入り切り・無くなる見込みの品目（`runningOut`）・端数の扱い（`taxRounding`）・本日の出庫の記録の数（`todayOut`。在庫のサマリー）・税率が変わる前後に税込の価格を見直す品目（`taxReview`。仕様書 第15.1.1.2節）。在庫管理を切っている会社と利用範囲の外の人には、`/v1/inventory` のどの口も 403（仕様書 第29章） |
 | 仕入価格（在庫の API 全体） | 品目の `purchasePrice`・`purchaseTaxIncluded`（仕入価格）は、在庫管理の利用範囲の管理者にだけ返す。ほかの人にはどの口の答えからも取り除き、送れば 403（仕様書 第29.6.2節） |
-| `GET /v1/inventory/items/:id` | 品目の詳細（場所とロットごとの数・最近の記録・直近 12 週の週ごとの使用 `weekly`・減り具合 `usage`。仕様書 第29.14.1節） |
+| `GET /v1/inventory/items/:id` | 品目の詳細（場所とロットごとの数・最近の記録・直近 12 週の週ごとの使用 `weekly`・減り具合 `usage`・関わる会社の行事の見立てと実際 `events`。仕様書 第29.14.1節・第29.25.4節） |
 | `GET /v1/inventory/market`・`POST /v1/inventory/market/check`・`GET /v1/inventory/items/:id/market` | 販売品の相場（品目ごとのいちばん新しい結果・まとめて調べている途中か）／相場を調べる（`itemIds`。1 品目は待って結果、ほかは 202 で始める）／品目の結果の履歴（12 か月）。`kind=purchase`（本文は `kind: 'purchase'`）で仕入れの相場（利用範囲の管理者だけ。ほかの人は 403、履歴からも除く。第29.6.2節）。相場の比較を切っている会社と「ローカルだけ」の会社は使えない（第29.24節） |
-| `GET /v1/inventory/usage` | 品目ごとの減り具合（1 日の出庫（予約で使った分と廃棄を除く）・前の 4 週からの増減・あと何日（曜日の波を入れる）・次の 4 週の見込み（この先 4 週の取り置き `booked` を含む）・予測の倍率と理由・曜日の重み `weekdays` と `weekdayNote`。第29.14.1節〜第29.14.3節） |
+| `GET /v1/inventory/usage` | 品目ごとの減り具合（1 日の出庫（予約で使った分と廃棄を除く）・前の 4 週からの増減・あと何日（曜日の波を入れる）・次の 4 週の見込み（この先 4 週の取り置き `booked` を含む）・予測の倍率と理由・曜日の重み `weekdays` と `weekdayNote`・この先の会社の行事と休業 `events`・それがあるときの来週の見込み `nextWeek`。第29.14.1節〜第29.14.3節・第29.25.4節） |
 | `POST /v1/inventory/items/:id/discontinued/dismiss` | 「終売ではない」として終売の見込みを外す（利用範囲の管理者だけ。同じ出典では付け直さない。第29.24.1節）。品目の一覧と詳細は終売の見込み `discontinued` を返す |
 | `POST /v1/inventory/items` ／ `PUT /v1/inventory/items/:id` | 品目を作る・直す（バーコードは `codes` で足す。会社の中で重ならない。メーカーは `maker`。区分 `kind` は `sale`・`supply`・`material`・`equipment`（備品）・`other`）。作るときは `initialQty`（いまの数）を入庫として記録し、単位の欄の数ははじめの数として読んで `note` で返す。直すときに単位へ数を入れると 400 |
 | `PUT /v1/inventory/items/:id/status` | 管理者: 品目を止める・使うに戻す（在庫が残れば止められない） |
@@ -235,7 +235,7 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `POST /v1/inventory/import` | CSV・Excel から品目を取り込む（`file`。見出しを推論で読む。監査ログに残す） |
 | `GET /v1/inventory/locations/labels.pdf` | 棚のラベル（QR）を A4 に 3 列 × 7 段で並べた PDF（`ids` で場所を絞る）。QR にはその棚を開くスマホ用のページの URL（会社のホスト＋`/m/inventory?shelf=…`）を入れる（第29.7節） |
 | `GET /v1/inventory/suppliers` ／ `POST /v1/inventory/suppliers` | 仕入先の一覧 ／ 足す・直す（`id`・`name`・`method`: mail・web・phone・`contact`・`leadDays`。第29.4.1節） |
-| `GET /v1/inventory/forecast` | 見張りの結果（使える数・1 日に使う数・あと何日・仕入れの日数・期限の近いロット・発注の案。急ぐ順。第29.14節） |
+| `GET /v1/inventory/forecast` | 見張りの結果（使える数・1 日に使う数・あと何日・仕入れの日数・期限の近いロット・発注の案・会社の行事ごとの見込み `events` と、行事の分が足りないときの `eventShort`。急ぐ順。第29.14節・第29.25.4節） |
 | `POST /v1/inventory/register`・`POST /v1/inventory/register/:id/undo` | バーコードを読んで品目を登録する（知っていれば品目、知らなければ JAN で商品名を調べて案（`proposal`）を返すだけ。`create: true` と区分・単位・価格・いまの数を付けたときに作る。同じ名前でバーコードの無い品目があれば作らずに候補）／作った直後の取り消し（作った本人が 1 時間のうち。入れた数を戻して品目を削除する。第29.11.2節） |
 | `POST /v1/inventory/orders` | 発注を始める（`supplierId`・`lines`: itemId と qty）。発注を記録し（`orderId`・発注番号 `number`）、発注書の PDF（`fileId`）を作る。メールの仕入先は付属の業務「発注の下書き」を起こし発注書を添える（送るのは本人の承認のあと。201 と `runId`。送れたら入荷待ち）。Web・電話の仕入先は連絡先と伝える内容を返す（「発注した」で入荷待ち） |
 | `GET /v1/inventory/orders`・`POST /v1/inventory/orders/:id/ordered`・`POST /v1/inventory/orders/:id/cancel`・`GET /v1/inventory/orders/:id/sheet` | 発注の記録（`open=1` で閉じていないもの。遅れた日数 `overdueDays`）／Web・電話の発注を入荷待ちにする／取り消す（社内の記録だけ）／発注書の PDF（在庫管理を使える人。第29.14.4節・第29.14.5節） |

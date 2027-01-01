@@ -96,6 +96,7 @@
     "eval:law-triage": "node --env-file-if-exists=.env scripts/eval-law-triage.mjs",
     "eval:income-proofs": "node --env-file-if-exists=.env scripts/eval-income-proofs.mjs",
     "eval:owner-taxes": "node --env-file-if-exists=.env scripts/eval-owner-taxes.mjs",
+    "eval:inventory-events": "node --env-file-if-exists=.env scripts/eval-inventory-events.mjs",
     "eval:prior-return": "node --env-file-if-exists=.env scripts/eval-prior-return.mjs",
     "publish:check": "node scripts/check-publish.mjs",
     "security:check": "node scripts/check-security.mjs",

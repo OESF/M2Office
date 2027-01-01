@@ -52,6 +52,8 @@ export interface AnnouncementStore {
   due(tenantId: string, now: string): Promise<StoredAnnouncement[]>;
   /** 出したもの（期間の後の扱いを確かめる） */
   published(tenantId: string): Promise<StoredAnnouncement[]>;
+  /** 承認したもの（予約・出した・終わった）と予約を取り消したもののうち、期間があり、`since`（YYYY-MM-DD）以後に終わるもの（在庫の見込みに入れる行事。第29.25.4節） */
+  withPeriod(tenantId: string, since: string): Promise<StoredAnnouncement[]>;
   /** 休業の期間を覚える（休業のお知らせを出したとき。第35.7節）。同じお知らせの期間は置き換える */
   addClosure(tenantId: string, announcementId: string, startDate: string, endDate: string): Promise<void>;
   /** その日（YYYY-MM-DD）が休業の期間に入るか */
@@ -181,6 +183,12 @@ export class PostgresAnnouncementStore implements AnnouncementStore {
       created_by, created_at, updated_at, published_at, ended_at from announcements where tenant_id = $1 and status = 'published'`, [tenantId])).map(toAnnouncement);
   }
 
+  async withPeriod(tenantId: string, since: string): Promise<StoredAnnouncement[]> {
+    return (await this.q<Row>(tenantId, `select id, title, body, start_date::text, end_date::text, publish_at, status, channels, texts, mail_contact_ids, approved_digest, run_id,
+      created_by, created_at, updated_at, published_at, ended_at from announcements where tenant_id = $1 and status in ('scheduled', 'published', 'ended', 'cancelled')
+      and coalesce(end_date, start_date) >= $2 order by created_at, id`, [tenantId, since])).map(toAnnouncement);
+  }
+
   async addClosure(tenantId: string, announcementId: string, startDate: string, endDate: string): Promise<void> {
     await this.q(tenantId, 'delete from business_closures where tenant_id = $1 and announcement_id = $2', [tenantId, announcementId]);
     await this.q(tenantId, 'insert into business_closures (id, tenant_id, start_date, end_date, announcement_id) values ($1, $2, $3, $4, $5)',
@@ -263,6 +271,11 @@ export class MemoryAnnouncementStore implements AnnouncementStore {
 
   async published(tenantId: string) {
     return this.rows.filter((r) => r.tenantId === tenantId && r.status === 'published').map((r) => this.strip(r));
+  }
+
+  async withPeriod(tenantId: string, since: string) {
+    return this.rows.filter((r) => r.tenantId === tenantId && ['scheduled', 'published', 'ended', 'cancelled'].includes(r.status) && (r.endDate ?? r.startDate ?? '') >= since)
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id)).map((r) => this.strip(r));
   }
 
   private closures: { tenantId: string; announcementId: string; startDate: string; endDate: string }[] = [];

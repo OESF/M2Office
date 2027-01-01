@@ -40,12 +40,16 @@ const usage = (i, daily, prevDaily, daysLeft, next4w, o = {}) => ({
 });
 const usages = [
   usage(SOAP, 0.6, 0.5, 0, 17), usage(PAPER, 0.4, 0.4, 7, 11), usage(TONER, 0.1, 0.1, 10, 3),
-  usage(CREAM, 1.6, 1.1, 18, 71, { factor: 1.5, note: '冬に多く売れる', booked: 4, weekdays: [1.9, 0.6, 0.6, 0.7, 0.8, 1.1, 1.8], weekdayNote: '土日に多い' }), usage(TEA, 0.6, 0.7, 30, 17), usage(TAPE, 0.5, 0.5, 48, 14),
+  usage(CREAM, 1.6, 1.1, 18, 77, { nextWeek: 17, events: ['初売り 1/2〜4 は 2.2 倍（去年の実績）'], factor: 1.5, note: '冬に多く売れる', booked: 4, weekdays: [1.9, 0.6, 0.6, 0.7, 0.8, 1.1, 1.8], weekdayNote: '土日に多い' }), usage(TEA, 0.6, 0.7, 30, 17), usage(TAPE, 0.5, 0.5, 48, 14),
 ];
-const WEEKLY = [5, 6, 6, 5, 7, 7, 8, 8, 9, 11, 12, 13].map((qty, i) => ({ week: new Date(Date.UTC(2026, 8, 28) + i * 7 * 86_400_000).toISOString().slice(0, 10), qty }));
+const WEEKLY = [5, 6, 6, 5, 7, 7, 8, 8, 9, 11, 12, 13].map((qty, i) => ({ week: new Date(Date.UTC(2026, 8, 28) + i * 7 * 86_400_000).toISOString().slice(0, 10), qty, ...(i === 7 ? { events: ['創業祭'] } : {}) }));
 const move = (id, kind, delta, at, o = {}) => ({ id, kind, itemId: 'i1', lotId: null, lot: null, fromLocationId: kind === 'out' ? 'l3' : null, toLocationId: kind === 'out' ? null : 'l3', delta, reason: '', purpose: null, source: 'manual', reversalOf: null, createdBy: 'u1', createdByName: '田中 一郎', createdAt: at, ...o });
 const detail = {
   item: CREAM, weekly: WEEKLY, usage: usages[3],
+  events: [
+    { id: 'e2', name: '初売り', startDate: '2027-01-02', endDate: '2027-01-04', factor: 2.2, basis: 'past', actual: null },
+    { id: 'e1', name: '創業祭', startDate: '2026-11-20', endDate: '2026-11-22', factor: 2, basis: 'guess', actual: 1.8 },
+  ],
   stock: [{ locationId: 'l3', lotId: 'x1', lot: 'Y2610', expiresOn: '2027-10-31', qty: 16 }, { locationId: 'l1', lotId: 'x2', lot: 'Y2611', expiresOn: '2027-11-30', qty: 30 }],
   moves: [
     move('m3', 'out', -2, '2026-12-21T01:10:00Z', { purpose: 'sale' }), move('m2', 'transfer', 10, '2026-12-20T02:00:00Z', { fromLocationId: 'l1', toLocationId: 'l3', createdBy: 'u2', createdByName: '鈴木 美咲' }),
@@ -71,6 +75,7 @@ const plan = (i, dailyUse, daysLeft, qty, reason, o = {}) => {
 const plans = [
   plan(SOAP, 0.6, 0, 20, '過去 4 週で 1 日 0.6 個使用。あと 0 日で無くなる見込み（仕入れに 5 日）'),
   plan(PAPER, 0.4, 7, 10, '使える数が目安（5 冊）以下。過去 4 週で 1 日 0.4 冊使用'),
+  plan(CREAM, 1.6, 18, 30, '過去 4 週で 1 日 1.6 個使用。初売りの終わりまでに足りなくなる見込み。初売り 1/2〜4 は 2.2 倍（去年の実績）', { runningOut: false, eventShort: '初売り（1/2〜4）' }),
   plan(TEA, 0.6, 30, 0, '', { low: false, runningOut: false, expiring: [{ lot: 'G1', expiresOn: '2027-01-12', qty: 6, days: 22 }] }),
 ];
 const purchase = (id, number, s, status, i, qty, o = {}) => ({

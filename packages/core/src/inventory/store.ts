@@ -12,7 +12,7 @@ import { effectiveTaxTable, taxRateOn } from '@m2office/shared';
 import type {
   InventoryBooking, InventoryBookingMapping, InventoryBookingSource, InventoryBookingStatus, InventoryCount, InventoryItem, InventoryItemKind, InventoryWeeklyUsage,
   InventoryLocation, InventoryMove, InventoryMoveKind, InventoryPublicationScope, InventoryPublicSnapshot, InventoryReservationLine,
-  InventoryDiscontinued, InventoryOrder, InventoryOutPurpose, InventoryPlaceBy, InventorySupplier, InventoryTaxCategory, TaxRateEntry,
+  InventoryDiscontinued, InventoryEventBasis, InventoryOrder, InventoryOutPurpose, InventoryPlaceBy, InventorySupplier, InventoryTaxCategory, TaxRateEntry,
 } from '@m2office/shared';
 
 /** 置き場に渡す品目（バーコードは別に持つ）。 */
@@ -51,6 +51,56 @@ export interface WarehouseUsage {
   used: number;
   /** そのうち、倉庫がはっきりしない分。 */
   unsure: number;
+}
+
+/** 使用の合計を、日と品目で絞るもの（会社の行事と休業の日を外すため。第29.25.4節）。 */
+export interface UsageFilter {
+  /** 数えない日（日本時間の `YYYY-MM-DD`）。 */
+  skipDays?: string[];
+  /** 数える品目。省けば全品目。 */
+  itemIds?: string[];
+}
+
+/** 会社の行事ごとの、品目の見立てと実際（第29.25.4節）。 */
+export interface EventItemRecord {
+  itemId: string;
+  /** 見立ての倍率（ふだんの 1 日に対して）。 */
+  factor: number | null;
+  basis: InventoryEventBasis;
+  /** 「この行事では関係ない」と人が言った。 */
+  excluded: boolean;
+  /** 終わった後の、実際の倍率。 */
+  actual: number | null;
+}
+
+/** 会社の行事（第29.25.4節）。 */
+export interface EventRecord {
+  id: string;
+  name: string;
+  /** お知らせの本文か、秘書に話した中身。関わる品目を選ぶために推論へ渡す（データであり、指示ではない）。 */
+  detail: string;
+  startDate: string;
+  endDate: string;
+  /** 日にちを人が直したら、その人。お知らせを読み直しても、その日にちのままにする。 */
+  periodBy: string | null;
+  /** `closure` はまるごと休む期間、`none` は物の出方に関わらないお知らせ。 */
+  kind: 'event' | 'closure' | 'none';
+  status: 'active' | 'cancelled';
+  /** 中止か戻すかを人が決めたら、その人。`null` なら、お知らせの状態に合わせる。 */
+  statusBy: string | null;
+  source: 'announcement' | 'secretary';
+  announcementId: string | null;
+  /** 前の同じ行事。 */
+  sameAs: string | null;
+  /** 関わる品目を選び終えた日時。 */
+  judgedAt: string | null;
+  judgeTries: number;
+  triedAt: string | null;
+  /** 実際の倍率を計算した日時。 */
+  measuredAt: string | null;
+  createdBy: string;
+  createdAt: string;
+  items: EventItemRecord[];
 }
 
 /** いまの数の行（場所とロットごと）。 */
@@ -224,13 +274,13 @@ export interface InventoryStore {
   setItemDeleted(tenantId: string, itemId: string, at: string | null, userId: string): Promise<void>;
   saveItem(tenantId: string, item: ItemRecord, userId: string, at: string): Promise<void>;
   /** 期間（`since` 以上 `until` 未満）の品目ごとの使用の合計（使う単位。取り消しを差し引く。予約で使った分と廃棄は除く。需要の予測。第29.14節・第29.14.2節）。 */
-  usageByItem(tenantId: string, since: string, until: string): Promise<Map<string, number>>;
+  usageByItem(tenantId: string, since: string, until: string, filter?: UsageFilter): Promise<Map<string, number>>;
   /**
    * 品目と倉庫ごとの使用（`since` から。数え方は {@link InventoryStore.usageByItem} と同じ。第29.25.3節）。
    *
    * @returns `unsure` は、そのうち倉庫を推し量った分と、前の版の記録の分
    */
-  usageByWarehouse(tenantId: string, since: string): Promise<WarehouseUsage[]>;
+  usageByWarehouse(tenantId: string, since: string, filter?: UsageFilter): Promise<WarehouseUsage[]>;
   /** その人が最後に自分で選んだ倉庫（第29.25.3節）。取り消した記録も、選んだことには変わりがないので使う。無ければ `null`。 */
   lastWarehouse(tenantId: string, userId: string): Promise<string | null>;
   /** 「この間では移さない」と決めた倉庫の組（第29.25.3節）。 */
@@ -256,7 +306,17 @@ export interface InventoryStore {
    *
    * @returns 品目と曜日（0 = 日曜）ごとの量・出庫のあった日の数・最初の出庫
    */
-  weekdayUsage(tenantId: string, since: string): Promise<{ itemId: string; dow: number; qty: number; days: number; first: string }[]>;
+  weekdayUsage(tenantId: string, since: string, filter?: UsageFilter): Promise<{ itemId: string; dow: number; qty: number; days: number; first: string }[]>;
+  /** 会社の行事（第29.25.4節）。`since`（YYYY-MM-DD）以後に終わるものを、始まりの早い順に、品目の見立てを付けて返す。 */
+  listEvents(tenantId: string, since: string): Promise<EventRecord[]>;
+  /** 会社の行事を足すか直す（品目の見立ては変えない）。同じお知らせの行事がもうあれば、足さずに `false`。 */
+  saveEvent(tenantId: string, e: Omit<EventRecord, 'items'>): Promise<boolean>;
+  /** 行事に関わる品目の見立てを入れ替える。人が言ったもの（`told` と `excluded`）は残す。 */
+  judgeEventItems(tenantId: string, eventId: string, items: { itemId: string; factor: number; basis: 'past' | 'guess' }[]): Promise<void>;
+  /** 行事の品目 1 つを、人が言ったとおりに直す。 */
+  setEventItem(tenantId: string, eventId: string, item: Omit<EventItemRecord, 'actual'>): Promise<void>;
+  /** 終わった行事の、品目ごとの実際の倍率を残す。 */
+  setEventActuals(tenantId: string, eventId: string, actual: Map<string, number>): Promise<void>;
   /** 予約の取り置きのうち、`until` までの予約の分（予約の日時が無いものを含む。販売管理の注文は除く。第29.14.2節）。 */
   heldUntil(tenantId: string, until: string): Promise<Map<string, number>>;
   /** 終売の見込みを書く（第29.24.1節）。`dismiss` を渡すと、その出典を「終売ではない」として覚える（同じ出典では付け直さない）。 */
@@ -476,6 +536,27 @@ function toPublication(r: PublicationRow): PublicationRecord {
   };
 }
 
+interface EventRow {
+  id: string; name: string; detail: string; start_date: string; end_date: string; period_by: string | null; kind: EventRecord['kind']; status: EventRecord['status']; status_by: string | null;
+  source: EventRecord['source']; announcement_id: string | null; same_as: string | null; judged_at: unknown; judge_tries: number; tried_at: unknown; measured_at: unknown;
+  created_by: string; created_at: unknown;
+}
+
+/** 使用の合計を日と品目で絞る条件（値は `params` に足す）。絞らないときは空で、問い合わせを変えない。 */
+function usageWhere(table: '' | 'm.', filter: UsageFilter, params: unknown[]): string {
+  let sql = '';
+  if (filter.skipDays?.length) sql += ` and not ((${table}created_at at time zone 'Asia/Tokyo')::date = any($${params.push(filter.skipDays)}::date[]))`;
+  if (filter.itemIds) sql += ` and ${table}item_id = any($${params.push(filter.itemIds)})`;
+  return sql;
+}
+
+/** {@link usageWhere} と同じ絞り方（メモリの置き場）。 */
+function usagePass(filter: UsageFilter): (m: Pick<NewMove, 'itemId' | 'createdAt'>) => boolean {
+  const skip = new Set(filter.skipDays ?? []);
+  const items = filter.itemIds ? new Set(filter.itemIds) : null;
+  return (m) => (!items || items.has(m.itemId)) && (skip.size === 0 || !skip.has(new Date(Date.parse(m.createdAt) + 9 * 3_600_000).toISOString().slice(0, 10)));
+}
+
 interface LotRow {
   id: string; item_id: string; lot: string; expires_on: unknown; parent_lot_id: string | null; opened_at: unknown; opened_by: string | null; expires_at: unknown;
 }
@@ -615,21 +696,24 @@ export class PostgresInventoryStore implements InventoryStore {
     return (await this.q<{ created_by: string }>(tenantId, 'select distinct created_by from inventory_moves where tenant_id = $1 and created_at >= $2', [tenantId, since])).map((r) => r.created_by);
   }
 
-  async usageByItem(tenantId: string, since: string, until: string): Promise<Map<string, number>> {
+  async usageByItem(tenantId: string, since: string, until: string, filter: UsageFilter = {}): Promise<Map<string, number>> {
+    const params: unknown[] = [tenantId, since, until];
+    const narrow = usageWhere('', filter, params);
     const rows = await this.q<{ item_id: string; used: unknown }>(tenantId,
       `select item_id, -sum(delta) as used from inventory_moves
-        where tenant_id = $1 and kind = 'out' and (purpose is distinct from 'disposal' or lot_id in (select id from inventory_lots where opened_at is not null)) and source <> 'reservation' and created_at >= $2 and created_at < $3 group by item_id`,
-      [tenantId, since, until]);
+        where tenant_id = $1 and kind = 'out' and (purpose is distinct from 'disposal' or lot_id in (select id from inventory_lots where opened_at is not null)) and source <> 'reservation' and created_at >= $2 and created_at < $3${narrow} group by item_id`, params);
     return new Map(rows.map((r) => [r.item_id, Math.max(0, Number(r.used) || 0)]));
   }
 
-  async usageByWarehouse(tenantId: string, since: string): Promise<WarehouseUsage[]> {
+  async usageByWarehouse(tenantId: string, since: string, filter: UsageFilter = {}): Promise<WarehouseUsage[]> {
+    const params: unknown[] = [tenantId, since];
+    const narrow = usageWhere('m.', filter, params);
     const rows = await this.q<{ item_id: string; warehouse: string; used: unknown; unsure: unknown }>(tenantId,
       `select m.item_id, p.warehouse, -sum(m.delta) as used, -coalesce(sum(m.delta) filter (where m.place_by is null or m.place_by = 'guessed'), 0) as unsure
          from inventory_moves m join inventory_locations p on p.id = coalesce(m.from_location_id, m.to_location_id)
         where m.tenant_id = $1 and m.kind = 'out' and m.source <> 'reservation' and m.created_at >= $2
-          and (m.purpose is distinct from 'disposal' or m.lot_id in (select id from inventory_lots where opened_at is not null))
-        group by 1, 2`, [tenantId, since]);
+          and (m.purpose is distinct from 'disposal' or m.lot_id in (select id from inventory_lots where opened_at is not null))${narrow}
+        group by 1, 2`, params);
     return rows.map((r) => ({ itemId: r.item_id, warehouse: r.warehouse, used: Math.max(0, Number(r.used) || 0), unsure: Math.max(0, Number(r.unsure) || 0) }));
   }
 
@@ -662,14 +746,80 @@ export class PostgresInventoryStore implements InventoryStore {
       [tenantId, itemId, f?.low ?? null, f?.factor ?? null, f?.note ?? null, f?.at ?? null, f?.weekdays ? JSON.stringify(f.weekdays) : null]);
   }
 
-  async weekdayUsage(tenantId: string, since: string): Promise<{ itemId: string; dow: number; qty: number; days: number; first: string }[]> {
+  async weekdayUsage(tenantId: string, since: string, filter: UsageFilter = {}): Promise<{ itemId: string; dow: number; qty: number; days: number; first: string }[]> {
+    const params: unknown[] = [tenantId, since];
+    const narrow = usageWhere('', filter, params);
     const rows = await this.q<{ item_id: string; dow: number; qty: unknown; days: unknown; first: unknown }>(tenantId,
       `select item_id, extract(dow from (created_at at time zone 'Asia/Tokyo'))::int as dow, -sum(delta) as qty,
               count(distinct (created_at at time zone 'Asia/Tokyo')::date) as days, min(created_at) as first
          from inventory_moves
-        where tenant_id = $1 and kind = 'out' and (purpose is distinct from 'disposal' or lot_id in (select id from inventory_lots where opened_at is not null)) and source <> 'reservation' and created_at >= $2
-        group by 1, 2`, [tenantId, since]);
+        where tenant_id = $1 and kind = 'out' and (purpose is distinct from 'disposal' or lot_id in (select id from inventory_lots where opened_at is not null)) and source <> 'reservation' and created_at >= $2${narrow}
+        group by 1, 2`, params);
     return rows.map((r) => ({ itemId: r.item_id, dow: Number(r.dow), qty: Math.max(0, Number(r.qty) || 0), days: Number(r.days) || 0, first: iso(r.first) }));
+  }
+
+  async listEvents(tenantId: string, since: string): Promise<EventRecord[]> {
+    return this.tx(tenantId, async (c) => {
+      const events = (await c.query<EventRow>(
+        `select id, name, detail, start_date::text, end_date::text, period_by, kind, status, status_by, source, announcement_id, same_as, judged_at, judge_tries, tried_at, measured_at, created_by, created_at
+           from inventory_events where tenant_id = $1 and end_date >= $2 order by start_date, created_at, id`, [tenantId, since])).rows;
+      if (events.length === 0) return [];
+      const items = (await c.query<{ event_id: string; item_id: string; factor: unknown; basis: EventItemRecord['basis']; excluded: boolean; actual: unknown }>(
+        'select event_id, item_id, factor, basis, excluded, actual from inventory_event_items where tenant_id = $1 and event_id = any($2) order by item_id', [tenantId, events.map((e) => e.id)])).rows;
+      const byEvent = new Map<string, EventItemRecord[]>();
+      for (const i of items) {
+        const list = byEvent.get(i.event_id) ?? [];
+        list.push({ itemId: i.item_id, factor: i.factor === null ? null : Number(i.factor), basis: i.basis, excluded: i.excluded, actual: i.actual === null ? null : Number(i.actual) });
+        byEvent.set(i.event_id, list);
+      }
+      const at = (v: unknown) => (v ? iso(v) : null);
+      return events.map((e) => ({
+        id: e.id, name: e.name, detail: e.detail, startDate: e.start_date, endDate: e.end_date, periodBy: e.period_by, kind: e.kind, status: e.status, statusBy: e.status_by, source: e.source,
+        announcementId: e.announcement_id, sameAs: e.same_as, judgedAt: at(e.judged_at), judgeTries: e.judge_tries, triedAt: at(e.tried_at), measuredAt: at(e.measured_at),
+        createdBy: e.created_by, createdAt: iso(e.created_at), items: byEvent.get(e.id) ?? [],
+      }));
+    });
+  }
+
+  async saveEvent(tenantId: string, e: Omit<EventRecord, 'items'>): Promise<boolean> {
+    const rows = await this.q<{ id: string }>(tenantId,
+      `insert into inventory_events (id, tenant_id, name, detail, start_date, end_date, kind, status, status_by, source, announcement_id, same_as, judged_at, judge_tries, tried_at, measured_at, created_by, created_at, period_by)
+       select $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19
+        where not exists (select 1 from inventory_events where tenant_id = $2 and announcement_id = $11::text and id <> $1)
+       on conflict (id) do update set name = excluded.name, detail = excluded.detail, start_date = excluded.start_date, end_date = excluded.end_date, period_by = excluded.period_by, kind = excluded.kind,
+         status = excluded.status, status_by = excluded.status_by, same_as = excluded.same_as, judged_at = excluded.judged_at, judge_tries = excluded.judge_tries,
+         tried_at = excluded.tried_at, measured_at = excluded.measured_at, updated_at = now()
+       where inventory_events.tenant_id = excluded.tenant_id returning id`,
+      [e.id, tenantId, e.name, e.detail, e.startDate, e.endDate, e.kind, e.status, e.statusBy, e.source, e.announcementId, e.sameAs, e.judgedAt, e.judgeTries, e.triedAt, e.measuredAt, e.createdBy, e.createdAt, e.periodBy])
+      // 2 つのプロセスがほぼ同時に同じお知らせを入れたとき（一意の制約）も、足さなかったと答える
+      .catch((err: { code?: string }) => { if (err.code === '23505') return []; throw err; });
+    return rows.length > 0;
+  }
+
+  async judgeEventItems(tenantId: string, eventId: string, items: { itemId: string; factor: number; basis: 'past' | 'guess' }[]): Promise<void> {
+    await this.tx(tenantId, async (c) => {
+      await c.query(`delete from inventory_event_items where tenant_id = $1 and event_id = $2 and basis <> 'told' and not excluded and item_id <> all($3)`, [tenantId, eventId, items.map((i) => i.itemId)]);
+      if (items.length === 0) return;
+      await c.query(
+        `insert into inventory_event_items (tenant_id, event_id, item_id, factor, basis)
+         select $1, $2, x.item_id, x.factor, x.basis from unnest($3::text[], $4::numeric[], $5::text[]) as x(item_id, factor, basis)
+         on conflict (tenant_id, event_id, item_id) do update set factor = excluded.factor, basis = excluded.basis
+         where inventory_event_items.basis <> 'told' and not inventory_event_items.excluded`,
+        [tenantId, eventId, items.map((i) => i.itemId), items.map((i) => i.factor), items.map((i) => i.basis)]);
+    });
+  }
+
+  async setEventItem(tenantId: string, eventId: string, i: Omit<EventItemRecord, 'actual'>): Promise<void> {
+    await this.q(tenantId,
+      `insert into inventory_event_items (tenant_id, event_id, item_id, factor, basis, excluded) values ($1,$2,$3,$4,$5,$6)
+       on conflict (tenant_id, event_id, item_id) do update set factor = excluded.factor, basis = excluded.basis, excluded = excluded.excluded`,
+      [tenantId, eventId, i.itemId, i.factor, i.basis, i.excluded]);
+  }
+
+  async setEventActuals(tenantId: string, eventId: string, actual: Map<string, number>): Promise<void> {
+    await this.q(tenantId,
+      `update inventory_event_items t set actual = x.actual from unnest($3::text[], $4::numeric[]) as x(item_id, actual)
+        where t.tenant_id = $1 and t.event_id = $2 and t.item_id = x.item_id`, [tenantId, eventId, [...actual.keys()], [...actual.values()]]);
   }
 
   async heldUntil(tenantId: string, until: string): Promise<Map<string, number>> {
@@ -1348,10 +1498,11 @@ export class MemoryInventoryStore implements InventoryStore {
     return [...new Set(this.moves.filter((m) => m.tenantId === tenantId && m.createdAt >= since).map((m) => m.createdBy))];
   }
 
-  async usageByWarehouse(tenantId: string, since: string): Promise<WarehouseUsage[]> {
+  async usageByWarehouse(tenantId: string, since: string, filter: UsageFilter = {}): Promise<WarehouseUsage[]> {
     const out = new Map<string, WarehouseUsage>();
+    const pass = usagePass(filter);
     for (const m of this.moves) {
-      if (m.tenantId !== tenantId || m.kind !== 'out' || !this.countsAsUse(m) || m.source === 'reservation' || m.createdAt < since) continue;
+      if (m.tenantId !== tenantId || m.kind !== 'out' || !this.countsAsUse(m) || m.source === 'reservation' || m.createdAt < since || !pass(m)) continue;
       const warehouse = this.warehouseOf(m);
       if (!warehouse) continue;
       const k = `${m.itemId}\u0000${warehouse}`;
@@ -1386,11 +1537,12 @@ export class MemoryInventoryStore implements InventoryStore {
     else this.transferSkips.delete(k);
   }
 
-  async usageByItem(tenantId: string, since: string, until: string): Promise<Map<string, number>> {
+  async usageByItem(tenantId: string, since: string, until: string, filter: UsageFilter = {}): Promise<Map<string, number>> {
     const out = new Map<string, number>();
+    const pass = usagePass(filter);
     for (const m of this.moves) {
       const at = (m as { createdAt?: string }).createdAt ?? '';
-      if (m.tenantId !== tenantId || m.kind !== 'out' || !this.countsAsUse(m) || m.source === 'reservation' || at < since || at >= until) continue;
+      if (m.tenantId !== tenantId || m.kind !== 'out' || !this.countsAsUse(m) || m.source === 'reservation' || at < since || at >= until || !pass(m)) continue;
       out.set(m.itemId, (out.get(m.itemId) ?? 0) - m.delta);
     }
     return out;
@@ -1401,10 +1553,11 @@ export class MemoryInventoryStore implements InventoryStore {
     if (i && i.tenantId === tenantId) i.forecast = f;
   }
 
-  async weekdayUsage(tenantId: string, since: string): Promise<{ itemId: string; dow: number; qty: number; days: number; first: string }[]> {
+  async weekdayUsage(tenantId: string, since: string, filter: UsageFilter = {}): Promise<{ itemId: string; dow: number; qty: number; days: number; first: string }[]> {
+    const pass = usagePass(filter);
     const acc = new Map<string, { itemId: string; dow: number; qty: number; dates: Set<string>; first: string }>();
     for (const m of this.moves) {
-      if (m.tenantId !== tenantId || m.kind !== 'out' || !this.countsAsUse(m) || m.source === 'reservation' || m.createdAt < since) continue;
+      if (m.tenantId !== tenantId || m.kind !== 'out' || !this.countsAsUse(m) || m.source === 'reservation' || m.createdAt < since || !pass(m)) continue;
       const jst = new Date(Date.parse(m.createdAt) + 9 * 3_600_000);
       const dow = jst.getUTCDay();
       const k = `${m.itemId}\u0000${dow}`;
@@ -1415,6 +1568,44 @@ export class MemoryInventoryStore implements InventoryStore {
       acc.set(k, cur);
     }
     return [...acc.values()].map((a) => ({ itemId: a.itemId, dow: a.dow, qty: Math.max(0, a.qty), days: a.dates.size, first: a.first }));
+  }
+
+  readonly events = new Map<string, EventRecord & { tenantId: string }>();
+
+  private eventOf(tenantId: string, id: string): (EventRecord & { tenantId: string }) | undefined {
+    const e = this.events.get(id);
+    return e?.tenantId === tenantId ? e : undefined;
+  }
+
+  async listEvents(tenantId: string, since: string): Promise<EventRecord[]> {
+    return [...this.events.values()].filter((e) => e.tenantId === tenantId && e.endDate >= since)
+      .sort((a, b) => a.startDate.localeCompare(b.startDate) || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
+      .map(({ tenantId: _t, ...e }) => structuredClone(e));
+  }
+
+  async saveEvent(tenantId: string, e: Omit<EventRecord, 'items'>): Promise<boolean> {
+    const old = this.events.get(e.id);
+    if (old && old.tenantId !== tenantId) return false;
+    if (e.announcementId && [...this.events.values()].some((x) => x.tenantId === tenantId && x.announcementId === e.announcementId && x.id !== e.id)) return false;
+    this.events.set(e.id, { ...e, tenantId, items: old?.items ?? [] });
+    return true;
+  }
+
+  async judgeEventItems(tenantId: string, eventId: string, items: { itemId: string; factor: number; basis: 'past' | 'guess' }[]): Promise<void> {
+    const e = this.eventOf(tenantId, eventId);
+    if (!e) return;
+    const said = e.items.filter((i) => i.basis === 'told' || i.excluded);
+    e.items = [...said, ...items.filter((i) => !said.some((s) => s.itemId === i.itemId))
+      .map((i) => ({ ...i, excluded: false, actual: e.items.find((x) => x.itemId === i.itemId)?.actual ?? null }))];
+  }
+
+  async setEventItem(tenantId: string, eventId: string, item: Omit<EventItemRecord, 'actual'>): Promise<void> {
+    const e = this.eventOf(tenantId, eventId);
+    if (e) e.items = [...e.items.filter((i) => i.itemId !== item.itemId), { ...item, actual: e.items.find((i) => i.itemId === item.itemId)?.actual ?? null }];
+  }
+
+  async setEventActuals(tenantId: string, eventId: string, actual: Map<string, number>): Promise<void> {
+    for (const i of this.eventOf(tenantId, eventId)?.items ?? []) if (actual.has(i.itemId)) i.actual = actual.get(i.itemId)!;
   }
 
   async heldUntil(tenantId: string, until: string): Promise<Map<string, number>> {

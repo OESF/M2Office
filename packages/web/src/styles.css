@@ -3121,6 +3121,7 @@ td.num > button.link ~ button.link { margin-left: calc(8px * var(--space-scale))
 .usage-chart { margin: calc(12px * var(--space-scale)) 0; }
 .usage-svg { width: 100%; max-width: 640px; height: auto; display: block; }
 .usage-bar { fill: var(--accent); opacity: .75; }
+.usage-events { margin-top: calc(6px * var(--space-scale)); }
 .usage-bar.next { fill: none; stroke: var(--accent); stroke-dasharray: 3 3; opacity: 1; }
 .usage-label { font-size: 10px; fill: var(--muted); }
 .inventory-usage td:first-child { min-width: 10em; }

@@ -59,6 +59,8 @@ export function statusLine(r: ForecastRow): string {
   const parts = [`使える数 ${qty(r, r.available)}`];
   if (r.runningOut && r.daysLeft !== null) parts.push(`あと ${r.daysLeft} 日で無くなる見込み（仕入れに ${r.leadDays} 日）`);
   else if (r.low) parts.push('残りわずか');
+  // もうすぐ始まる行事の分が足りない（第29.25.4節）
+  if (r.eventShort && !r.runningOut) parts.push(`${r.eventShort}の終わりまでに足りなくなる見込み`);
   // 需要の予測の理由（第29.14節）
   if (r.forecastNote) parts.push(`見込み: ${r.forecastNote}`);
   return `${nameLink(r)}: ${parts.join('・')}`;
@@ -117,13 +119,13 @@ export class InventoryWatch {
     const settings = await this.deps.repo.getTenantSettings(tenantId);
     if (!settings.inventory.enabled || itemIds.length === 0) return 0;
     const ids = new Set(itemIds);
-    const rows = (await this.deps.service.forecast(tenantId)).filter((r) => ids.has(r.itemId) && (r.low || r.runningOut));
+    const rows = (await this.deps.service.forecast(tenantId)).filter((r) => ids.has(r.itemId) && (r.low || r.runningOut || r.eventShort));
     if (rows.length === 0) return 0;
     const day = dateIn('Asia/Tokyo', now);
     const recipients = await this.recipients(tenantId);
     let sent = 0;
     for (const r of rows) {
-      const title = `在庫: ${r.name}が${r.runningOut ? '無くなりそうです' : '残りわずかです'}（${day.slice(5).replace('-', '/')}）`;
+      const title = `在庫: ${r.name}が${r.runningOut ? '無くなりそうです' : r.low ? '残りわずかです' : '行事の分に足りなくなりそうです'}（${day.slice(5).replace('-', '/')}）`;
       const body = [statusLine(r), proposalLine(r)].filter(Boolean).join('\n');
       for (const u of recipients) if (await this.notify(tenantId, u, title, body, now)) sent++;
     }
@@ -140,7 +142,7 @@ export class InventoryWatch {
     if (!settings.inventory.enabled) return 0;
     // 見直す日（`now` の日本時間の日付）で数える。実の今日で数えると、期限までの日数が見直す日とずれる
     const rows = await this.deps.service.forecast(tenantId, dateIn('Asia/Tokyo', now));
-    const short = rows.filter((r) => r.runningOut || r.low);
+    const short = rows.filter((r) => r.runningOut || r.low || r.eventShort);
     // 拠点の間の移動の案（第29.25.3節）。出せなくても、ほかの知らせは送る
     const transfers = await this.deps.service.transferPlan(tenantId, dateIn('Asia/Tokyo', now)).then((p) => p.groups, (err) => {
       this.log.warn('移動の案を出せませんでした', { tenantId, error: String(err) });

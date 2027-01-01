@@ -700,6 +700,27 @@ export interface InventoryUsageRow {
   /** 曜日の重み（日曜はじまりの 7 つ。第29.14.3節）と短い言い方（例: 「土日に多い」）。記録の足りない品目は無い。 */
   weekdays?: number[] | null;
   weekdayNote?: string;
+  /** この先の会社の行事と休業（例: 「創業祭 1/10〜12 は 3.1 倍（去年の実績）」。第29.25.4節）。関わるものが無い品目は無い。 */
+  events?: string[];
+  /** 来週の見込み（使う単位）。行事か休業があり、次の 4 週を 4 で割っても出せないときだけ入る。 */
+  nextWeek?: number;
+}
+
+/** 倍率の根拠（第29.25.4節）。`past` は前の同じ行事の記録、`guess` は初めての行事の見立て、`told` は人から聞いたもの。 */
+export type InventoryEventBasis = 'past' | 'guess' | 'told';
+
+/** 品目の詳細に出す、会社の行事 1 つの見立てと実際（第29.25.4節）。 */
+export interface InventoryItemEvent {
+  id: string;
+  name: string;
+  /** 行事の始めと終わり（`YYYY-MM-DD`）。 */
+  startDate: string;
+  endDate: string;
+  /** 見立ての倍率（ふだんの 1 日に対して）。 */
+  factor: number;
+  basis: InventoryEventBasis;
+  /** 終わった後の、実際の倍率。終わっていないか、ふだん使っていない品目は `null`。 */
+  actual: number | null;
 }
 
 /** 週ごとの使用（品目の詳細のグラフ。第29.14.1節）。 */
@@ -707,6 +728,8 @@ export interface InventoryWeeklyUsage {
   /** 週の始まり（月曜。日本時間の `YYYY-MM-DD`）。 */
   week: string;
   qty: number;
+  /** その週にかかる、この品目に関わる行事と休業の名前（第29.25.4節）。無ければ無い。 */
+  events?: string[];
 }
 
 /** 相場の出典 1 つ（第29.24節）。価格は比べやすいよう税込にそろえたもの。 */

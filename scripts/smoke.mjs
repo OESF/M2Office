@@ -4299,6 +4299,37 @@ console.log('\n■ 60. 在庫管理（内蔵の拡張。第29章、ADR-0045）')
     otherPlan.status === 200 && !JSON.stringify(otherPlan.body).includes(place) && otherMove.status === 400 && otherSkip.status === 400 && await spreadAt(shop?.id) === 2
       ? ok('ほかの会社からは、移動の案も倉庫も見えず、記録もできない') : ng('ほかの会社の移動の案に届く', JSON.stringify([otherPlan.body, otherMove.status, otherSkip.status]));
 
+    // 会社の行事と休業（第29.25.4節）。承認したお知らせの期間を、ワーカーが在庫の見込みに入れる。下書きは入れない
+    const jstDay = (n) => new Date(Date.now() + 9 * 3_600_000 + n * 86_400_000).toISOString().slice(0, 10);
+    const notice = (id, title, status, from, to) => owner.query(
+      `insert into announcements (id, tenant_id, title, body, start_date, end_date, status, created_by) values ($1, 't-alpha', $2, '', $3, $4, $5, 'smoke')`, [`${tag}-${id}`, `${tag} ${title}`, jstDay(from), jstDay(to), status]);
+    const rowOf = async () => ((await call('a', '/v1/inventory/usage', {}, 'member')).body.rows ?? []).find((r) => r.itemId === spread);
+    const plainRow = await rowOf();
+    await notice('closed', '臨時休業のお知らせ', 'scheduled', 3, 6);
+    await notice('sale', '創業祭', 'published', 10, 12);
+    await notice('draft', '下書きのセール', 'draft', 10, 12);
+    const eventRows = async () => (await owner.query(`select id, tenant_id, kind, announcement_id, source from inventory_events where announcement_id like $1 order by start_date`, [`${tag}-%`])).rows;
+    let found = [];
+    for (let i = 0; i < 40 && found.length < 2; i++) { await sleep(1000); found = await eventRows(); }
+    JSON.stringify(found.map((r) => [r.tenant_id, r.kind, r.source])) === JSON.stringify([['t-alpha', 'closure', 'announcement'], ['t-alpha', 'event', 'announcement']])
+      ? ok('承認したお知らせの行事と休業を、在庫の見込みに入れる（下書きは入れない）') : ng('行事の入り方が違う', JSON.stringify(found));
+    const closedRow = await rowOf();
+    closedRow?.events?.length === 1 && /は休業$/.test(closedRow.events[0]) && closedRow.daily === plainRow?.daily && Math.round((plainRow.next4w - closedRow.next4w) * 10) === Math.round(plainRow.daily * 4 * 10)
+      ? ok('休業の 4 日は使う量を 0 と数え、ふだんの速さは変えない') : ng('休業の数え方が違う', JSON.stringify([plainRow, closedRow]));
+    // 関わる品目は推論が選ぶ。ここでは選んだ後の形を置いて、答えに出ることを見る
+    await owner.query(`insert into inventory_event_items (tenant_id, event_id, item_id, factor, basis) values ('t-alpha', $1, $2, 2, 'guess')`, [found.find((r) => r.kind === 'event')?.id, spread]);
+    const eventRow = await rowOf();
+    const eventDetail = (await call('a', `/v1/inventory/items/${spread}`, {}, 'member')).body;
+    eventRow?.events?.some((t) => t.includes('創業祭') && t.includes('2 倍（初めての行事の見立て）')) && Math.round((eventRow.next4w - closedRow.next4w) * 10) === Math.round(plainRow.daily * 3 * 10)
+      && eventDetail.events?.[0]?.factor === 2 && eventDetail.events[0].actual === null
+      ? ok('行事の 3 日だけ 2 倍に数え、減り具合と品目の詳細に見立てを出す') : ng('行事の数え方が違う', JSON.stringify([eventRow, eventDetail.events]));
+    const otherUsage = await call('b', '/v1/inventory/usage');
+    otherUsage.status === 200 && !JSON.stringify(otherUsage.body).includes('創業祭') ? ok('ほかの会社には、行事が見えない') : ng('ほかの会社に行事が見える', JSON.stringify(otherUsage.body));
+    await owner.query(`update announcements set status = 'cancelled' where id = $1`, [`${tag}-closed`]);
+    let gone = null;
+    for (let i = 0; i < 30 && gone !== 1; i++) { await sleep(1000); gone = (await rowOf())?.events?.length; }
+    gone === 1 ? ok('予約を取り消したお知らせの休業は、見込みから外す') : ng('取り消した休業が残る', String(gone));
+
     // 左のメニュー（第6.1.1節）と入り切り（第12.13節）
     const { body: mySettings } = await call('a', '/v1/me/settings', {}, 'member');
     const pin = await call('a', '/v1/me/settings/menu', { method: 'PUT', body: JSON.stringify({ ...mySettings.menu, pinned: ['inventory'] }) }, 'member');
@@ -4336,6 +4367,8 @@ console.log('\n■ 60. 在庫管理（内蔵の拡張。第29章、ADR-0045）')
     await owner.query(`delete from inventory_codes where item_id in (${items})`);
     await owner.query(`delete from inventory_publications where tenant_id = 't-alpha' and created_at >= $1`, [startedAt]);
     await owner.query(`delete from inventory_transfer_skips where from_warehouse = $1`, [place]);
+    await owner.query(`delete from announcements where id like $1`, [`${tag}-%`]);
+    await owner.query(`delete from inventory_events where announcement_id like $1`, [`${tag}-%`]);
     await owner.query(`delete from inventory_items where name like '${tag}%'`);
     // 確認の間にできた場所（既定の「倉庫」を含む）も消す。在庫の残る場所は残す
     await owner.query(`delete from inventory_locations l where tenant_id in ('t-alpha', 't-beta') and (warehouse = $1 or warehouse = $3 or created_at >= $2)

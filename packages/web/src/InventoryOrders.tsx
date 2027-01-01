@@ -24,6 +24,7 @@ function amount(r: { unit: string; packUnit: string; packSize: number | null }, 
 function status(r: InventoryForecastRow): string {
   if (r.runningOut && r.daysLeft !== null) return `あと ${r.daysLeft} 日で無くなる見込み（仕入れに ${r.leadDays} 日）`;
   if (r.low) return '残りわずか';
+  if (r.eventShort) return `${r.eventShort}の終わりまでに足りなくなる見込み`;
   return '';
 }
 
@@ -55,7 +56,7 @@ export function OrderPanel({ onOpenItem, onMoved }: { onOpenItem: (id: string) =
   }, []);
   if (!rows) return <div className="card inventory-new">{error ?? '読み込んでいます…'}</div>;
 
-  const short = rows.filter((r) => r.runningOut || r.low);
+  const short = rows.filter((r) => r.runningOut || r.low || r.eventShort);
   const expiring = rows.filter((r) => r.expiring.length > 0);
   const groups = new Map<string, InventoryForecastRow[]>();
   for (const r of short) {

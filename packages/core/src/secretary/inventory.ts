@@ -21,18 +21,19 @@ import type { EvidenceItem } from './catalog.js';
  * 在庫の頼みの種類（層 2 の読み取りが決める。第29.15節・第49.5節）。
  *
  * `stock`（数を尋ねる）・`low`（足りなくなりそうなもの）・`history`（期間の記録）・`record`（入庫・使用・移動を頼む）・
- * `order`（発注を頼む。発注のメールは承認のあとに送る）・`reserve`（予約の取り置き・メニューで使う品目）
+ * `order`（発注を頼む。発注のメールは承認のあとに送る）・`reserve`（予約の取り置き・メニューで使う品目）・`event`（会社の行事の分が足りるか。第29.25.4節）
  */
-export type InventoryRequest = 'stock' | 'low' | 'history' | 'record' | 'order' | 'reserve';
+export type InventoryRequest = 'stock' | 'low' | 'history' | 'record' | 'order' | 'reserve' | 'event';
 
 /** 在庫の頼みの種類と、読み取りに見せる説明。 */
 export const INVENTORY_KINDS: { kind: InventoryRequest; text: string }[] = [
   { kind: 'stock', text: '在庫の数・残りを尋ねる' },
   { kind: 'low', text: '足りなくなりそうなもの・残りわずかなものを尋ねる' },
   { kind: 'history', text: '期間の入出庫・使用の記録を尋ねる' },
-  { kind: 'record', text: '入庫・使用・移動・廃棄を記録してほしい（数を言って「使った」「届いた」など）' },
+  { kind: 'record', text: '入庫・使用・移動・廃棄を記録してほしい（数を言って「使った」「届いた」など）。会社の行事を在庫の見込みに入れる・直すこと（「創業祭は中止になった」「初売りでは〇〇は関係ない」）もこれ' },
   { kind: 'order', text: '在庫を発注してほしい（発注のメールは承認の後に送る）' },
   { kind: 'reserve', text: '予約の取り置き・メニューで使う品目を決めてほしい' },
+  { kind: 'event', text: '名前や日を言った会社の行事・セールの分の在庫が足りるか、その行事で何倍出るかを尋ねる（「創業祭の分は足りる？」）' },
 ];
 
 
@@ -163,7 +164,7 @@ export async function answerStock(
 ): Promise<{ text: string; evidence: EvidenceItem[] }> {
   if (kind === 'low') {
     // 見張りの結果（無くなる見込みの早い順・残りわずか。第29.14節）。発注の案があれば添える
-    const rows = (await service.forecast(tenantId)).filter((r) => r.runningOut || r.low);
+    const rows = (await service.forecast(tenantId)).filter((r) => r.runningOut || r.low || r.eventShort);
     if (rows.length === 0) return { text: 'いま、足りなくなりそうなものはありません。', evidence: [] };
     const lines = rows.slice(0, LIST_MAX).flatMap((r) => [`- ${statusLine(r)}`, ...(proposalLine(r) ? [`  ${proposalLine(r)}`] : [])]);
     return {

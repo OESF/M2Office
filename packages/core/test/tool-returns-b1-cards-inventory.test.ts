@@ -14,7 +14,7 @@ import {
 } from '@m2office/shared';
 import {
   CARD_TOOLS, CONTRACT_TOOLS, CardService, ContractService, INVENTORY_TOOLS, InventoryMarketService, InventoryService, MEMBER_TOOLS,
-  MemberService, MemoryContractStore, MemoryFileStore, MemoryInventoryStore, MemoryMarketStore, MemoryMemberStore, MockLineVerifier,
+  MemberService, MemoryContractStore, MemoryFileStore, InventoryEvents, MemoryInventoryStore, MemoryMarketStore, MemoryMemberStore, MockLineVerifier,
   MockWorkspaceConnector, checkToolReturns, inventoryAccess, type Repository, type Tool, type ToolContext,
 } from '../src/index.js';
 import type { LlmProvider } from '../src/llm/provider.js';
@@ -23,7 +23,7 @@ import type { ResearchProvider } from '../src/research/provider.js';
 /** 担当の道具（第54.4.4節の B1 のうち、名刺・在庫・契約・会員）。 */
 const NAMES = [
   'contacts.search', 'contacts.get', 'contacts.changes', 'card.read',
-  'inventory.search', 'inventory.history', 'inventory.orders', 'inventory.forecast', 'inventory.use_order', 'inventory.transfer_plan', 'inventory.market', 'inventory.check_market', 'inventory.read_slip',
+  'inventory.search', 'inventory.history', 'inventory.orders', 'inventory.forecast', 'inventory.use_order', 'inventory.transfer_plan', 'inventory.event_outlook', 'inventory.market', 'inventory.check_market', 'inventory.read_slip',
   'contracts.find', 'members.find',
 ];
 const TOOLS = new Map<string, Tool>([...CARD_TOOLS, ...INVENTORY_TOOLS, ...CONTRACT_TOOLS, ...MEMBER_TOOLS].map((t) => [t.name, t]));
@@ -185,6 +185,7 @@ async function inventorySetup() {
     listUsers: async () => [{ id: 'u1', roles: ['member'] }], getFile, listApprovalsForFileInput: async () => [],
   } as unknown as Repository;
   const service = new InventoryService({ store: new MemoryInventoryStore(), repo });
+  const events = new InventoryEvents({ service, repo });
   const market = new InventoryMarketService({
     inventory: service, repo, store: new MemoryMarketStore(), research: async () => research(),
     llm: async () => textLlm({ offers: [{ source: 1, shop: 'A 店', price: 1980, taxIncluded: true }] }),
@@ -192,7 +193,7 @@ async function inventorySetup() {
   let slipText = JSON.stringify({ isSlip: true, supplier: '〇〇商事', date: '2026-12-01', lines: [{ name: 'トナー 黒', sku: 'TN-1', code: '', qty: 2, unit: '箱', lot: 'L1', expiresOn: '2027-01-31', unitPrice: '2500' }] });
   const ctx = {
     tenantId: 't1', userId: 'u1', runId: 'r1', repo, files,
-    inventory: { service, market, llm: async () => imageLlm(slipText), access: () => inventoryAccess(repo)('t1', 'u1') },
+    inventory: { service, market, events, llm: async () => imageLlm(slipText), access: () => inventoryAccess(repo)('t1', 'u1') },
   } as unknown as ToolContext;
 
   // 品目: 販売品（相場を調べる）・消耗品 2 つ（名前が似ていて 1 つに決まらない）・開封すると期限が変わるもの
@@ -215,7 +216,7 @@ async function inventorySetup() {
   await service.recordMove('t1', 'u1', { kind: 'out', itemId: serum.id, qty: 1 });
   const order = await service.createOrder('t1', 'u1', { supplierId: sup.id, lines: [{ itemId: paperA.id, qty: 10 }], status: 'ordered' });
   assert.ok(!('error' in order));
-  return { ctx, service, setSlip: (t: string) => { slipText = t; }, turnOff: () => { settings = { ...settings, inventory: { ...settings.inventory, enabled: false } }; }, setMarket: (on: boolean) => { settings = { ...settings, inventory: { ...settings.inventory, features: { ...settings.inventory.features, market: on } } }; } };
+  return { ctx, service, events, setSlip: (t: string) => { slipText = t; }, turnOff: () => { settings = { ...settings, inventory: { ...settings.inventory, enabled: false } }; }, setMarket: (on: boolean) => { settings = { ...settings, inventory: { ...settings.inventory, features: { ...settings.inventory.features, market: on } } }; } };
 }
 
 test('在庫の読む道具: 行えたときの結果が約束に合い、記録の ID を返す', async () => {
@@ -234,6 +235,22 @@ test('在庫の読む道具: 行えたときの結果が約束に合い、記録
   assert.ok(allHistory['moves'].length > 0);
 
   ok(await call('inventory.use_order', {}, s.ctx), 'inventory.use_order');
+  // 会社の行事（第29.25.4節）。行事が無ければ空、名前が当たらなければ理由と、この先の行事を返す
+  const noEvents = await call('inventory.event_outlook', { event: '' }, s.ctx);
+  ok(noEvents, 'inventory.event_outlook');
+  assert.ok(noEvents['count'] === 0 && noEvents['note']);
+  const ahead = (n: number) => new Date(Date.now() + 9 * 3_600_000 + n * 86_400_000).toISOString().slice(0, 10);
+  const added = await s.events.add('t1', 'u1', { name: '創業祭', startDate: ahead(5), endDate: ahead(7), about: '', closed: false });
+  assert.ok('event' in added);
+  const creamId = found['items'].find((i: { name: string }) => i.name.startsWith('ハンドクリーム')).itemId as string;
+  await s.events.setItem('t1', 'u1', added.event, creamId, { related: true, times: 3 });
+  const outlook = await call('inventory.event_outlook', { event: '創業' }, s.ctx);
+  ok(outlook, 'inventory.event_outlook');
+  assert.deepEqual(outlook['events'][0].items.map((i: { itemId: string; times: number; basis: string }) => [i.itemId, i.times, i.basis]), [[creamId, 3, '聞いた倍率']]);
+  assert.ok(outlook['events'][0].items[0].need, '使っている品目には、行事の間に使う見込みを返す');
+  const missing = await call('inventory.event_outlook', { event: '雪まつり' }, s.ctx);
+  assert.match(missing['reason'], /入っていません/);
+  assert.deepEqual(missing['candidates'].map((c: { id: string }) => c.id), [added.event.id]);
   // 倉庫が 1 つなら使えない。2 つになれば、案と「移さない」組を返す（第29.25.3節）
   assert.match((await call('inventory.transfer_plan', {}, s.ctx))['reason'], /倉庫が 1 つだけ/);
   const shop = await s.service.addLocation('t1', '本店');
@@ -305,7 +322,7 @@ test('在庫の読む道具: 行えなかったとき（切った会社・見つ
   assert.equal((await call('inventory.market', {}, s.ctx))['available'], false);
   assert.equal((await call('inventory.check_market', { query: 'ハンドクリーム' }, s.ctx))['available'], false);
   s.turnOff();
-  for (const name of ['inventory.search', 'inventory.history', 'inventory.orders', 'inventory.forecast', 'inventory.use_order', 'inventory.transfer_plan', 'inventory.market', 'inventory.check_market', 'inventory.read_slip']) {
+  for (const name of ['inventory.search', 'inventory.history', 'inventory.orders', 'inventory.forecast', 'inventory.use_order', 'inventory.transfer_plan', 'inventory.event_outlook', 'inventory.market', 'inventory.check_market', 'inventory.read_slip']) {
     const r = await call(name, { query: 'ハンドクリーム', fileId: 'img' }, s.ctx);
     assert.equal(r['available'], false, `${name} は在庫管理を切った会社では行えない`);
   }

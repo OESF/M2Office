@@ -767,6 +767,11 @@ export class Secretary {
         await this.audit(tenantId, userId, 'secretary.route', LOOKUP_AGENT_ID);
         return this.delegate(tenantId, userId, message, lookup, '在庫の記録を調べる依頼', llm);
       }
+      // 会社の行事の分が足りるか（第29.25.4節）。行事の名前から、関わる品目だけを調べて答える
+      if (invKind === 'event' && lookup) {
+        await this.audit(tenantId, userId, 'secretary.route', LOOKUP_AGENT_ID);
+        return this.delegate(tenantId, userId, message, lookup, '会社の行事の分の在庫を調べる依頼', llm);
+      }
     }
     // 名刺（第27.9節）。名刺管理を使える人（付属の業務が候補にある人）の「〇〇さんの電話番号は？」は名刺を探す調べものへ、
     // 「直して・メモして」は名刺の修正へ回す。推論に選ばせない（名刺の問いに「分かりません」と答えないように）

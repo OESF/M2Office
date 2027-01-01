@@ -8,7 +8,7 @@
  */
 
 import type { InventoryItemView, InventorySettings } from '@m2office/shared';
-import { COVER_DAYS, daysBetween, HORIZON_DAYS, usePace, type ForecastCalendar, type UsePace } from './forecast.js';
+import { COVER_DAYS, daysBetween, HORIZON_DAYS, usePace, type ForecastCalendar, type ItemSpecial, type UsePace } from './forecast.js';
 
 /** この日数もたない倉庫を、足りないとみなす。 */
 export const TRANSFER_SHORT_DAYS = 7;
@@ -72,6 +72,8 @@ export interface TransferItemInput {
   settings: InventorySettings;
   today: string;
   calendar?: ForecastCalendar;
+  /** 会社の行事と休業の効き方（第29.25.4節）。効かない品目には渡さない。 */
+  special?: ItemSpecial;
 }
 
 /** 計算の途中のロット。`life` は明日から使える日数（期限が無ければ無限）。 */
@@ -130,7 +132,7 @@ export function planTransfers(input: TransferItemInput): { from: string; to: str
   if (item.status !== 'active' || warehouses.length < 2 || used <= 0 || unsure > used * TRANSFER_UNSURE_MAX + EPS) return [];
   const lots = new Map<string, Lot[]>(warehouses.map((w) => [w, []]));
   for (const s of input.stock) lots.get(s.warehouse)?.push({ ...s, life: s.expiresOn ? daysBetween(today, s.expiresOn) : Infinity });
-  const pace = new Map(warehouses.map((w) => [w, usePace(item, input.usage.find((u) => u.warehouse === w)?.used ?? 0, input.settings, input.calendar)]));
+  const pace = new Map(warehouses.map((w) => [w, usePace(item, input.usage.find((u) => u.warehouse === w)?.used ?? 0, input.settings, input.calendar, input.special)]));
   const keepDays = input.leadDays + COVER_DAYS;
   const usable = (w: string) => sum(lots.get(w)!.filter((l) => l.life > 0));
   /** 渡せる数。入荷日数＋14 日に使う分と、会社の取り置きの全部を残す。 */

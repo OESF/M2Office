@@ -10,7 +10,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import {
   canUseAgent, defaultOutPurpose, INVENTORY_EXTENSION_ID, INVENTORY_ITEM_KINDS, INVENTORY_OUT_PURPOSES, inventoryKindLabel, inventoryPurposeLabel, inventoryTaxReview, type InventoryItemKind, type InventoryTaxCategory, type InventoryTaxReview, type InventoryUsageRow, type InventoryWeeklyUsage,
   type AuditEvent, type InventoryCount, type InventoryCountRow, type InventoryCountScope, type InventoryCountView,
-  type InventoryItem, type InventoryItemView, type InventoryLocation, type InventoryMove, type InventoryPlaceBy,
+  type InventoryItem, type InventoryItemEvent, type InventoryItemView, type InventoryLocation, type InventoryMove, type InventoryPlaceBy,
   type InventoryDiscontinued, type InventoryMoveKind, type InventoryOrder, type InventoryOutPurpose, type InventorySettings, type InventoryStockRow, type InventorySupplier,
 } from '@m2office/shared';
 import type { Repository } from '../repository/types.js';
@@ -18,12 +18,13 @@ import type { LlmProvider } from '../llm/provider.js';
 import type { FileStore } from '../files/store.js';
 import { aiAvailable } from '../llm/unconfigured.js';
 import { dateIn } from '../cards/service.js';
-import { weekStartJst, type InventoryStore, type ItemRecord, type NewMove, type StockRecord } from './store.js';
+import { weekStartJst, type EventRecord, type InventoryStore, type ItemRecord, type NewMove, type StockRecord } from './store.js';
 import { parseCode, type ParsedCode } from './gs1.js';
 import { shelfKeyOf } from './labels.js';
 import { nearerLot, nearerLotText, type NearerLot } from './use-order.js';
 import { groupTransfers, planTransfers, type TransferGroup } from './transfer-plan.js';
-import { daysBetween, effectiveLow, forecastItem, sortForecast, USAGE_DAYS, weekdayNote, type ForecastCalendar, type ForecastRow } from './forecast.js';
+import { daysBetween, effectiveLow, forecastItem, sortForecast, USAGE_DAYS, usePace, weekdayNote, type ForecastCalendar, type ForecastRow, type ItemSpecial } from './forecast.js';
+import { addDays, EVENT_KEEP_DAYS, EVENT_LOOKBACK_DAYS, eventItem, isLive, normalUse, normalUseIn, skipDaysOf, specialOf, type NormalUse } from './events.js';
 import { closedReason } from '../scheduler/business-days.js';
 import { matchLine, readSlip, type SlipLine } from './slip.js';
 import { isExpired, jstDate, lotEndAt, openedExpiry, planOpenedOut } from './opened.js';
@@ -138,6 +139,8 @@ export interface ItemDetail {
   weekly: InventoryWeeklyUsage[];
   /** 減り具合と次の 4 週の見込み。 */
   usage: InventoryUsageRow | null;
+  /** 関わる会社の行事の、見立てと実際（新しい順に 10 件まで。第29.25.4節）。 */
+  events: InventoryItemEvent[];
 }
 
 /** 納品書からの入庫の結果（第29.9節）。 */
@@ -401,7 +404,15 @@ export class InventoryService {
     const weeks = Array.from({ length: WEEKLY_WEEKS }, (_, k) => new Date(Date.parse(`${thisWeek}T00:00:00Z`) - (WEEKLY_WEEKS - 1 - k) * 7 * 86_400_000).toISOString().slice(0, 10));
     const got = new Map((await this.deps.store.weeklyUsage(tenantId, itemId, new Date(Date.parse(`${weeks[0]}T00:00:00+09:00`)).toISOString())).map((w) => [w.week, w.qty]));
     const [usage] = await this.usage(tenantId, { itemIds: [itemId], today: day });
-    return { item: view!, stock, moves, weekly: weeks.map((week) => ({ week, qty: round3(got.get(week) ?? 0) })), usage: usage ?? null };
+    // この品目に関わる行事と休業（第29.25.4節）。週の棒に印を付け、見立てと実際を並べる
+    const events = settings.features.forecast === false ? [] : (await this.deps.store.listEvents(tenantId, addDays(day, -EVENT_KEEP_DAYS))).filter(isLive);
+    const mine = events.filter((e) => e.kind === 'event' && eventItem(e, itemId));
+    const marked = (week: string) => [...new Set(events.filter((e) => (e.kind === 'closure' || mine.includes(e)) && e.startDate <= addDays(week, 6) && e.endDate >= week).map((e) => (e.kind === 'closure' ? '休業' : e.name)))];
+    return {
+      item: view!, stock, moves, usage: usage ?? null,
+      weekly: weeks.map((week) => { const names = marked(week); return { week, qty: round3(got.get(week) ?? 0), ...(names.length ? { events: names } : {}) }; }),
+      events: [...mine].reverse().slice(0, 10).map((e) => { const i = eventItem(e, itemId)!; return { id: e.id, name: e.name, startDate: e.startDate, endDate: e.endDate, factor: i.factor!, basis: i.basis, actual: i.actual }; }),
+    };
   }
 
   /**
@@ -435,7 +446,7 @@ export class InventoryService {
   /**
    * 明日からの営業日と、直近 28 日の営業日の数（曜日の波で数えるため。第29.14.3節）。
    *
-   * @remarks 営業日は会社情報の営業する曜日と祝日で決める（お知らせで出した休業の期間は見ない）
+   * @remarks 営業日は会社情報の営業する曜日と祝日で決める。お知らせで出した休業と会社の行事は {@link specials} が日ごとの倍率で効かせる
    */
   private async calendar(tenantId: string, today: string): Promise<ForecastCalendar> {
     const company = (await this.deps.repo.getTenantSettings(tenantId)).company;
@@ -450,6 +461,32 @@ export class InventoryService {
     let openLast28 = 0;
     for (let k = -USAGE_DAYS; k < 0; k++) if (closedReason(company, dayOf(k), false) === null) openLast28++;
     return { open, dows, openLast28 };
+  }
+
+  /** 会社の営業日か（営業する曜日と祝日。お知らせで出した休業は見ない）。 */
+  async openDayOf(tenantId: string): Promise<(day: string) => boolean> {
+    const company = (await this.deps.repo.getTenantSettings(tenantId)).company;
+    return (d) => closedReason(company, d, false) === null;
+  }
+
+  /**
+   * 会社の行事と休業の効き方（第29.25.4節）。
+   *
+   * @returns 効く行事が無ければ `null`（いままでの計算の道を、そのまま通る）。`of` は品目ごとの効き方、`used` はその品目のふだんの日に使った数（外す日の無い品目は `fallback`）、
+   * `skip` は過去の使用から外した日の組ごとの品目（倉庫ごとに数え直すため）
+   */
+  private async specials(tenantId: string, day: string, settings: InventorySettings, itemIds: string[]): Promise<{
+    of(itemId: string): ItemSpecial | undefined; used(itemId: string, fallback: number): number; normal: Map<string, NormalUse>; events: EventRecord[];
+  } | null> {
+    if (settings.features.forecast === false) return null;
+    const events = await this.deps.store.listEvents(tenantId, addDays(day, -EVENT_KEEP_DAYS));
+    const from = addDays(day, -EVENT_LOOKBACK_DAYS);
+    if (!events.some((e) => isLive(e) && e.endDate >= from && (e.kind === 'closure' || e.items.length))) return null;
+    const isOpen = await this.openDayOf(tenantId);
+    const skip = skipDaysOf(events, from, day);
+    const normal = await normalUse(this.deps.store, tenantId, itemIds.filter((id) => skip(id).size > 0), skip, day, FAR_FUTURE, isOpen);
+    const outlook = { events, today: day, isOpen, normal };
+    return { of: (itemId) => specialOf(outlook, itemId), used: (itemId, fallback) => normal.get(itemId)?.used ?? fallback, normal, events };
   }
 
   /**
@@ -478,20 +515,33 @@ export class InventoryService {
     ]);
     const settings = await this.settings(tenantId);
     const left = new Map(forecast.map((r) => [r.itemId, r.daysLeft]));
+    const notes = new Map(forecast.map((r) => [r.itemId, r.events?.map((e) => e.text) ?? []]));
+    // 行事と休業の効く品目は、ふだんの日の使用で出す（第29.25.4節）
+    const special = await this.specials(tenantId, day, settings, items.map((i) => i.id));
+    const calendar = special ? await this.calendar(tenantId, day) : undefined;
+    const prevNormal = special ? await normalUseIn(this.deps.store, tenantId, items.map((i) => i.id), special.events, addDays(day, -2 * USAGE_DAYS)) : null;
     const round1 = (n: number) => Math.round(n * 10) / 10;
     const rows = items.filter((i) => i.status === 'active' && (!opts.itemIds || opts.itemIds.includes(i.id))).map((i): InventoryUsageRow => {
-      const daily = round3(Math.max(0, recent.get(i.id) ?? 0) / USAGE_DAYS);
-      const prevDaily = round3(Math.max(0, before.get(i.id) ?? 0) / USAGE_DAYS);
+      const normal = special?.normal.get(i.id);
+      const daily = round3(normal ? normal.used / normal.days : Math.max(0, recent.get(i.id) ?? 0) / USAGE_DAYS);
+      const prevDaily = round3(Math.max(0, prevNormal?.get(i.id) ?? before.get(i.id) ?? 0) / USAGE_DAYS);
       const factor = settings.features.forecast !== false ? i.forecast?.factor ?? 1 : 1;
       const held = round3(booked.get(i.id) ?? 0);
       const weekdays = settings.features.forecast !== false && i.forecast?.weekdays?.length === 7 ? i.forecast.weekdays : null;
+      const mine = special?.of(i.id);
+      const pace = mine ? usePace(i, normal?.used ?? recent.get(i.id) ?? 0, settings, calendar, mine) : null;
+      const extra = pace?.extra(0, USAGE_DAYS) ?? 0;
+      const events = notes.get(i.id) ?? [];
       return {
         itemId: i.id, name: i.name, kind: i.kind, category: i.category, unit: i.unit, daily, prevDaily,
         changePct: prevDaily > 0 ? Math.round(((daily - prevDaily) / prevDaily) * 100) : null,
-        daysLeft: left.get(i.id) ?? null, next4w: round1(daily * factor * USAGE_DAYS + held), factor,
+        daysLeft: left.get(i.id) ?? null, next4w: round1(daily * factor * USAGE_DAYS + extra + held), factor,
         note: factor !== 1 ? i.forecast?.note ?? '' : '',
         ...(held > 0 ? { booked: held } : {}),
         ...(weekdays ? { weekdays, weekdayNote: weekdayNote(weekdays) } : {}),
+        ...(events.length ? { events } : {}),
+        // 行事や休業のある 4 週は、来週だけの見込みを平均では出せない
+        ...(pace && extra !== 0 ? { nextWeek: round1(daily * factor * 7 + pace.extra(0, 7) + held / 4) } : {}),
       };
     });
     return rows.sort((a, b) => (a.daysLeft ?? Infinity) - (b.daysLeft ?? Infinity) || b.daily - a.daily);
@@ -1284,11 +1334,11 @@ export class InventoryService {
       settings.features.lots ? this.newerFirst(tenantId, day) : Promise.resolve(new Set<string>()),
     ]);
     const bySupplier = new Map(suppliers.map((s) => [s.id, s]));
-    const calendar = await this.calendar(tenantId, day);
+    const [calendar, special] = await Promise.all([this.calendar(tenantId, day), this.specials(tenantId, day, settings, items.map((i) => i.id))]);
     const rows = items.map((i) => forecastItem(
-      i, used.get(i.id) ?? 0,
+      i, special?.used(i.id, used.get(i.id) ?? 0) ?? used.get(i.id) ?? 0,
       settings.features.lots ? stock.filter((s) => s.itemId === i.id && s.qty > 0).map((s) => ({ ...s, newerFirst: newerFirst.has(`${s.locationId}:${s.lotId}`) })) : [],
-      i.supplierId ? bySupplier.get(i.supplierId) ?? null : null, settings, day, calendar,
+      i.supplierId ? bySupplier.get(i.supplierId) ?? null : null, settings, day, calendar, special?.of(i.id),
     ));
     return sortForecast(rows);
   }
@@ -1321,10 +1371,21 @@ export class InventoryService {
       for (const r of rows) m.set(r.itemId, [...(m.get(r.itemId) ?? []), r]);
       return m;
     };
+    const special = await this.specials(tenantId, day, settings, items.map((i) => i.id));
     const used = byItem(usage);
+    // 行事と休業の日を外す品目は、倉庫ごとの使用もふだんの日だけで数え直す（第29.25.4節）
+    const windows = new Map<string, { w: NormalUse; ids: string[] }>();
+    for (const [id, w] of special?.normal ?? []) {
+      const key = JSON.stringify([w.since, w.skipDays]);
+      windows.set(key, { w, ids: [...(windows.get(key)?.ids ?? []), id] });
+    }
+    for (const { w, ids } of windows.values()) {
+      const rows = byItem(await this.deps.store.usageByWarehouse(tenantId, new Date(Date.parse(`${w.since}T00:00:00+09:00`)).toISOString(), { skipDays: w.skipDays, itemIds: ids }));
+      for (const id of ids) { if (rows.has(id)) used.set(id, rows.get(id)!); else used.delete(id); }
+    }
     const lots = byItem(stock.filter((s) => byLoc.has(s.locationId)));
     const rows = items.filter((i) => used.has(i.id)).flatMap((item) => planTransfers({
-      item, warehouses, settings, today: day, calendar, usage: used.get(item.id)!,
+      item, warehouses, settings, today: day, calendar, ...(special?.of(item.id) ? { special: special.of(item.id)! } : {}), usage: used.get(item.id)!,
       stock: (lots.get(item.id) ?? []).map((s) => ({
         locationId: s.locationId, warehouse: byLoc.get(s.locationId)!, lotId: s.lotId, lot: s.lot, expiresOn: s.expiresOn, qty: s.qty, opened: !!s.openedAt,
       })),
