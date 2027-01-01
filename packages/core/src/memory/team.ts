@@ -92,7 +92,7 @@ export function parseRememberScope(text: string, groups: number): RememberScope 
     const line = bare.startsWith('「') && bare.endsWith('」') ? bare.slice(1, -1).trim() : bare;
     if (line === '一覧に無い') return { to: 'unknown-group' };
     if (line === '共有しない') return { to: 'private' };
-    const m = /^(G\d{1,3}|会社)\s*(?:→|->)\s*(.+)$/.exec(line);
+    const m = /^(G\d{1,3}|会社)\s*(?:→|->)(.+)$/.exec(line);
     if (!m) continue;
     const body = m[2]!.trim();
     if (m[1] === '会社') return { to: 'company', text: body };

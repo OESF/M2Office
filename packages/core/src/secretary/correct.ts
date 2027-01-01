@@ -85,13 +85,13 @@ export function parseCorrection(text: string): CorrectionOp[] | null {
   const ops: CorrectionOp[] = [];
   for (const raw of text.split('\n')) {
     const line = raw.replace(/^[-*・\s]+/, '').trim();
-    let m = /^直す\s*([MK]\d+)\s*(?:→|->|:|：)\s*(.+)$/.exec(line);
+    let m = /^直す\s*([MK]\d+)\s*(?:→|->|:|：)(.+)$/.exec(line);
     if (m) { ops.push({ op: 'update', target: m[1]!, text: m[2]!.trim() }); continue; }
     m = /^消す\s*([MK]\d+)\s*$/.exec(line);
     if (m) { ops.push({ op: 'delete', target: m[1]! }); continue; }
     m = /^見せる\s*([MK]\d+)\s*(?:→|->|:|：)\s*(G\d{1,3}|会社|本人)$/.exec(line);
     if (m) { ops.push({ op: 'share', target: m[1]!, to: scopeOf(m[2]!) }); continue; }
-    m = /^覚える\s*(G\d{1,3}|会社)?\s*(?:→|->|:|：)\s*(.+)$/.exec(line);
+    m = /^覚える\s*(?:(G\d{1,3}|会社)\s*)?(?:→|->|:|：)(.+)$/.exec(line);
     if (m) { ops.push({ op: 'add', text: m[2]!.trim(), ...(m[1] ? { to: scopeOf(m[1]) } : {}) }); continue; }
     if (/^「?一覧に無い」?$/.test(line)) ops.push({ op: 'refuse', why: 'group' });
     else if (/^「?共有しない」?$/.test(line)) ops.push({ op: 'refuse', why: 'private' });
