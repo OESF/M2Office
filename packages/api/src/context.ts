@@ -979,7 +979,7 @@ export function buildDeps(): AppDeps {
   const accounting = new AccountingService({
     store: accountingBooks,
     repo, files, expenses: expenses.deps.store, payroll: payrollStore, employees: hrService.deps.store, sales: salesDocs.service.deps.store,
-    llmFor: (tenantId) => ai.llmFor(tenantId), taxTable: () => taxSide.taxRates(), stockValue: stockValueFrom(inventoryStore, repo), logger: log,
+    llmFor: (tenantId) => ai.llmFor(tenantId), taxTable: () => taxSide.taxRates(), lawBook: lawLive.book, stockValue: stockValueFrom(inventoryStore, repo), logger: log,
     // 明細のカナの名前から相手を見つけるための、お客様の読み（第58.31.9節）。顧客管理を使っている会社だけ
     customers: async (tenantId) => ((await repo.getTenantSettings(tenantId)).crm.enabled ? (await crmStore.allAccounts(tenantId)).map(({ name, kana }) => ({ name, kana })) : []),
     // 税の質問の根拠（第58.22.4節）。国税庁のページだけを読む。見本の会社では外に読みに行かない

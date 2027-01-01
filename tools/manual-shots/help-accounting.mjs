@@ -84,6 +84,8 @@ await scene(async () => ({ answer: await soleShop({}, true), now: NOW_FILING }),
   ['sole-rentals', sole('rentals'), bare, wait(800), "{ const e = document.querySelector('.exp-bar select'); Object.getOwnPropertyDescriptor(Object.getPrototypeOf(e), 'value').set.call(e, '2026'); e.dispatchEvent(new Event('change', { bubbles: true })); }", wait(800), "document.querySelector('[data-shot] .exp-review > .exp-form:last-of-type')?.remove()", marks([[1, 'button, label', '契約書を読み込む', 'top'], [2, '.bk-checks li', 'みどり荘 佐藤 花子'], [3, 'h3', '不動産の分か'], [4, '.exp-name', 'みどり荘'], [5, 'p', '収入 2,382,000']])],
 ]);
 await scene(async () => ({ answer: await soleShop({}, false, 9), now: NOW_MIDYEAR }), [
+  ['sole-company', sole('forecast'), bare, wait(1500), "[...document.querySelectorAll('summary')].find((x) => x.textContent === '法人にしたら').click()", wait(900), "{ const d = document.querySelector('.bk-company'); for (const x of d.parentElement.children) if (x !== d) x.style.display = 'none'; }", wait(300),
+    marks([[1, '.bk-cash-lead'], [2, 'th', '社長の給与（1 か月）'], [3, 'th', '手元に残るお金の差'], [4, '.bk-cash-figure'], [5, 'summary', '比べの前提'], [6, 'strong', '計算に入っていないもの']])],
   ['sole-forecast', sole('forecast'), bare, wait(1500), keep('.exp-item:has(.bk-measure)', "/^(経営セーフティ共済|ふるさと納税)/.test(x.textContent)"), marks([[1, 'table'], [2, 'summary', 'これから納める日と額'], [3, 'button, label', '国民健康保険の納付通知書'], [4, '.bk-measure'], [5, '.bk-measure label', '使う', 'after'], [6, 'input[placeholder*="医療費"]']])],
 ]);
 await scene(async () => ({ answer: await soleShop({ housing: MIHON_HOME }), now: NOW_FILING }), [

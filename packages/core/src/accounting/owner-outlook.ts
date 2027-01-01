@@ -69,6 +69,8 @@ export interface OwnerScene {
 export interface OwnerOutcome {
   /** 青色申告特別控除（白色は専従者控除）の前の、事業と不動産の利益 */
   profit: number;
+  /** そのうち、不動産の利益。貸していなければ `null` */
+  rent: number | null;
   income: number;
   resident: number;
   business: number | null;
@@ -91,7 +93,7 @@ export function businessBefore(s: BkSoleStatementView): number | null {
 export const plainOwner = (p: Projection): OwnerScene => ({ scene: p.scene, small: 0, social: 0, gift: 0, cash: 0, blue: null, family: null });
 
 /** 事業と不動産の所得を、申告書のもとになる形にする（決算書と同じ引き方）。 */
-function booksAt(i: OwnerInput, business: number | null, property: number | null, pr: BkPropertyStatement | null, blue: OwnerScene['blue']): OwnerInput['books'] {
+export function booksAt(i: OwnerInput, business: number | null, property: number | null, pr: BkPropertyStatement | null, blue: OwnerScene['blue']): OwnerInput['books'] {
   const isBlue = i.statement.filing === 'blue';
   const d = isBlue ? blueDeductions(i.year, { business, property, scale: !!pr?.scale.business }, blue ?? i.statement.answers) : null;
   const white = isBlue ? 0 : business !== null ? whiteFamilyDeduction(business, i.family).amount : pr?.scale.business ? whiteFamilyDeduction(property ?? 0, i.family).amount : 0;
@@ -160,7 +162,7 @@ export function ownerOutcome(i: OwnerInput, s: OwnerScene, d: -1 | 0 | 1 = 0): O
   const kinSum = kin ? kin.income + kin.resident : 0;
   const unknown = trade === null || (i.taxable && o.consumption === null);
   const cash = unknown ? null : shifted.cash + s.cash + (s.family ? s.family.pay - kinSum : 0) - i.living * p.left.length - i.before + i.advance - (income - i.withheld) - (o.consumption ?? 0) - resident.total - trade - (insurance ?? 0);
-  return { profit: (business ?? 0) + (property ?? 0), income, resident: resident.total, business: trade, consumption: i.taxable ? o.consumption : 0, insurance, kin: kinSum, cash, tax, residentTax: resident };
+  return { profit: (business ?? 0) + (property ?? 0), rent: property, income, resident: resident.total, business: trade, consumption: i.taxable ? o.consumption : 0, insurance, kin: kinSum, cash, tax, residentTax: resident };
 }
 
 /** 条件の組を、低め・ふつう・高めの 3 通りで計算する。 */

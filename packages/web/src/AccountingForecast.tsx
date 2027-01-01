@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { BK_MEASURE_KINDS, BK_TAX_LIMITS, BK_TRADES, type BkOwnerMeasure, type BkOwnerOutlookSaved, type BkOwnerOutlookView, type BkOwnerTotals, type BkTaxRecord } from '@m2office/shared';
 import type { AccountingTab } from './Accounting.js';
+import { AccountingCompany } from './AccountingCompany.js';
 import { monthText } from './AccountingEntry.js';
 import { Ask, MEASURE_STATE, signed, spanText } from './AccountingOutlook.js';
 import { FilePick, Pick, Yen, dayText } from './AccountingReturnParts.js';
@@ -22,7 +23,7 @@ const amountLabel = (m: BkOwnerMeasure): string => (m.id === 'family' ? '1 か�
 type Save = (p: Partial<BkOwnerOutlookSaved> | { facts: Record<string, unknown> }) => void;
 
 /** 「税の見込み」の画面。 */
-export function AccountingForecast({ changeKey, onTab }: { changeKey: string; onTab: (t: AccountingTab) => void }) {
+export function AccountingForecast({ changeKey, onTab, onDebate }: { changeKey: string; onTab: (t: AccountingTab) => void; /** 意思決定支援を使えるときに、始めた相談を開く */ onDebate?: (id: string) => void }) {
   const [v, setV] = useState<BkOwnerOutlookView | null>(null);
   const [closed, setClosed] = useState(false);
   const [year, setYear] = useState<number | undefined>();
@@ -60,6 +61,7 @@ export function AccountingForecast({ changeKey, onTab }: { changeKey: string; on
       <Basis key={`${v.year}|${v.saved.trade}|${v.living.amount}|${v.saved.insuranceYearly}|${v.saved.notice?.total}`} v={v} busy={busy} save={save} read={(f) => void run(() => api.accounting.readInsuranceNotice(v.year, f))} />
       {usable.length > 0 && <section className="exp-month"><h3>税を減らす方法</h3><ul className="exp-list">{usable.map((m) => <Measure key={`${v.year}|${m.id}|${m.amount}`} m={m} v={v} busy={busy} save={save} />)}</ul></section>}
       {no.length > 0 && <details className="exp-month"><summary className="small">いまは使えないもの（{no.length}）</summary><ul className="exp-list">{no.map((m) => <Measure key={m.id} m={m} v={v} busy={busy} save={save} />)}</ul></details>}
+      {v.base && <AccountingCompany key={v.year} v={v} busy={busy} save={save} {...(onDebate ? { onDebate } : {})} />}
       <Question />
       {v.notes.length > 0 && <details className="exp-month"><summary className="small">どう見積もったか</summary><ul className="bk-checks small">{v.notes.map((t) => <li key={t}>{t}</li>)}</ul></details>}
     </div>

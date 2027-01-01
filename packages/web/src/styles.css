@@ -4332,6 +4332,17 @@ button.rcs-col { cursor: pointer; }
 .bk-cash-months { position: relative; height: calc(18px * var(--font-scale)); color: var(--muted); }
 .bk-cash-months small { position: absolute; top: 2px; white-space: nowrap; font-size: calc(11px * var(--font-scale)); }
 .bk-cash-months small:last-child { transform: translateX(-30%); }
+.bk-cash-months small.bk-profit-tick { transform: translateX(-50%); }
+.bk-cash-months small.bk-profit-tick:first-child { transform: none; }
+.bk-cash-months small.bk-profit-tick:last-child { transform: translateX(-100%); }
+/* 法人にしたときの比べ。表・図・一覧の間をあける */
+.bk-company > *:not(summary), .bk-company .bk-cash-figure { margin-top: calc(14px * var(--space-scale)); }
+.bk-company ul { margin: calc(4px * var(--space-scale)) 0 0; }
+@media (max-width: 640px) {
+  .bk-company .bk-table th, .bk-company .bk-table th[scope="row"] { white-space: normal; }
+  .bk-company .bk-table th, .bk-company .bk-table td { padding-inline: calc(5px * var(--space-scale)); font-size: calc(12px * var(--font-scale)); }
+}
+.wr-legend .bk-cross-key { width: 0; height: 12px; border-left: 2px dotted var(--muted); }
 .bk-step { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; padding: calc(11px * var(--space-scale)) calc(12px * var(--space-scale)); }
 /* 言葉の列に 16 文字ほどの幅を残し、足りなければ状態を下の行へ送る */
 .bk-deadline .bk-step { flex-wrap: wrap; }

@@ -304,6 +304,8 @@ export function accountingRoute(deps: AppDeps) {
   app.get('/income/outlook', async (c) => send(c, await service.ownerOutlook.view(who(c), c.req.query('year'))));
   /** 業種・生活費・選んだ手・質問への答えを残す（本文 `{ year, answers }`）。 */
   app.put('/income/outlook', async (c) => { const b = await body(c); return send(c, await service.ownerOutlook.save(who(c), b['year'], b['answers'])); });
+  /** 法人にしたときの、税・社会保険料・手元のお金の比べ（第61.22.8節）。前提は `PUT /income/outlook` の `answers.company` に残す。 */
+  app.get('/income/outlook/company', async (c) => send(c, await service.ownerOutlook.company(who(c), c.req.query('year'))));
   /** 国民健康保険の納付通知書の写真か PDF を読む（`?year=`。本文はファイルの中身そのまま）。ファイルは残さない。 */
   app.post('/income/outlook/insurance', receiptLimit, async (c) => {
     const bytes = await bytesOf(c);

@@ -77,6 +77,89 @@ export interface BkOwnerFacts {
   insuredShare?: number;
 }
 
+/** 作る会社の形。 */
+export const BK_COMPANY_FORMS = { kk: '株式会社', gk: '合同会社' } as const;
+/** 作る会社の形の名前。 */
+export type BkCompanyForm = keyof typeof BK_COMPANY_FORMS;
+
+/** 法人にしたときの比べの前提（第61.22.8節）。 */
+export interface BkCompanyPlan {
+  form: BkCompanyForm;
+  /** 資本金 */
+  capital: number;
+  /** 健康保険の率を引く都道府県。`null` なら会社の所在地から */
+  prefecture: string | null;
+  /** 毎年の手続きにかかる費用。`null` は「入っていない」 */
+  yearlyCost: number | null;
+  /** 社長の給与（1 か月）。`null` なら、手元のお金がいちばん多い額 */
+  pay: number | null;
+  /** 比べる 1 年の利益。`null` なら、帳簿からの見込み */
+  profit: number | null;
+}
+
+/** 前提の既定。 */
+export const DEFAULT_COMPANY_PLAN: BkCompanyPlan = { form: 'kk', capital: 1_000_000, prefecture: null, yearlyCost: null, pay: null, profit: null };
+
+/** 個人のままの 1 年（円）。`left` は、利益から税と保険料を引いた残り（生活費を引く前）。 */
+export interface BkSoleSide { income: number; resident: number; business: number; insurance: number; pension: number; left: number }
+
+/** 法人にしたときの 1 年（円）。 */
+export interface BkCompanySide {
+  /** 社長の給与（1 か月） */
+  pay: number;
+  /** 会社の税（法人税・地方税など） */
+  companyTax: number;
+  /** 社会保険料の、会社の分と本人の分 */
+  companySocial: number;
+  ownSocial: number;
+  /** 本人の所得税・住民税と、個人に残した不動産の事業税 */
+  income: number;
+  resident: number;
+  business: number;
+  /** 会社に残るお金・本人に残るお金・その合計（生活費を引く前） */
+  company: number;
+  person: number;
+  kept: number;
+}
+
+/** 1 つの利益での比べ。 */
+export interface BkCompanyScene {
+  profit: number;
+  sole: BkSoleSide;
+  /** 2 年目の形（作るお金が無く、前の年の事業税を引いた年） */
+  company: BkCompanySide;
+  /** 法人にしたときの手元のお金から、個人のままの手元のお金を引いた額（作った年と、3 年の合計） */
+  first: number;
+  three: number;
+  /** この利益では、生活費をまかなう給与を払うと、会社のお金が足りなくなる */
+  short: boolean;
+}
+
+/** 画面に出す、法人にしたときの比べ。 */
+export interface BkCompanyView {
+  year: number;
+  /** 比べられないわけ。空なら比べられる */
+  stop: string;
+  plan: BkCompanyPlan & { prefecture: string };
+  /** 会社を作るときにかかるお金 */
+  setup: number;
+  /** 生活費（1 か月）と、それをまかなえる給与の下限 */
+  living: number;
+  floor: number;
+  /** 利益が低め・ふつう・高めのとき */
+  scenes: BkCompanyScene[];
+  /** 利益ごとの、1 年の手元のお金（法人は 3 年の平均。会社のお金が足りなくなる利益では `null`） */
+  line: { profit: number; sole: number; company: number | null }[];
+  /** 法人のほうが手元に残るようになる利益。図の範囲に無ければ `null` */
+  crossing: number | null;
+  /** 額にしないで並べる、変わること */
+  changes: string[];
+  lacks: string[];
+  notes: string[];
+  /** 意思決定支援に渡す、数字だけの文（家族のことと名前は入れない） */
+  topic: string;
+}
+
 /** 事業主の見込みへの、1 年分の答え。 */
 export interface BkOwnerOutlookSaved {
   /** 業種。`null` はまだ決まっていない */
@@ -90,10 +173,12 @@ export interface BkOwnerOutlookSaved {
   living: number | null;
   chosen: { id: BkOwnerMeasureId; amount: number | null; done: boolean }[];
   facts: BkOwnerFacts;
+  /** 法人にしたときの比べの前提 */
+  company: BkCompanyPlan;
 }
 
 /** 答えの既定。 */
-export const DEFAULT_OWNER_OUTLOOK: BkOwnerOutlookSaved = { trade: null, tradeGuessed: false, notice: null, insuranceYearly: null, living: null, chosen: [], facts: {} };
+export const DEFAULT_OWNER_OUTLOOK: BkOwnerOutlookSaved = { trade: null, tradeGuessed: false, notice: null, insuranceYearly: null, living: null, chosen: [], facts: {}, company: DEFAULT_COMPANY_PLAN };
 
 /** 事業主の見込みの額。出せないものは `null`（0 円と取り違えない）。 */
 export interface BkOwnerTotals {

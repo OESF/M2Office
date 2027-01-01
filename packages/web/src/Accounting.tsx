@@ -79,8 +79,8 @@ export function Accounting({ tab, onTab, changeKey, onDebate, onOpenRun, sole }:
       {current === 'income' && <AccountingIncome changeKey={key} onTab={work ? onTab : undefined} />}
       {current === 'books' && <AccountingBooks o={o} changeKey={key} onChanged={load} />}
       {current === 'outlook' && <AccountingOutlook changeKey={key} onTab={onTab} sole={isSole} />}
-      {current === 'forecast' && <AccountingForecast changeKey={key} onTab={onTab} />}
-      {current === 'advice' && <AccountingAdvice officer={work} key={seed?.entryId ?? ''} seed={seed} onSeedEnd={() => setSeed(null)} onSlip={work ? (w) => { setWords(w); onTab('slip'); } : undefined} onDebate={onDebate} onOpenRun={onOpenRun} onReview={() => onTab('review')} />}
+      {current === 'forecast' && <AccountingForecast changeKey={key} onTab={onTab} {...(onDebate ? { onDebate } : {})} />}
+      {current === 'advice' && <AccountingAdvice officer={work} key={seed?.entryId ?? ''} seed={seed} onSeedEnd={() => setSeed(null)} onSlip={work ? (w) => { setWords(w); onTab('slip'); } : undefined} onDebate={isSole ? undefined : onDebate} onOpenRun={onOpenRun} onReview={() => onTab('review')} />}
       {current === 'export' && <Export o={o} />}
       {current === 'settings' && <AccountingSettingsForm o={o} onSaved={load} onTab={onTab} />}
     </div>

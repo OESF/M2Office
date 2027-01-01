@@ -418,7 +418,7 @@ const expenses = new ExpenseService({
 const nationalTaxPages = new HttpPageFetcher(crawlerUserAgent(appVersion(), process.env['CRAWLER_CONTACT_URL']), 1_000);
 const accounting = new AccountingService({
   store: new PostgresAccountingStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'),
-  repo, files, expenses: expenses.deps.store, payroll: payrollStore, employees: hrStore, sales: salesDocs.deps.store, llmFor: (tenantId) => ai.llmFor(tenantId), taxTable, logger: log,
+  repo, files, expenses: expenses.deps.store, payroll: payrollStore, employees: hrStore, sales: salesDocs.deps.store, llmFor: (tenantId) => ai.llmFor(tenantId), taxTable, lawBook: lawLive.book, logger: log,
   // 明細のカナの名前から相手を見つけるための、お客様の読み（第58.31.9節）。顧客管理を使っている会社だけ
   customers: async (tenantId) => ((await repo.getTenantSettings(tenantId)).crm.enabled ? (await crmStore.allAccounts(tenantId)).map(({ name, kana }) => ({ name, kana })) : []),
   taxPagesFor: (tenantId) => (noOutside(tenantId) ? null : nationalTaxPages),

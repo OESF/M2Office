@@ -5,6 +5,7 @@
  */
 
 import { INCOME_TAX_TABLES } from '../accounting/law/income-tax-2026.js';
+import { CHILD_LEVY } from '../accounting/law/company-setup.js';
 import { PENSION, RESIDENT_TAX } from '../accounting/law/owner-taxes.js';
 import { TAX_CATEGORY_LABELS, type LawTableState, type TaxRateEntry } from '@m2office/shared';
 import type { LawBook, LawMeta } from '../hr/law/types.js';
@@ -43,6 +44,7 @@ export function yearlyTables(book: LawBook): YearlyTable[] {
     { id: 'income-tax', label: '所得税の確定申告の控除と税率', monthDay: '01-01', list: versions(INCOME_TAX_TABLES, (t) => `${t.year + 1}-01`) },
     // 個人事業主の見込みに使う表（第61.22.6節）。住民税は、次の年度の控除と率
     { id: 'resident-tax', label: '住民税・個人事業税・国民健康保険の上限', monthDay: '04-01', list: versions([RESIDENT_TAX], () => '2027-04') },
+    { id: 'child-levy', label: '子ども・子育て拠出金の率（会社だけが納める分）', monthDay: '04-01', list: versions([CHILD_LEVY], (t) => t.effectiveFrom) },
     { id: 'pension', label: '国民年金の保険料', monthDay: '04-01', list: PENSION.monthly.map((x) => ({ version: `月 ${x.amount.toLocaleString('ja-JP')} 円`, source: PENSION.source, checkedOn: PENSION.checkedOn, review: PENSION.review, from: `${x.from}-01` })).reverse() },
   ];
 }

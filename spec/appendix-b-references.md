@@ -363,6 +363,10 @@ iPhone で撮った名刺の写真を渡すと、読み取って Excel に追記
 | 所得税基本通達 26-9・租税特別措置法通達 41の4-3 | 事業としての規模の目安・土地の利息の分け方（同） | https://www.nta.go.jp/law/tsutatsu/kihon/shotoku/04/02.htm ・ https://www.nta.go.jp/law/tsutatsu/kobetsu/shotoku/sochiho/801226/sinkoku/57/41/04.htm |
 | 国税庁 No.1370・No.1373・No.1391 | 不動産所得・事業としての規模の目安・土地のローンの利息の分の赤字（同） | https://www.nta.go.jp/taxes/shiraberu/taxanswer/shotoku/1370.htm ・ https://www.nta.go.jp/taxes/shiraberu/taxanswer/shotoku/1373.htm ・ https://www.nta.go.jp/taxes/shiraberu/taxanswer/shotoku/1391.htm |
 | 国税庁 No.6503 | 新しく作った法人の消費税（同） | https://www.nta.go.jp/taxes/shiraberu/taxanswer/shohi/6503.htm |
+| 国税庁 No.7191 | 会社の設立の登記の登録免許税（第61.22.8節。同） | https://www.nta.go.jp/taxes/shiraberu/taxanswer/inshi/7191.htm |
+| 国税庁 No.5762 | 法人の赤字の繰り越しは 10 年（同） | https://www.nta.go.jp/taxes/shiraberu/taxanswer/hojin/5762.htm |
+| 公証人手数料令 第35条（e-Gov 法令検索） | 定款の認証の手数料（同） | https://laws.e-gov.go.jp/law/405CO0000000224 |
+| こども家庭庁 子ども・子育て支援特別会計（令和 8 年度） | 会社だけが納める子ども・子育て拠出金の率（0.36%。同） | https://www.cfa.go.jp/policies/budget/tokubetsukaikei/kodomokosodate-r08 |
 | e-Tax 申告書等情報取得サービス | 直近 3 年分の申告書と決算書を PDF で取れること（同） | https://www.e-tax.nta.go.jp/toiawase/qa/yokuaru_shutoku-service/03.htm |
 | 東京都主税局 個人事業税 | 業種と率・年 290 万円の控除・青色申告特別控除を足し戻すこと（同） | https://www.tax.metro.tokyo.lg.jp/kazei/kojin_ji.html |
 | 日本年金機構 国民年金保険料 | 令和 8 年度は月 17,920 円（同） | https://www.nenkin.go.jp/service/kokunen/hokenryo/hokenryo.html |

@@ -16,7 +16,7 @@
  * 明細と書類の言葉は社外の人の言葉なので、結果に `untrusted` を付ける（不変則 I-6）。
  */
 
-import { BK_BUDGET_LINES, BK_OWNER_MEASURES, BK_COMMON_NAME, BK_RENTAL_ALL, BK_RENTAL_KINDS, BK_RENTAL_USES, BK_INCOME_BILLS, BK_INCOME_CREDITS, BK_INCOME_DISABILITY, BK_INCOME_GIFTS, BK_INCOME_GIFT_WAYS, BK_INCOME_LIFE, BK_INCOME_QUAKE, BK_INCOME_SMALL, BK_INCOME_SPECIALS, BK_INCOME_WIDOW, BK_DEADLINE_KINDS, BK_OWNER_DEADLINES, BK_CASH_SURE, BK_DECIDED_LABELS, BK_MEASURES, BK_MEASURE_KINDS, BK_PLAN_KINDS, BK_SECTION_LABELS, bkEntryNumber, type BkBudgetSums, type BkBudgetView, type BkEntry, type BkLease, type BkRental, type BkPlan, type BkIncomeView, type BkMeasureId, type BkRange, type BkVoucher, type BkAccount, type BkRepeatView, type BkMoveView } from '@m2office/shared';
+import { BK_BUDGET_LINES, BK_COMPANY_FORMS, BK_OWNER_MEASURES, BK_COMMON_NAME, BK_RENTAL_ALL, BK_RENTAL_KINDS, BK_RENTAL_USES, BK_INCOME_BILLS, BK_INCOME_CREDITS, BK_INCOME_DISABILITY, BK_INCOME_GIFTS, BK_INCOME_GIFT_WAYS, BK_INCOME_LIFE, BK_INCOME_QUAKE, BK_INCOME_SMALL, BK_INCOME_SPECIALS, BK_INCOME_WIDOW, BK_DEADLINE_KINDS, BK_OWNER_DEADLINES, BK_CASH_SURE, BK_DECIDED_LABELS, BK_MEASURES, BK_MEASURE_KINDS, BK_PLAN_KINDS, BK_SECTION_LABELS, bkEntryNumber, type BkBudgetSums, type BkBudgetView, type BkEntry, type BkLease, type BkRental, type BkPlan, type BkIncomeView, type BkMeasureId, type BkRange, type BkVoucher, type BkAccount, type BkRepeatView, type BkMoveView } from '@m2office/shared';
 import type { BkOwnerMeasureId, BkTaxAnswer } from '@m2office/shared';
 import { loadFile } from '../files/service.js';
 import type { Tool, ToolContext } from '../tools/registry.js';
@@ -712,6 +712,47 @@ export const accountingIncomeOutlook: Tool = {
       ...(id && o.chosen ? { after: { income_tax: o.chosen.income.mid, resident_tax: o.chosen.resident.mid, insurance: o.chosen.insurance?.mid, cash: o.chosen.cash?.mid } } : {}), dues: o.dues,
       measures: o.measures.filter((m) => !id || m.id === id).map((m) => ({ id: m.id, title: m.title, kind: BK_MEASURE_KINDS[m.kind], state: OWNER_STATE[m.state], amount: m.amount ?? undefined, tax: m.tax ?? undefined, insurance: m.insurance ?? undefined, cash: m.cash ?? undefined, later: m.later, until: m.untilText, how: m.how, asks: m.asks.map((a) => a.label) })),
       lacks: o.lacks, notes: o.notes, path: `${SOLE_ACCOUNTING_PATH}/forecast`,
+    };
+  },
+};
+
+const SIDE = (what: string) => opt(rObj({ tax: rNum('税（会社と本人の合計）'), insurance: rNum('社会保険料（会社と本人の合計）'), left: rNum('1 年に手元に残るお金（生活費を引く前）'), company_left: opt(rNum('そのうち会社に残るお金')), own_left: opt(rNum('そのうち本人に残るお金')) }, what));
+
+/**
+ * 個人事業のままと、法人にしたときの比べ（第61.22.8節）。
+ *
+ * @remarks 危険度 `read`。事業主本人と、本人が許した人だけ。額はすべて決まった計算が作る。`profit`・`pay` を渡した「もしも」は残さない
+ */
+export const accountingIncomeCompany: Tool = {
+  name: 'accounting.income_company',
+  risk: 'read',
+  activityLabel: '法人にしたときと比べています',
+  helpText: '個人事業のままと、法人にしたときの、税・社会保険料・手元に残るお金を比べます（個人事業主と、許した人だけ）',
+  description: '個人事業のままと、法人（株式会社か合同会社）にしたときを、同じ利益で比べて返す。「法人にしたほうが得？」「法人成りしたらどうなる？」「利益が 1,000 万円なら、会社にしたほうがいい？」「社長の給与を 50 万円にしたら？」に使う。'
+    + '**返った額をそのまま伝え、新しい数字を作らない。** differences は「法人 − 個人」の手元のお金（マイナスは、個人のままのほうが多い）。crossing は、利益がこれを超えると法人のほうが多くなる分かれ目。**「法人にするべき」とは言わず、数字と分かれ目、lacks（計算に入っていないもの）、changes（額のほかに変わること）を並べて、決めるのは本人に任せる**',
+  args: { properties: { profit: { type: 'number', description: '1 年の利益をいくらとして比べるか（円）。言われていなければ渡さない（帳簿からの見込みを使う）' }, pay: { type: 'number', description: '社長の給与を 1 か月いくらとするか（円）。言われていなければ渡さない（手元がいちばん多い額を使う）' }, year: { type: 'number', description: '何年の分か（西暦）。言われていなければ渡さない' } } },
+  returns: { properties: {
+    ...common('available', 'reason'), year: opt(rNum('年')), profit: opt(rNum('比べた 1 年の利益')), form: opt(rStr('会社の形')), pay: opt(rNum('社長の給与（1 か月）')), sole: SIDE('個人のまま'), company: SIDE('法人にしたとき（2 年目の形）'),
+    differences: opt(rArr(rObj({ profit: rNum('1 年の利益'), first_year: rNum('作った年の差'), three_years: rNum('3 年の合計の差') }, '利益'), '利益が低め・ふつう・高めのときの、手元のお金の差（法人 − 個人）')),
+    crossing: opt(rNum('分かれ目の利益。無ければ、計算した範囲に分かれ目が無い')), setup: opt(rNum('会社を作るときにかかるお金')), changes: opt(rArr(rStr('中身'), '額のほかに変わること')),
+    lacks: opt(rArr(rStr('中身'), '計算に入っていないもの')), notes: opt(rArr(rStr('中身'), 'どう計算したか')), path: opt(rStr('画面の場所')),
+  } },
+  async invoke(args, ctx) {
+    const service = incomeOf(ctx);
+    if (!service) return INCOME_CLOSED;
+    const edit = { ...(typeof args['profit'] === 'number' ? { profit: args['profit'] } : {}), ...(typeof args['pay'] === 'number' ? { pay: args['pay'] } : {}) };
+    const r = await service.ownerOutlook.company(who(ctx), args['year'], edit);
+    if ('error' in r) return { available: false, reason: r.error };
+    if ('closed' in r) return { available: false, reason: '税の見込みを見られるのは、事業主本人と、本人が許した人だけです' };
+    const c = r.company;
+    const path = `${SOLE_ACCOUNTING_PATH}/forecast`;
+    if (c.stop) return { available: false, reason: c.stop, path };
+    const { profit, sole: s, company: k } = c.scenes[1]!;
+    return {
+      available: true, year: c.year, profit, form: BK_COMPANY_FORMS[c.plan.form], pay: k.pay,
+      sole: { tax: s.income + s.resident + s.business, insurance: s.insurance + s.pension, left: s.left },
+      company: { tax: k.companyTax + k.income + k.resident + k.business, insurance: k.companySocial + k.ownSocial, left: k.kept, company_left: k.company, own_left: k.person },
+      differences: c.scenes.map((x) => ({ profit: x.profit, first_year: x.first, three_years: x.three })), crossing: c.crossing ?? undefined, setup: c.setup, changes: c.changes, lacks: c.lacks, notes: c.notes, path,
     };
   },
 };
@@ -1616,4 +1657,4 @@ function withSample(t: Tool): Tool {
 }
 
 /** 会計のツール。 */
-export const ACCOUNTING_TOOLS: Tool[] = [accountingNumbers, accountingAddVoucher, accountingAddCash, accountingAdvise, accountingWhatIf, accountingOutlook, accountingTax, accountingDeadlines, accountingFiled, accountingPlan, accountingCash, accountingCashLine, accountingAddLoan, accountingLate, accountingBreakdown, accountingRepeats, accountingAddRepeat, accountingStopRepeat, accountingUnits, accountingSetUnit, accountingMarkUnit, accountingRentals, accountingSetRental, accountingSetTenant, accountingAddLease, accountingMarkRental, accountingBudget, accountingBudgetDraft, accountingBudgetEdit, accountingBudgetUndo, accountingBudgetDecide, accountingBankDocs, accountingMoves, accountingChooseMove, accountingDropMove, accountingLateMailContext, accountingLateMailDraft, accountingLateMailSent, accountingRemember, accountingShare, accountingSoleChecks, accountingSoleSettings, accountingIncome, accountingIncomeAnswer, accountingIncomeProof, accountingIncomeOutlook, accountingIncomeQuestion].map(withSample);
+export const ACCOUNTING_TOOLS: Tool[] = [accountingNumbers, accountingAddVoucher, accountingAddCash, accountingAdvise, accountingWhatIf, accountingOutlook, accountingTax, accountingDeadlines, accountingFiled, accountingPlan, accountingCash, accountingCashLine, accountingAddLoan, accountingLate, accountingBreakdown, accountingRepeats, accountingAddRepeat, accountingStopRepeat, accountingUnits, accountingSetUnit, accountingMarkUnit, accountingRentals, accountingSetRental, accountingSetTenant, accountingAddLease, accountingMarkRental, accountingBudget, accountingBudgetDraft, accountingBudgetEdit, accountingBudgetUndo, accountingBudgetDecide, accountingBankDocs, accountingMoves, accountingChooseMove, accountingDropMove, accountingLateMailContext, accountingLateMailDraft, accountingLateMailSent, accountingRemember, accountingShare, accountingSoleChecks, accountingSoleSettings, accountingIncome, accountingIncomeAnswer, accountingIncomeProof, accountingIncomeOutlook, accountingIncomeCompany, accountingIncomeQuestion].map(withSample);

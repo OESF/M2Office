@@ -7,10 +7,12 @@
  */
 
 import {
-  BK_INCOME_SPECIALS, BK_LIMITS, BK_OUTLOOK_LIMITS, BK_OWNER_MEASURES, BK_TRADES, DEFAULT_OWNER_OUTLOOK, bkActsAs, bkMonthEnd, bkShiftMonth, bkSoleOf,
-  type BkEntry, type BkIncomeClosed, type BkInsuranceNotice, type BkOwnerFacts, type BkOwnerMeasureId, type BkOwnerOutlookSaved, type BkOwnerOutlookView, type BkTradeId,
+  BK_COMPANY_FORMS, BK_INCOME_SPECIALS, BK_LIMITS, BK_OUTLOOK_LIMITS, BK_OWNER_MEASURES, BK_TRADES, DEFAULT_OWNER_OUTLOOK, bkActsAs, bkMonthEnd, bkShiftMonth, bkSoleOf,
+  type BkCompanyForm, type BkCompanyView, type BkEntry, type BkIncomeClosed, type BkInsuranceNotice, type BkOwnerFacts, type BkOwnerMeasureId, type BkOwnerOutlookSaved, type BkOwnerOutlookView, type BkTradeId,
 } from '@m2office/shared';
 import { completeJson } from '../expenses/json.js';
+import { Law } from '../hr/law/lookup.js';
+import type { LawBook } from '../hr/law/types.js';
 import type { LlmProvider } from '../llm/provider.js';
 import { aiAvailable } from '../llm/unconfigured.js';
 import type { AccountingClosing, ClosingBooks } from './closing-service.js';
@@ -20,6 +22,7 @@ import { OWNER_PAY_MONTHS, outlookTaxRules } from './law/owner-taxes.js';
 import { previousYear } from './measures.js';
 import { project } from './outlook.js';
 import { readInsurance } from './owner-insurance.js';
+import { companyView, healthPrefectures } from './owner-company-view.js';
 import { compareOwner } from './owner-measures.js';
 import { ownerTotals, plainOwner, type OwnerInput, type OwnerOutcome } from './owner-outlook.js';
 import { pensionYearly } from './owner-taxes.js';
@@ -35,6 +38,10 @@ export interface OwnerOutlookDeps {
   closing: AccountingClosing;
   income: IncomeReturns;
   cashAccounts: (c: ClosingBooks) => Set<string>;
+  /** 給与の法令の表（社会保険料の率） */
+  lawBook: LawBook;
+  /** 事業主の住所（確定申告に入れたもの。無ければ会社の所在地）。都道府県だけを使う */
+  region: (tenantId: string) => Promise<string>;
   llmFor: (tenantId: string) => Promise<LlmProvider>;
   record: (who: Who, action: string, detail: Record<string, unknown>) => Promise<void>;
   now: () => Date;
@@ -44,7 +51,7 @@ export interface OwnerOutlookDeps {
 /** 納める日と額。`kind` は税の種類。 */
 export interface OwnerDue { kind: 'income' | 'prepay' | 'consumption' | 'resident' | 'business' | 'insurance'; label: string; on: string; amount: number }
 
-interface Made { view: BkOwnerOutlookView; /** この年の分の税と保険料（納める日の順） */ own: OwnerDue[]; outcome: OwnerOutcome | null; ground: OutlookGround }
+interface Made { view: BkOwnerOutlookView; /** この年の分の税と保険料（納める日の順） */ own: OwnerDue[]; outcome: OwnerOutcome | null; /** 見込みのもと。出せなければ `null` */ input: OwnerInput | null; ground: OutlookGround }
 
 const sum = (l: readonly number[]) => l.reduce((n, x) => n + x, 0);
 const yen = (n: number): string => `${Math.round(n).toLocaleString('ja-JP')} 円`;
@@ -95,6 +102,18 @@ export function mergeOwnerOutlook(cur: BkOwnerOutlookSaved, patch: Record<string
     for (const x of list(patch['chosen'], 20)) if (Object.hasOwn(BK_OWNER_MEASURES, String(x['id']))) seen.set(x['id'] as BkOwnerMeasureId, { id: x['id'] as BkOwnerMeasureId, amount: amountOf(x['amount']) || null, done: x['done'] === true });
     next.chosen = [...seen.values()];
   }
+  if (patch['company'] !== undefined) {
+    const p = obj(patch['company']);
+    const c = { ...next.company };
+    if (Object.hasOwn(BK_COMPANY_FORMS, String(p['form']))) c.form = p['form'] as BkCompanyForm;
+    // 均等割と消費税の決まりが変わるので、資本金は 1 億円まで
+    if (p['capital'] !== undefined) c.capital = Math.max(1, amountOf(p['capital'], 100_000_000) ?? c.capital);
+    if (p['prefecture'] !== undefined) c.prefecture = str(p['prefecture'], 10) || null;
+    for (const k of ['yearlyCost', 'pay', 'profit'] as const) if (p[k] !== undefined) c[k] = p[k] === null || p[k] === '' ? null : amountOf(p[k]);
+    if (!c.pay) c.pay = null;
+    if (!c.profit) c.profit = null;
+    next.company = c;
+  }
   if (patch['facts'] !== undefined) {
     const f = obj(patch['facts']);
     const facts = { ...next.facts } as Record<string, unknown>;
@@ -133,7 +152,7 @@ export class OwnerOutlook {
     const own = await store.getOwnerOutlook(who.tenantId, who.userId, ownerId, year);
     if (own) return { ...structuredClone(DEFAULT_OWNER_OUTLOOK), ...own };
     const prev = await store.getOwnerOutlook(who.tenantId, who.userId, ownerId, year - 1);
-    return { ...structuredClone(DEFAULT_OWNER_OUTLOOK), ...(prev ? { ...prev, chosen: [] } : {}) };
+    return { ...structuredClone(DEFAULT_OWNER_OUTLOOK), ...(prev ? { ...prev, chosen: [], ...(prev.company ? { company: { ...prev.company, pay: null, profit: null } } : {}) } : {}) };
   }
 
   /** 職業から業種を選ぶ（AI）。1 度だけ。選べなければ、人が選ぶまで決めない。 */
@@ -180,7 +199,7 @@ export class OwnerOutlook {
     const view: BkOwnerOutlookView = {
       year, years: g.years, closedTo: closedTo < c.start ? '' : closedTo, left: 0, stop: '', base: null, chosen: null, pension: pensionYearly(year, answers.birthDate), living: { amount: saved.living ?? 0, own: saved.living !== null }, dues: [], filled: g.filled, lacks: [], measures: [], notes: [], saved,
     };
-    const halt = (stop: string): Made => ({ view: { ...view, stop }, own: [], outcome: null, ground: g });
+    const halt = (stop: string): Made => ({ view: { ...view, stop }, own: [], outcome: null, input: null, ground: g });
     const law = outlookTaxRules(year);
     if (!law) return halt(`${era(year)}の所得税の決まりは、まだ入っていません`);
     if (closedTo < bkShiftMonth(c.start, BK_OUTLOOK_LIMITS.months - 1)) return halt(`見込みには、${BK_OUTLOOK_LIMITS.months} か月分の、締めた帳簿が要ります`);
@@ -253,7 +272,7 @@ export class OwnerOutlook {
       ...(view.pension !== null ? ['国民年金は毎月払っているので、生活費に入っているとみなしました'] : []), ...(year >= 2027 ? [`${era(year)}の所得税は、もう決まっている決まりで計算しました。国税庁の手引きが出たら、合わせ直します`] : []),
     ];
     return {
-      ground: g, outcome: o, own, view: { ...view, left: p.left.length, living: { amount: living, own: saved.living !== null }, base: plain.totals, chosen: chosen?.totals ?? null, dues, lacks, notes, measures: compared.measures },
+      ground: g, outcome: o, input, own, view: { ...view, left: p.left.length, living: { amount: living, own: saved.living !== null }, base: plain.totals, chosen: chosen?.totals ?? null, dues, lacks, notes, measures: compared.measures },
     };
   }
 
@@ -292,6 +311,32 @@ export class OwnerOutlook {
     if (Object.keys(read.notice.parts).length === 0 && cur?.year === read.notice.year && Object.keys(cur.parts).length > 0) return { error: read.check.join('。') };
     const r = await this.save(who, m.view.year, { notice: read.notice, insuranceYearly: null });
     return 'outlook' in r ? { ...r, check: read.check } : r;
+  }
+
+  /**
+   * 法人にしたときの比べ（第61.22.8節）。見られるのは、税の見込みと同じ人だけ。
+   *
+   * @param edit 残さずに試す前提（秘書の「利益が 1,000 万円だったら」）
+   */
+  async company(who: Who, year?: unknown, edit?: Record<string, unknown>): Promise<Fail | { closed: BkIncomeClosed } | { company: BkCompanyView; prefectures: string[] }> {
+    const m = await this.make(who, year, edit ? (s) => mergeOwnerOutlook(s, { company: edit }) : undefined);
+    if ('error' in m || 'closed' in m) return m;
+    const { view, input, ground } = m;
+    const law = new Law(this.deps.lawBook);
+    const prefectures = healthPrefectures(law);
+    if (!input || !view.base) return { error: view.stop || '見込みがまだ出せないので、比べられません' };
+    const { c } = ground;
+    const today = returnToday(this.deps);
+    const wages = new Set(c.accounts.filter((a) => bkActsAs(a, 'salary')).map((a) => a.id));
+    const entries = await this.deps.store.listEntries(c.tenantId, { from: `${bkShiftMonth(today.slice(0, 7), -12)}-01`, to: today, asc: true });
+    const workers = entries.some((e) => !e.voidedAt && e.source !== 'opening' && e.lines.some((l) => l.side === 'debit' && wages.has(l.accountId)));
+    return {
+      prefectures,
+      company: companyView({
+        year: view.year, owner: input, saved: view.saved, law, month: today.slice(0, 7), region: await this.deps.region(c.tenantId), living: view.living.amount,
+        spread: view.base.profit.high - view.base.profit.mid, workers,
+      }),
+    };
   }
 
   /** 所得税の質問（第61.22.7節）に使う、本人の事実。区画を見られなければ `null`。 */

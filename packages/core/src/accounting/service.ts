@@ -20,6 +20,8 @@ import { stripPhotoInfo } from '../expenses/receipt.js';
 import type { ExpenseStore } from '../expenses/store.js';
 import { readSheet } from '../files/sheet.js';
 import type { FileStore } from '../files/store.js';
+import { LAW_BOOK } from '../hr/law/index.js';
+import type { LawBook } from '../hr/law/types.js';
 import type { PayrollStore } from '../hr/payroll-store.js';
 import { hrAccess } from '../hr/service.js';
 import type { HrStore } from '../hr/store.js';
@@ -80,6 +82,8 @@ export interface AccountingServiceDeps {
   sales: Pick<SalesDocStore, 'listDocs' | 'listOrders'>;
   llmFor: (tenantId: string) => Promise<LlmProvider>;
   taxTable?: () => Promise<TaxRateEntry[]>;
+  /** 給与の法令の表（法人にしたときの比べの、社会保険料の率。第61.22.8節）。無ければ、本体の表 */
+  lawBook?: LawBook;
   /** 在庫管理から、その日の終わりの在庫の額を出す口（決算の棚卸の目安。`stockValueFrom`） */
   stockValue?: ClosingDeps['stockValue'];
   /** 顧客の台帳の、名前と読み（入金の名前を見分ける手がかりと、相手ごとの内訳のまとめ。第58.31.7節・第58.31.9節）。顧客管理を使っていなければ空 */
@@ -308,7 +312,7 @@ export class AccountingService {
       store: deps.store, closing: this.closing, now: this.now, llmFor: deps.llmFor, cashAccounts: (c) => this.cashAccounts(c),
       open: corporateOnly(viewerOpen), openSole: async (who) => ((await this.form(who.tenantId)) === 'sole' ? viewerOpen(who) : null),
     });
-    this.ownerOutlook = new OwnerOutlook({ store: deps.store, closing: this.closing, income: this.income, cashAccounts: (c) => this.cashAccounts(c), llmFor: deps.llmFor, record, now: this.now, log: this.log });
+    this.ownerOutlook = new OwnerOutlook({ store: deps.store, closing: this.closing, income: this.income, cashAccounts: (c) => this.cashAccounts(c), llmFor: deps.llmFor, record, now: this.now, log: this.log, lawBook: deps.lawBook ?? LAW_BOOK, region: async (tenantId) => (await deps.store.getFiler(tenantId))?.address || (await deps.repo.getTenantSettings(tenantId)).company.address });
     this.ownerDeadlines = new OwnerDeadlines({
       store: deps.store, income: this.income, sole: this.sole, outlook: this.ownerOutlook, now: this.now, record,
       admins: async (tenantId) => (await deps.repo.listUsers(tenantId)).filter((u) => u.status === 'active' && u.roles.includes('admin')).map((u) => u.id),

@@ -164,11 +164,11 @@ export function FilerSection({ v, busy, run, sole = false, save = api.accounting
 }
 
 /** 額の欄（入れている間の字を持ち、離れたら整える）。 */
-export function Yen({ label, value, onChange, minus }: { label: string; value: number; onChange: (n: number) => void; minus?: boolean }) {
+export function Yen({ label, value, onChange, minus, empty = '0' }: { label: string; value: number; onChange: (n: number) => void; minus?: boolean; /** 空のときに薄く出す文 */ empty?: string }) {
   const shown = value === 0 ? '' : value.toLocaleString('ja-JP');
   const [text, setText] = useState(shown);
   useEffect(() => setText((cur) => ((toYen(cur) ?? 0) === value ? cur : shown)), [value, shown]);
-  return <label>{label}<input inputMode={minus ? 'text' : 'numeric'} value={text} placeholder="0" onChange={(e) => { setText(e.target.value); onChange(toYen(e.target.value) ?? 0); }} onBlur={() => setText(shown)} /></label>;
+  return <label>{label}<input inputMode={minus ? 'text' : 'numeric'} value={text} placeholder={empty} onChange={(e) => { setText(e.target.value); onChange(toYen(e.target.value) ?? 0); }} onBlur={() => setText(shown)} /></label>;
 }
 
 /** 1 行の文字の欄。 */
