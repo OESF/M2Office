@@ -36,8 +36,9 @@ begin
 end $$;
 grant select, insert, update, delete on bk_shares to m2office_app;
 
+-- 後の移行 315 で足したもと（repeat）の仕訳があっても、流し直しで止まらないよう、いまの行は確かめない（すぐ後に 315 が確かめる形に戻す）
 alter table bk_entries drop constraint if exists bk_entries_source_check;
-alter table bk_entries add constraint bk_entries_source_check check (source in ('opening', 'invoice', 'expense', 'payroll', 'bank', 'voucher', 'manual', 'closing', 'share'));
+alter table bk_entries add constraint bk_entries_source_check check (source in ('opening', 'invoice', 'expense', 'payroll', 'bank', 'voucher', 'manual', 'closing', 'share')) not valid;
 
 create or replace function m2o_bk_sample_guard() returns trigger language plpgsql as $$
 begin

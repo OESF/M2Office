@@ -8,7 +8,7 @@
  */
 
 import type { CompanyDesignView, LawGap, MailOverview, OnsiteLawWatchView, MailThreadDetail, SiteEditView, SlideDesign,
-  BkAccount, BkAccountFile, BkAccountItem, BkAccountPlan, BkListRow, BkAdvice, BkAsset, BkAssetGuess, BkAssetOption, BkBankAccount, BkBankRow, BkCashTried, BkCashView, BkPlan, BkLoanView, BkLoanReading, BkCheck, BkClosingAnswers, BkClosingKind, BkClosingView, BkCorpAnswers, BkCorpFormat, BkCorpView, BkIncomeAnswers, BkIncomeClosed, BkIncomeFormat, BkIncomeRead, BkIncomeView, BkCtAnswers, BkDeadlineView, BkOutlookDeals, BkOutlookView, BkPlanDraft, BkFiler, BkReturnFormat, BkReturnView, BkEntry, BkExportFormat, BkMonthResult, BkNote, BkPeriod, BkRule, BkShare, BkSlipDraft, BkStatements, BkSection, BkTaxRecord, BkTrial, BkVoucher, BkWhatIf, BkWhatIfResult, AccountingSettings, BkSampleMark,
+  BkAccount, BkAccountFile, BkAccountItem, BkAccountPlan, BkListRow, BkAdvice, BkAsset, BkAssetGuess, BkAssetOption, BkBankAccount, BkBankRow, BkCashTried, BkCashView, BkPlan, BkLoanView, BkLoanReading, BkCheck, BkClosingAnswers, BkClosingKind, BkClosingView, BkCorpAnswers, BkCorpFormat, BkCorpView, BkIncomeAnswers, BkIncomeClosed, BkIncomeFormat, BkIncomeRead, BkIncomeView, BkCtAnswers, BkDeadlineView, BkOutlookDeals, BkOutlookView, BkPlanDraft, BkFiler, BkReturnFormat, BkReturnView, BkEntry, BkExportFormat, BkMonthResult, BkNote, BkPeriod, BkRule, BkLateView, BkRepeatView, BkBreakdown, BkPartyName, BkOpeningPart, BkShare, BkSlipDraft, BkStatements, BkSection, BkTaxRecord, BkTrial, BkVoucher, BkWhatIf, BkWhatIfResult, AccountingSettings, BkSampleMark,
 } from '@m2office/shared';
 import type { SiteChatAiField, SiteChatConfig, SiteChatQa, SiteChatState } from '@m2office/shared';
 import type { ReceptionCheckinView, ReceptionDevice, ReceptionDeviceRole, ReceptionPurpose, ReceptionResponseKind, ReceptionLanguage, ReceptionSettings, ReceptionSummary, ReceptionVisitView } from '@m2office/shared';
@@ -3026,6 +3026,20 @@ export const api = {
     accountsUndoable: () => call<{ at: string | null }>('/accounting/accounts/import'),
     importAccounts: (items: BkAccountItem[], off: string[]) => call<{ changed: number; added: number }>('/accounting/accounts/import', { method: 'PUT', body: JSON.stringify({ items, off }) }),
     undoAccounts: () => call<{ kept: string[] }>('/accounting/accounts/import', { method: 'DELETE' }),
+    late: () => call<{ late: BkLateView }>('/accounting/late'),
+    /** 入金をたずねるメールを書く業務を始める（送るのは承認の後）。 */
+    lateMail: (key: string) => call<{ runId: string }>('/accounting/late/mail', { method: 'POST', body: JSON.stringify({ key }) }),
+    repeats: () => call<{ repeats: BkRepeatView[] }>('/accounting/repeats'),
+    addRepeat: (input: Record<string, unknown>) => call<{ repeat: BkRepeatView }>('/accounting/repeats', { method: 'POST', body: JSON.stringify(input) }),
+    stopRepeat: (id: string) => call<{ ok: true }>(`/accounting/repeats/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    /** 科目の内訳（`account` は科目の ID か `banks`）。 */
+    breakdown: (account: string, from: string, to: string) => call<{ breakdown: BkBreakdown }>(`/accounting/breakdown?account=${encodeURIComponent(account)}&from=${from}&to=${to}`),
+    partyNames: () => call<{ names: BkPartyName[] }>('/accounting/party-names'),
+    mergeParty: (from: string, to: string) => call<{ name: BkPartyName }>('/accounting/party-names', { method: 'PUT', body: JSON.stringify({ from, to }) }),
+    unmergeParty: (key: string) => call<{ ok: true }>(`/accounting/party-names?key=${encodeURIComponent(key)}`, { method: 'DELETE' }),
+    openingParts: () => call<{ parts: BkOpeningPart[]; accounts: { id: string; name: string; amount: number }[] }>('/accounting/opening-parts'),
+    saveOpeningParts: (parts: BkOpeningPart[]) => call<{ ok: true }>('/accounting/opening-parts', { method: 'PUT', body: JSON.stringify({ parts }) }),
+    readOpeningParts: (file: Blob) => call<{ parts: BkOpeningPart[]; skipped: string[] }>('/accounting/opening-parts/read', { method: 'POST', body: file, headers: { 'content-type': 'application/octet-stream' } }),
     rules: () => call<{ rules: BkRule[] }>('/accounting/rules'),
     deleteRule: (id: string) => call<{ ok: boolean }>(`/accounting/rules/${encodeURIComponent(id)}`, { method: 'DELETE' }),
     opening: () => call<{ date: string; rows: { accountId: string; amount: number }[] }>('/accounting/opening'),

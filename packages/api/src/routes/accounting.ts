@@ -9,6 +9,7 @@
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { BK_ACTION_LABELS, BK_LIMITS, bkMonthEnd, type BkOutlookDeals, type BkSource } from '@m2office/shared';
+import { ACCOUNTING_LATE_MAIL, AI_NOT_CONFIGURED_MESSAGE, SOLE_LATE_MAIL, aiAvailable, enqueueJob } from '@m2office/core';
 import type { AppDeps } from '../context.js';
 import type { AppEnv } from '../middleware/tenant.js';
 import { receiptKind, receiptLimit, receiptResponse } from './expenses.js';
@@ -179,6 +180,40 @@ export function accountingRoute(deps: AppDeps) {
     return f ? receiptResponse(f) : c.json({ error: '書類が見つかりません' }, 404);
   });
   app.delete('/loans/:id', async (c) => send(c, ID.test(c.req.param('id')) ? await service.cash.deleteLoan(who(c), c.req.param('id')) : { error: '借入が見つかりません' }));
+
+  // ---- 相手ごと（遅れている入金・毎月の仕訳・内訳。第58.31.7節〜第58.31.9節）。担当だけ ----------------------
+
+  app.get('/late', async (c) => send(c, await service.parties.lateView(who(c))));
+  /** 入金をたずねるメールを書く業務を始める（本文 `{ key }`）。送るのは、宛先と文を承認した後。 */
+  app.post('/late/mail', async (c) => {
+    const { tenant, user } = c.get('ctx');
+    const key = String((await body(c))['key'] ?? '').slice(0, 120);
+    // 書けない相手（まだ確かめられない・宛先が無いなど）は、業務を始める前に伝える
+    const r = await service.parties.mailContext(who(c), key);
+    if ('error' in r) return send(c, r);
+    const id = (await service.form(tenant.id)) === 'sole' ? SOLE_LATE_MAIL.id : ACCOUNTING_LATE_MAIL.id;
+    const def = (await deps.tenantView(tenant.id)).resolve(id, ACCOUNTING_LATE_MAIL.version);
+    if (!def) return c.json({ error: '「入金をたずねるメール」の業務が見つかりません' }, 404);
+    if (!aiAvailable(await deps.ai.llmFor(tenant.id))) return c.json({ error: AI_NOT_CONFIGURED_MESSAGE }, 409);
+    const { runId } = await enqueueJob(deps.repo, { tenantId: tenant.id, requestedBy: user.id, def, input: { party: r.mail.key }, origin: 'menu', actor: { type: 'user', id: user.id } });
+    return c.json({ runId }, 201);
+  });
+  app.get('/repeats', async (c) => send(c, await service.parties.repeats(who(c))));
+  app.post('/repeats', async (c) => send(c, await service.parties.addRepeat(who(c), await body(c)), 201));
+  app.delete('/repeats/:id', async (c) => send(c, ID.test(c.req.param('id')) ? await service.parties.stopRepeat(who(c), c.req.param('id')) : { error: '毎月の仕訳が見つかりません' }));
+  /** 1 つの科目の内訳（`account` は科目の ID か `banks`）。 */
+  app.get('/breakdown', async (c) => send(c, await service.parties.breakdown(who(c), (c.req.query('account') ?? '').slice(0, 80), c.req.query('from') ?? '', c.req.query('to') ?? '')));
+  app.get('/party-names', async (c) => send(c, await service.parties.names(who(c))));
+  /** 名前のまとめを足す（本文 `{ from, to }`）。 */
+  app.put('/party-names', async (c) => send(c, await service.parties.mergeName(who(c), await body(c))));
+  app.delete('/party-names', async (c) => send(c, await service.parties.unmergeName(who(c), (c.req.query('key') ?? '').slice(0, 120))));
+  app.get('/opening-parts', async (c) => send(c, await service.parties.openingParts(who(c))));
+  app.put('/opening-parts', async (c) => send(c, await service.parties.saveOpeningParts(who(c), (await body(c))['parts'])));
+  /** ほかの会計ソフトの「補助科目の残高」の表を読む（本文はファイルの中身）。まだ入れない。 */
+  app.post('/opening-parts/read', fileLimit(BK_LIMITS.voucherBytes), async (c) => {
+    const bytes = await bytesOf(c);
+    return send(c, await service.parties.readOpeningParts(who(c), { bytes, kind: sheetKind(bytes) }));
+  });
 
   // ---- 年度の見込みと、特例の比べ（第58.21節） ------------------------------------------------------
 

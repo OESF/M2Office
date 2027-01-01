@@ -134,6 +134,8 @@ export interface SampleCompany {
   me: BkUser;
   bank: BkBankAccount | null;
   settings: () => TenantSettings;
+  /** 出した請求書。場面に足すときは、ここに入れてから取り込み直す */
+  docs: object[];
   books: () => MemoryBooks;
   /** 決算か申告の答えのうち、会計が止めたもの（様式がまだ無い年度など） */
   stopped: string[];
@@ -212,7 +214,7 @@ export async function buildSampleCompany(o: SampleOptions): Promise<SampleCompan
     employees: { listEmployees: async () => [{ id: 'e0', category: 'officer', status: 'active' }, ...['e1', 'e2', 'e3'].map((id) => ({ id, category: 'regular', status: 'active' }))] as never },
     sales: { listDocs: async () => docs as never, listOrders: async () => [] }, llmFor: async () => llm, taxPagesFor: () => o.pages ?? null,
   });
-  const out: SampleCompany = { service, store, clock, ai, me, bank: null, settings: () => settings, books: () => store.dump(TENANT), stopped };
+  const out: SampleCompany = { service, store, clock, ai, me, bank: null, settings: () => settings, docs, books: () => store.dump(TENANT), stopped };
   if (o.scene === 'fresh') return out;
 
   // ---- 始めの残高と口座 ---------------------------------------------------------------------------

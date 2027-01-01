@@ -19,7 +19,8 @@ export interface StatementRow {
   key: string;
 }
 
-const nfkc = (v: unknown): string => String(v ?? '').normalize('NFKC').replace(/\s+/g, ' ').trim();
+/** 全角と半角をそろえ、空白を 1 つにする。 */
+export const nfkc = (v: unknown): string => String(v ?? '').normalize('NFKC').replace(/\s+/g, ' ').trim();
 
 /** 額を読む。「△」と「▲」と括弧はマイナス。空は `null`、読めなければ `undefined`。 */
 export function parseAmount(v: unknown): number | null | undefined {

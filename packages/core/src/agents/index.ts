@@ -95,7 +95,7 @@ export function agentFace(def: Pick<AgentDefinition, 'id' | 'face'>): number {
  * @remarks
  * 定義に `face` がある業務（M2Office に入っている業務）は、その番号を先に押さえる。
  * `face` が無い業務（拡張機能で入った業務）は、ID から決めた番号（{@link agentFace}）を使い、
- * ほかの業務と重なれば、次の空いている番号にずらす。50 枚を使い切ったときだけ重なりを許す。
+ * ほかの業務と重なれば、次の空いている番号にずらす。絵をすべて使い切ったときだけ重なりを許す。
  */
 export function assignAgentFaces(defs: Pick<AgentDefinition, 'id' | 'face'>[]): Map<string, number> {
   const out = new Map<string, number>();

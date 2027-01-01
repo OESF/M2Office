@@ -11,7 +11,7 @@
 
 import { createHash, randomUUID } from 'node:crypto';
 import {
-  BK_LIMITS, BK_NO_TAX, BK_SAMPLE_SOURCE, BK_SOLE_LIMITS, bkSampleNote, bkSoleOf, type BkSoleSettings, type BkFamilyDeclared, type BkSampleMark, bkDefaultAccounts, bkExtensionOf, bkFiscalStartOf, bkNameOf, type BkForm, EXPENSE_LIMITS, bkEntryNumber, bkFiscalYear, bkIsDebit, bkMonthEnd, bkShiftMonth, bkTaxRuleAt, canUseAgent, effectiveTaxTable, bkActsAs, bkStandard,
+  BK_LIMITS, BK_NO_TAX, BK_SAMPLE_SOURCE, BK_SOLE_LIMITS, bkSampleNote, bkSoleOf, type BkSoleSettings, type BkFamilyDeclared, type BkSampleMark, bkDefaultAccounts, bkExtensionOf, bkFiscalStartOf, bkNameOf, type BkForm, EXPENSE_LIMITS, bkEntryNumber, bkFiscalYear, bkIsDebit, bkMonthEnd, bkShiftMonth, bkTaxRuleAt, canUseAgent, effectiveTaxTable, taxRateOn, bkActsAs, bkStandard,
   type BkAccount, type BkAdvice, type BkBankAccount, type BkBankRow, type BkCheck, type BkEntry, type BkExportFormat, type BkLine, type BkMonthResult, type BkNote, type BkPeriod, type BkRule, type BkSection, type BkShare, type BkSlipDraft, type BkStatements,
   BK_SECTION_LABELS, bkNamed, type BkSource, type BkTaxDefault, type BkTaxRecord, type BkTrial, type BkVoucher, type BkWhatIf, type BkWhatIfResult, type AccountingSettings, type TaxRateEntry, type User,
 } from '@m2office/shared';
@@ -41,11 +41,12 @@ import { briefNumbersOf, type BriefNumbers } from './brief-numbers.js';
 import { decisionBooks, partyWords } from './decision-material.js';
 import type { DecisionBooksPort } from '../decisions/books.js';
 import { AccountingDeadlines } from './deadline-service.js';
-import type { DeadlineNotice } from './deadlines.js';
+import { addDays, type DeadlineNotice } from './deadlines.js';
 import { OwnerDeadlines } from './owner-deadline-service.js';
 import { AccountingClosing, type ClosingDeps } from './closing-service.js';
 import { AccountingOutlook } from './outlook-service.js';
 import { matchLoan, type CashInput } from './cash.js';
+import { AccountingParties } from './parties-service.js';
 import { AccountingCash, accountingLoanKey } from './cash-service.js';
 import { AccountingTax, type TaxInput } from './tax-service.js';
 import type { PageFetcher } from '../competitors/fetcher.js';
@@ -56,7 +57,7 @@ import { partyId } from './returns/corporate-details.js';
 import { AccountingReturns } from './returns/service.js';
 import { buildExport, type ExportInput } from './export.js';
 import { ledgerRows } from './ledger.js';
-import { accountLines, expenseDraft, invoiceDrafts, line, matchBank, matchedLines, payrollDraft, payrollTotals, personRef, taxFor, taxedLine, type BankMatch, type Draft, type OpenItem } from './posting.js';
+import { accountLines, BK_FEE_BY_HAND, expenseDraft, feeLines, invoiceDrafts, isNear, line, matchBank, matchedLines, payrollDraft, payrollTotals, personRef, taxFor, taxedLine, type Draft, type Matched, type OpenItem, type RateShare } from './posting.js';
 import { detectLayout, layoutWorks, partyKey, readStatement, sameParty } from './statement.js';
 import { AccountingRefused, type AccountingStore, type EntryQuery } from './store.js';
 
@@ -73,6 +74,8 @@ export interface AccountingServiceDeps {
   taxTable?: () => Promise<TaxRateEntry[]>;
   /** 在庫管理から、その日の終わりの在庫の額を出す口（決算の棚卸の目安。`stockValueFrom`） */
   stockValue?: ClosingDeps['stockValue'];
+  /** 顧客の台帳の、名前と読み（入金の名前を見分ける手がかりと、相手ごとの内訳のまとめ。第58.31.7節・第58.31.9節）。顧客管理を使っていなければ空 */
+  customers?: (tenantId: string) => Promise<{ name: string; kana: string }[]>;
   /** 税の質問の根拠にする、国税庁のページを読む口（第58.22.4節）。外に読みに行かない会社では `null` */
   taxPagesFor?: (tenantId: string) => PageFetcher | null;
   logger?: Logger;
@@ -122,8 +125,12 @@ const NO_START = '先に「設定」で、帳簿を付け始める月を決め�
 /** 個人事業会計で、まだ作っていない部分（第61.18節の段 3）。法人の計算を個人事業に当てない */
 const SOLE_LATER = '個人事業会計では、税の見込みと税の質問はまだ使えません。これから作ります。所得税の確定申告は、画面の「確定申告」で作れます';
 const NOT_FOUND = '仕訳が見つかりません';
+/** 差し引かれた振込の手数料を入れる科目。 */
+const feeAccount = (accounts: BkAccount[]): BkAccount => accounts.find((a) => a.id === 'fee') ?? accounts.find((a) => a.role === 'misc')!;
 /** AI に尋ねられなかった行の印。次の取り込みで、もう一度尋ねる。 */
 const AI_FAILED = 'AI に尋ねられませんでした';
+/** 帳簿を付け始める前の請求書のうち、入金を自動でつなぐもの（支払期限が、始めの日のこの日数前より後）。 */
+const EARLY_DAYS = 31;
 const str = (v: unknown, max: number): string => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '');
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' ? v as Record<string, unknown> : {});
 const isDay = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(`${s}T00:00:00Z`)) && new Date(`${s}T00:00:00Z`).toISOString().slice(0, 10) === s;
@@ -200,6 +207,8 @@ export class AccountingService {
   readonly outlook: AccountingOutlook;
   /** お金の予定と、借入の返済の予定表（第58.31節）。 */
   readonly cash: AccountingCash;
+  /** 遅れている入金・毎月の仕訳・相手ごとの内訳（第58.31.7節〜第58.31.9節）。 */
+  readonly parties: AccountingParties;
   /** 税の質問への答え（第58.22節）。 */
   readonly tax: AccountingTax;
   /** 届出と申告の期限（第58.23節）。 */
@@ -275,6 +284,12 @@ export class AccountingService {
     this.cash = new AccountingCash({
       store: deps.store, files: deps.files, outlook: this.outlook, deadlines: this.deadlines, returns: this.returns, corporate: this.corporate, open: viewerOpen, officerOpen, record,
       cashAccounts: (c) => this.cashAccounts(c), sync: (tenantId) => this.sync(tenantId), llmFor: deps.llmFor, now: this.now, log: this.log, records: (c) => this.cashRecords(c as Ctx),
+    });
+    this.parties = new AccountingParties({
+      store: deps.store, now: this.now, log: this.log, llmFor: deps.llmFor, record, officerOpen, books: (c, to) => this.books(c as Ctx, to),
+      records: async (c) => { const r = await this.cashRecords(c as Ctx); return { open: await this.linkable(c as Ctx, r.open), invoices: r.invoices }; },
+      customers: (c) => this.customers(c as Ctx), aliases: (c) => this.aliases(c as Ctx),
+      addresses: async (tenantId) => (await this.docs(tenantId)).filter((d) => d.party.email.trim()).sort((x, y) => y.createdAt.localeCompare(x.createdAt)).map((d) => ({ party: d.party.name, person: d.party.person, email: d.party.email.trim() })),
     });
     this.decisionBooks = decisionBooks({
       canView: (who) => this.canView(who), llmFor: deps.llmFor, log: this.log,
@@ -471,6 +486,7 @@ export class AccountingService {
     if (records) await step('経費', () => this.syncExpenses(c));
     if (records && c.settings.payroll.linked) await step('給与', () => this.syncPayroll(c));
     await step('明細', () => this.postRows(c, early));
+    await step('毎月の仕訳', () => this.parties.applyRepeats(c));
     const error = errors.length > 0 ? `${errors.join('。')}。しばらくしてから、もう一度取り込みます` : '';
     await this.deps.store.setState(tenantId, { syncedAt: this.now().toISOString(), syncError: error });
     return { added, message: error };
@@ -526,7 +542,10 @@ export class AccountingService {
     const drafts = docs.filter((d) => d.kind === 'invoice').flatMap((d) => invoiceDrafts(d, d.deliveryIds.flatMap((id) => deliveries.get(id) ?? []), c.accounts, c.taxable));
     // 付け始める前の売上は始めの残高に入っているので仕訳にせず、入金をつなぐ相手にだけする
     const receivable = accountOf(c.accounts, 'receivable');
+    const dues = new Map(docs.map((d) => [d.id, d.dueOn ?? addDays(d.issuedOn, 30)]));
     for (const d of drafts.filter((x) => x.date < c.startDay)) {
+      // ずっと前の請求書は、払われたかどうかを M2Office が知らない。自動ではつながず、担当が選べるようにだけしておく
+      if ((dues.get(d.sourceId.split('#')[0]!) ?? d.date) < addDays(c.startDay, -EARLY_DAYS)) continue;
       const ref = `invoice:${d.sourceId.split('#')[0]}`;
       const n = refNets(d.lines).get(ref) ?? 0;
       const has = early.find((o) => o.ref === ref);
@@ -619,10 +638,10 @@ export class AccountingService {
     const unknown = (await store.listEntries(c.tenantId, { source: 'bank', from: `${c.open}-01` })).filter((e) => !e.reviewedAt && (e.decided === 'unknown' || (e.decided === 'ai' && !e.voucherId && e.lines.every((l) => !l.ref))));
     const byEntry = new Map(unknown.map((e) => [e.id, e]));
     const held = unknown.length > 0 ? await store.listBankRows(c.tenantId, { entryIds: [...byEntry.keys()] }) : [];
-    type Work = { row: BkBankRow; bank: BkBankAccount; entry: BkEntry | null; done: boolean; candidates: OpenItem[] };
+    type Work = { row: BkBankRow; bank: BkBankAccount; entry: BkEntry | null; done: boolean; candidates: Matched[]; why: string };
     const banks = new Map(c.banks.map((b) => [b.id, b]));
     const work: Work[] = [...fresh.map((row) => ({ row, entry: null })), ...held.map((row) => ({ row, entry: byEntry.get(row.entryId!)! }))]
-      .flatMap(({ row, entry }) => { const bank = banks.get(row.bankAccountId); return bank ? [{ row, bank, entry, done: false, candidates: [] as OpenItem[] }] : []; })
+      .flatMap(({ row, entry }) => { const bank = banks.get(row.bankAccountId); return bank ? [{ row, bank, entry, done: false, candidates: [] as Matched[], why: '' }] : []; })
       .sort((a, b) => a.row.date.localeCompare(b.row.date) || a.row.ord - b.row.ord);
     if (work.length === 0) return 0;
 
@@ -644,16 +663,20 @@ export class AccountingService {
       }
       for (const x of rows) x.done = true;
     };
-    const take = async (w: Work, m: Extract<BankMatch, { kind: 'matched' }>, decided: 'record' | 'ai') => {
-      await put(w, { party: m.items[0]?.party ?? '', decided, reason: m.reason, lines: matchedLines(w.row, w.bank.accountId, m, c.accounts) });
-      for (const i of m.items) open.splice(open.indexOf(i), 1);
+    const [names, shares] = [await this.readings(c), await this.invoiceShares(c)];
+    const take = async (w: Work, m: Matched, decided: 'record' | 'ai') => {
+      const fee = feeLines(feeAccount(c.accounts).id, m.fee ?? 0, m.items.flatMap((i) => shares.get(i.ref) ?? []), c.taxable, taxRateOn('standard', w.row.date, c.table));
+      // 額に差のあるものは、つないだうえで担当に見せる（第58.31.9節）
+      await put(w, { party: m.items[0]?.party ?? '', decided: decided === 'record' && isNear(m) ? 'near' : decided, reason: m.reason, lines: matchedLines(w.row, w.bank.accountId, m, c.accounts, fee) });
+      for (const i of m.items) open.splice(open.indexOf(i), 1, ...(m.part ? [{ ...i, amount: i.amount - w.row.amount }] : []));
     };
 
     // 1. M2Office の記録との対応
     for (const w of work) {
-      const m = matchBank(w.row, open, { withholding: c.form === 'sole' });
+      const m = matchBank(w.row, open, { withholding: c.form === 'sole', names });
       if (m.kind === 'matched') await take(w, m, 'record');
-      else if (m.kind === 'candidates') w.candidates = m.items;
+      else if (m.kind === 'candidates') w.candidates = m.options;
+      else w.why = m.why ?? '';
     }
     // 自分の会社の口座の間の動き（同じ額が反対の向きで、3 日のうちに 1 つずつだけある）
     const rest = () => work.filter((w) => !w.done);
@@ -707,25 +730,36 @@ export class AccountingService {
       const a = r && byId.get(r.accountId);
       if (r && a) await put(w, { party: r.party, decided: 'rule', reason: '前に決めたものと同じ相手', lines: accountLines(w.row, w.bank.accountId, a.id, c.taxable ? taxFor(a, r.taxDefault, w.row.date, c.table, r.qualified) : BK_NO_TAX) });
     }
+    // 名前は合うのに、合計の合わない入金・組み合わせがいくつもあるもの。額を見た AI に選ばせず、わけを添えて担当に聞く
+    for (const w of rest()) {
+      if (!w.why) continue;
+      if (w.entry?.reason === w.why) w.done = true;
+      else await put(w, { party: '', decided: 'unknown', reason: w.why, lines: accountLines(w.row, w.bank.accountId, accountOf(c.accounts, w.row.amount > 0 ? 'suspense-received' : 'suspense-paid'), BK_NO_TAX) });
+    }
     // 3. AI の案、4. 分からないものは仮の科目へ
     const ask = rest().filter((w) => !w.entry || w.entry.reason === AI_FAILED);
     const llm = await this.deps.llmFor(c.tenantId).catch(() => null);
     const about = await this.about(c);
     const own = new Set(c.banks.map((b) => b.accountId));
+    const live = (w: Work) => w.candidates.filter((m) => m.items.every((i) => open.includes(i)));
     for (let i = 0; i < ask.length; i += ASK_ROWS) {
       const part = ask.slice(i, i + ASK_ROWS);
       let got = new Map<string, AccountGuess>();
       let failed = '';
       if (llm && aiAvailable(llm)) {
         try {
-          got = await askAccounts(llm, part.map((w) => ({ key: w.row.id, date: w.row.date, amount: w.row.amount, description: w.row.description, candidates: w.candidates.filter((o) => open.includes(o)).slice(0, 10).map((o) => o.party) })),
+          got = await askAccounts(llm, part.map((w) => ({ key: w.row.id, date: w.row.date, amount: w.row.amount, description: w.row.description, candidates: live(w).slice(0, 10).map((m) => m.items[0]!.party) })),
             c.accounts.filter((a) => !own.has(a.id)), about);
         } catch (err) { this.log.warn('明細の科目を AI に尋ねられませんでした', { tenantId: c.tenantId, err }); failed = AI_FAILED; }
       } else failed = AI_FAILED;
       for (const w of part) {
         const g = got.get(w.row.id);
-        const hit = g?.match != null ? w.candidates.filter((o) => open.includes(o))[g.match] : undefined;
-        if (hit) { await take(w, { kind: 'matched', items: [hit], welfare: 0, reason: `額が同じで、「${hit.party}」と読みが同じとみた` }, 'ai'); continue; }
+        const hit = g?.match != null ? live(w)[g.match] : undefined;
+        if (hit) {
+          const { party } = hit.items[0]!;
+          await take(w, { ...hit, reason: hit.items.length === 1 && !isNear(hit) ? `額が同じで、「${party}」と読みが同じとみた` : `「${party}」と読みが同じとみた。${hit.reason}` }, 'ai');
+          continue;
+        }
         const a = g?.accountId ? byId.get(g.accountId) : undefined;
         // 請求書のある取引先からの入金は、もう売上に入っている。まとめた振込などかもしれないので、担当に聞く
         const customer = w.row.amount > 0 && about.customers.some((n) => sameParty(n, w.row.description) || (!!g?.party && sameParty(n, g.party)));
@@ -739,6 +773,37 @@ export class AccountingService {
       }
     }
     return added;
+  }
+
+  /** 相手の名前と、ほかの呼び方の組。前につないだ明細の名前（人が見ていない AI の案は使わない）と、顧客の台帳の読み（第58.31.9節）。 */
+  private async aliases(c: Ctx): Promise<{ party: string; other: string }[]> {
+    const linked = (await this.deps.store.listEntries(c.tenantId, { source: 'bank', from: `${bkShiftMonth(c.open, -13)}-01` }))
+      .filter((e) => e.party && (e.decided !== 'ai' || e.reviewedAt) && e.lines.some((l) => l.ref.startsWith('invoice:') || l.ref.startsWith('voucher:')));
+    return [...linked.map((e) => ({ party: e.party, other: e.memo })), ...(await this.customers(c)).map((x) => ({ party: x.name, other: x.kana }))];
+  }
+
+  /** 相手（鍵）ごとの、ほかの呼び方（鍵）。 */
+  private async readings(c: Ctx): Promise<Map<string, Set<string>>> {
+    const map = new Map<string, Set<string>>();
+    for (const a of await this.aliases(c)) { const [k, o] = [partyKey(a.party), partyKey(a.other)]; if (k && o.length >= 3 && k !== o) map.set(k, (map.get(k) ?? new Set<string>()).add(o)); }
+    return map;
+  }
+
+  /** 遅れを追う残り。帳簿を始めるずっと前の請求書は、払われたかを M2Office が知らないので除く。 */
+  private async linkable(c: Ctx, open: OpenItem[]): Promise<OpenItem[]> {
+    const dues = new Map((await this.docs(c.tenantId)).map((d) => [`invoice:${d.id}`, d]));
+    return open.filter((o) => { const d = dues.get(o.ref); return !d || d.issuedOn >= c.startDay || (d.dueOn ?? addDays(d.issuedOn, 30)) >= addDays(c.startDay, -EARLY_DAYS); });
+  }
+
+  /** 顧客の台帳の名前と読み。見本の帳簿では使わない。読めなくても、帳簿は続ける。 */
+  private async customers(c: Pick<Ctx, 'tenantId' | 'sample'>): Promise<{ name: string; kana: string }[]> {
+    if (!this.deps.customers || (c.sample && !isDemoTenantId(c.tenantId))) return [];
+    return this.deps.customers(c.tenantId).catch((err: unknown) => { this.log.warn('顧客の台帳の読みを使えませんでした', { tenantId: c.tenantId, err }); return []; });
+  }
+
+  /** 請求書ごとの、税率ごとの額（税込）。差し引かれた手数料を、もとの売上の税率で分けるのに使う。 */
+  private async invoiceShares(c: Ctx): Promise<Map<string, RateShare>> {
+    return new Map((await this.docs(c.tenantId)).filter((d) => d.kind === 'invoice').map((d) => [`invoice:${d.id}`, d.taxLines.map((t) => ({ rate: t.rate, amount: t.base + t.tax }))]));
   }
 
   /** AI に科目を尋ねるときに添えるもの。 */
@@ -919,9 +984,10 @@ export class AccountingService {
       const total = items.reduce((n, o) => n + o.amount, 0);
       const gap = total - row.amount;
       if (gap !== 0 && input['fee'] === true) {
-        if (row.amount < 0 || gap < 0 || gap > 2000) return { error: '振込の手数料とみなせるのは、入金が請求の額より少なく、差が 2,000 円までのときです' };
-        const fee = c.accounts.find((a) => a.id === 'fee') ?? c.accounts.find((a) => a.role === 'misc')!;
-        next.lines = [...matchedLines(row, bank.accountId, { kind: 'matched', items, welfare: 0, reason: '' }, c.accounts), ...taxedLine('debit', fee.id, gap, c.taxable ? taxFor(fee, 'standard', row.date, c.table, null) : BK_NO_TAX)];
+        if (row.amount < 0 || gap < 0 || gap > BK_FEE_BY_HAND) return { error: `振込の手数料とみなせるのは、入金が請求の額より少なく、差が ${yen(BK_FEE_BY_HAND)}までのときです` };
+        const shares = await this.invoiceShares(c);
+        const fee = feeLines(feeAccount(c.accounts).id, gap, items.flatMap((i) => shares.get(i.ref) ?? []), c.taxable, taxRateOn('standard', row.date, c.table));
+        next.lines = matchedLines(row, bank.accountId, { kind: 'matched', items, welfare: 0, reason: '' }, c.accounts, fee);
       } else if (gap !== 0 && items.length > 1) return { error: `選んだものの合計は ${yen(Math.abs(total))}で、明細の額と合いません` };
       // 1 つだけなら、一部の入金として残りを持ち越す
       else if (gap !== 0 && Math.abs(row.amount) > Math.abs(total)) return { error: `明細の額が、つなぐ相手の残り（${yen(Math.abs(total))}）より多くなっています` };
@@ -952,7 +1018,9 @@ export class AccountingService {
       if ('error' in lines) return lines;
       if (bank && row && lines.filter((l) => l.accountId === bank.accountId).reduce((n, l) => n + signed(l), 0) !== row.amount) return { error: `${bank.name}の額は、明細の ${yen(Math.abs(row.amount))}から変えられません` };
       if (record && !bank && !sameNets(refNets(lines), refNets(cur.lines))) return { error: 'もとの記録の額は、ここでは変えられません。請求書・経費・給与の画面で直してください' };
-      next.lines = lines;
+      // 売上の対価の返還（差し引かれた手数料）の行は、画面では科目と税率しか選べない。同じ科目と税率のままなら、返還のまま残す
+      const back = cur.lines.filter((l) => l.tax.kind === 'sales');
+      next.lines = lines.map((l) => { const was = l.tax.kind === 'purchase' ? back.find((x) => x.side === l.side && x.accountId === l.accountId && x.tax.rate === l.tax.rate) : undefined; return was ? { ...l, tax: was.tax } : l; });
     }
     return this.guarded(async () => {
       await store.updateEntry(who.tenantId, next);
@@ -968,7 +1036,7 @@ export class AccountingService {
     if (!(await this.isOfficer(who))) return { error: OFFICER_ONLY };
     const cur = await this.deps.store.getEntry(who.tenantId, id);
     if (!cur || cur.voidedAt) return { error: NOT_FOUND };
-    if (!['manual', 'voucher', 'closing'].includes(cur.source)) return { error: 'もとの記録のある仕訳は、ここでは取り消せません。科目を直すか、もとの記録を取り消してください' };
+    if (!['manual', 'voucher', 'closing', 'repeat'].includes(cur.source)) return { error: 'もとの記録のある仕訳は、ここでは取り消せません。科目を直すか、もとの記録を取り消してください' };
     return this.guarded(async () => {
       await this.deps.store.voidEntry(who.tenantId, id, this.now().toISOString());
       await this.event(who, 'void', id, { reason: str(reason, 200) });
@@ -1770,7 +1838,7 @@ export class AccountingService {
   // ---- 書き出し（第58.9節） ------------------------------------------------------------------------
 
   /** 持ち出しに入れる、固定資産の台帳と、付け始めてからの年度ごとの決算と申告の答え。 */
-  private async closingRecords(c: Ctx, to: string): Promise<Pick<ExportInput, 'assets' | 'answers' | 'filer' | 'returns' | 'outlooks' | 'taxAnswers' | 'deadlines' | 'loans' | 'cash'>> {
+  private async closingRecords(c: Ctx, to: string): Promise<Pick<ExportInput, 'assets' | 'answers' | 'filer' | 'returns' | 'outlooks' | 'taxAnswers' | 'deadlines' | 'loans' | 'cash' | 'more'>> {
     const years: string[] = [];
     for (let y = bkFiscalYear(c.start, c.fiscalStartMonth).to; y <= bkFiscalYear(to, c.fiscalStartMonth).to; y = bkShiftMonth(y, 12)) years.push(y);
     const list = await Promise.all(years.map(async (y) => ({ to: y, answers: await this.deps.store.getClosing(c.tenantId, y) })));
@@ -1778,7 +1846,8 @@ export class AccountingService {
     const outlooks = (await Promise.all(years.map(async (y) => ({ to: y, answers: (await this.deps.store.getOutlook(c.tenantId, y))?.answers })))).flatMap((x) => (x.answers && Object.keys(x.answers).length > 0 ? [{ to: x.to, answers: x.answers }] : []));
     const loans = await Promise.all((await this.deps.store.listLoans(c.tenantId)).map(async (l) => ({ loan: l, file: await this.deps.files.get(c.tenantId, accountingLoanKey(l.id)) })));
     const cash = Object.fromEntries(await this.deps.store.listCash(c.tenantId));
-    return { outlooks, loans, cash, deadlines: (await this.deps.store.listDeadlines(c.tenantId)).map(({ key, data }) => ({ key, ...data })), taxAnswers: (await this.deps.store.listTax(c.tenantId, 100_000)).reverse().map(({ work: _work, ...r }) => r), filer: await this.deps.store.getFiler(c.tenantId), returns: { consumption: await returns('consumption'), corporate: await returns('corporate') }, assets: await this.deps.store.listAssets(c.tenantId), answers: list.flatMap((x) => (x.answers ? [{ to: x.to, answers: x.answers }] : [])) };
+    const [repeats, names, openingParts] = await Promise.all([this.deps.store.listRepeats(c.tenantId), this.deps.store.listPartyNames(c.tenantId), this.deps.store.listOpeningParts(c.tenantId)]);
+    return { outlooks, loans, cash, more: { repeats, names, openingParts }, deadlines: (await this.deps.store.listDeadlines(c.tenantId)).map(({ key, data }) => ({ key, ...data })), taxAnswers: (await this.deps.store.listTax(c.tenantId, 100_000)).reverse().map(({ work: _work, ...r }) => r), filer: await this.deps.store.getFiler(c.tenantId), returns: { consumption: await returns('consumption'), corporate: await returns('corporate') }, assets: await this.deps.store.listAssets(c.tenantId), answers: list.flatMap((x) => (x.answers ? [{ to: x.to, answers: x.answers }] : [])) };
   }
 
   /** 帳簿を書き出す（経理の担当だけ）。M2Office はどこにも送らない。 */
@@ -1809,6 +1878,7 @@ export class AccountingService {
     const job: ExportInput = {
       format, from: first, to, closed: to < c.open, company: c.companyName, books: await this.books(c, to), entries, banks: c.banks, bankRows: zip ? await store.listBankRows(who.tenantId, { from: `${first}-01`, to: bkMonthEnd(to) }) : [],
       results: monthResults(await this.books(c, to), monthsBetween(first, to), new Set(c.periods.map((p) => p.month)), this.cashAccounts(c)), statements: await this.statementsOf(c, first, to), vouchers,
+      ...(['yayoi', 'moneyforward', 'xlsx', 'zip', 'archive'].includes(format) ? { parties: await this.parties.forExport(c, first, to) } : {}),
       fileOf: (v) => files.get(who.tenantId, accountingVoucherKey(v.id)), questions, taxQuestions: (await store.getAdvice(who.tenantId, to))?.taxQuestions ?? [],
       events: archive ? (await store.listEvents(who.tenantId)).map((e) => ({ ...e, by: e.actorId === 'system' ? 'M2Office' : users.get(e.actorId) ?? e.actorId })) : [], periods: c.periods, rules: archive ? await store.listRules(who.tenantId) : [], now: this.now(),
       ...(archive ? await this.closingRecords(c, to) : {}),
@@ -1890,6 +1960,13 @@ export class AccountingService {
     const short = jst.getUTCHours() >= 9 ? await this.cash.notice(c).catch((err: unknown) => { this.log.warn('お金の予定を作れませんでした', { tenantId, err }); return null; }) : null;
     if (short) {
       await this.notify(tenantId, [...(await this.officers(tenantId)).map((u) => u.id), ...c.settings.viewerUserIds], short.title, short.body);
+      notified = true;
+    }
+    // 遅れている入金（第58.31.9節）と、見つけた毎月の仕訳（第58.31.8節）。相手の名前と額が出るので、経理の担当だけに知らせる
+    for (const [what, find] of jst.getUTCHours() >= 9 ? [['遅れている入金', () => this.parties.lateNotice(c)], ['毎月の仕訳', () => this.parties.findNew(c)]] as const : []) {
+      const n = await find().catch((err: unknown) => { this.log.warn(`${what}を確かめられませんでした`, { tenantId, err }); return null; });
+      if (!n) continue;
+      await this.notify(tenantId, (await this.officers(tenantId)).map((u) => u.id), n.title, n.body);
       notified = true;
     }
     const month = c.periods.at(-1)?.month;

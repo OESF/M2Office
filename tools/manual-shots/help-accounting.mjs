@@ -8,7 +8,7 @@
  *   SHOTS_URL で画面のアドレスを変えられる（既定 http://a.localhost:3104。`WEB_HTTPS=false WEB_PORT=3104 npm run dev -w packages/web`）
  */
 
-import { sampleCompany } from './accounting-sample.mjs';
+import { lateCompany, sampleCompany } from './accounting-sample.mjs';
 import { ACCOUNT_KIN, ADVICE, LATER_PARTS, ONLY_ANSWER, REPAIR, SLIP, ask, keep, openStep, part, pickList, type, wait } from './accounting-steps.mjs';
 import { GUTTER, marks, takeHelpShots } from './help.mjs';
 import { mount } from './shots.mjs';
@@ -47,6 +47,11 @@ await scene(company('december', ['中小企業の経営者の相談相手です'
   ['acc-cash', office('advice'), bare, wait(1500), "document.querySelectorAll('.exp-review > :not(.bk-cash)').forEach((x) => x.remove())", marks([[1, '.bk-cash-lead'], [2, '.bk-cash-plot'], [3, 'input[aria-label=\"お金の予定のもしも\"]'], [4, 'summary', '月ごとの中身'], [5, 'summary', '借入']])],
   ['acc-tax', office('advice'), bare, ...ask('店のエアコンを 45 万円で直した。経費になる？'), "click('元に戻す修理')", wait(200), "click('答える', '.bk-tax button')", wait(1200), "click('根拠')", ONLY_ANSWER, marks([[1, '.bk-tax strong, .bk-tax h3, .bk-tax p', '全額を'], [2, '.bk-tax table'], [3, 'button', '伝票にする'], [4, 'summary', '根拠']])],
   ['acc-export', office('export'), bare, marks([[1, 'label', '形'], [2, 'label', '月（から）'], [3, 'button', '書き出す']])],
+]);
+await scene(async () => { const c = await lateCompany(); return { answer: c.answer(), now: c.clock.now }; }, [
+  ['acc-repeat', office('slip'), bare, wait(800), "click('毎月の仕訳を足す')", wait(300), "document.querySelectorAll('[data-shot] section, [data-shot] form').forEach((x) => { if (!x.closest('#bk-repeats')) x.style.display = 'none'; })", marks([[1, '#bk-repeats label', '借方'], [2, '#bk-repeats label', '毎月の額', 'top'], [3, '#bk-repeats form button', '足す', 'left'], [4, '#bk-repeats li button', 'やめる', 'top']])],
+  ['acc-parts', office('books'), bare, wait(500), "{ const el = document.querySelector('input[type=\"month\"]'); Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value').set.call(el, '2026-11'); el.dispatchEvent(new Event('input', { bubbles: true })); }", wait(500), "click('内訳')", wait(900), marks([[1, 'button', '預金', 'top'], [2, 'select', '', 'top'], [3, 'tbody button'], [4, 'th', '合計', 'left']])],
+  ['acc-late', office('advice'), bare, wait(1800), "document.querySelectorAll('.exp-review > *').forEach((x) => { if (!/^遅れている入金/.test(x.textContent)) x.remove(); })", "click('請求書 2 件')", marks([[1, '.bk-cash .exp-bar .muted'], [2, '.bk-cash-lead'], [3, '.bk-cash .exp-warn', '遅れています', 'after'], [4, 'summary', '請求書 2 件'], [5, 'button', 'メールを書く', 'top']])],
 ]);
 await scene(company('april'), [
   ['acc-closing', office('closing'), bare, marks([[1, 'button', '台帳に入れる', 'top'], [2, 'button', '仕訳を入れる'], [3, 'button', '該当なし', 'after'], [4, '.bk-step', '棚卸'], [5, 'button', '決算の書類', 'left']])],

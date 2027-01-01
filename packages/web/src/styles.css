@@ -4360,6 +4360,7 @@ button.rcs-col { cursor: pointer; }
 .bk-premises li > span { min-width: 0; }
 .bk-premises li > .btn { flex: none; }
 .bk-source { margin-top: calc(10px * var(--space-scale)); }
+.bk-merge { display: flex; flex-direction: column; gap: 6px; padding: 6px 0; white-space: normal; }
 .bk-past { margin-top: calc(8px * var(--space-scale)); }
 .bk-past > summary { cursor: pointer; }
 .bk-memo, .bk .exp-bar input.grow { flex: 1 1 16em; min-width: 0; }

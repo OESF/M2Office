@@ -124,6 +124,12 @@ function spreadOver(amount: number, n: number): number[] {
   return Array.from({ length: n }, (_, i) => { const upTo = Math.round((amount * (i + 1)) / n); const x = upTo - used; used = upTo; return x; });
 }
 
+/** 明細の入っている最後の日。口座がいくつもあれば、いちばん古いほう（しばらく動きの無い口座は見ない）。明細が無ければ `null`。 */
+export function statementAsOf(banks: { last: string | null }[], today: string): string | null {
+  const lasts = banks.flatMap((b) => (b.last && b.last >= addDays(today, -90) ? [b.last] : []));
+  return lasts.length > 0 ? lasts.reduce((a, b) => (a < b ? a : b)) : null;
+}
+
 /** お金の予定を計算する。 */
 export function planCash(i: CashInput): CashPlan {
   const { books, shape, entries, today } = i;
@@ -151,9 +157,8 @@ export function planCash(i: CashInput): CashPlan {
   const balance = raw(i.cashIds);
   const banks = i.banks.filter((b) => b.kind === 'bank');
   const stale = banks.filter((b) => !b.last || b.last < addDays(today, -7)).map((b) => ({ name: b.name, last: b.last }));
-  // 明細の入っている最後の日。ここより後に動いたはずのお金は、まだ帳簿に無い（しばらく動きの無い口座は見ない）
-  const recentLasts = banks.flatMap((b) => (b.last && b.last >= addDays(today, -90) ? [b.last] : []));
-  const asOf = recentLasts.length > 0 ? recentLasts.reduce((a, b) => (a < b ? a : b)) : addDays(today, -1);
+  // 明細の入っている最後の日。ここより後に動いたはずのお金は、まだ帳簿に無い
+  const asOf = statementAsOf(banks, today) ?? addDays(today, -1);
 
   // ---- 1. もう帳簿にある残り ----
   const invoiceOf = new Map(i.invoices.map((d) => [`invoice:${d.id}`, d]));

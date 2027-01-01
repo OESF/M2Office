@@ -37,7 +37,7 @@ export function EntryItem({ entry, accounts, onChanged, actions, onTax }: { entr
   const names = new Map(accounts.map((a) => [a.id, a.name]));
   const side = (s: BkLine['side']) => [...new Set(entry.lines.filter((l) => l.side === s).map((l) => names.get(l.accountId) ?? ''))].join('・');
   return (
-    <li className={`exp-item${!entry.reviewedAt && (entry.decided === 'ai' || entry.decided === 'unknown') ? ' is-flagged' : ''}`}>
+    <li className={`exp-item${!entry.reviewedAt && (entry.decided === 'ai' || entry.decided === 'near' || entry.decided === 'unknown') ? ' is-flagged' : ''}`}>
       <div className="exp-pickrow">
         <button className="exp-row" aria-expanded={open} onClick={() => setOpen(!open)}>
           <span className="exp-day">{shortDay(entry.date)}</span>
@@ -76,7 +76,7 @@ export function EntryDetail({ id, accounts, onChanged }: { id: string; accounts:
   const pick = (accountId: string) => setV({ ...v, accountId, tax: accounts.find((a) => a.id === accountId)?.tax ?? 'none' });
   const picked = d.open.filter((o) => refs.includes(o.ref)).reduce((n, o) => n + o.amount, 0);
   const gap = picked - (rows[0]?.amount ?? 0);
-  const manual = ['manual', 'voucher', 'closing'].includes(entry.source);
+  const manual = ['manual', 'voucher', 'closing', 'repeat'].includes(entry.source);
   // 分からない入金は、請求書につなぐのがいちばん多い。先に開いて出す
   const unsure = entry.decided === 'unknown';
   const link = d.editable && d.open.length > 0 && (

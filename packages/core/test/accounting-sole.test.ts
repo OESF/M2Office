@@ -160,7 +160,8 @@ test('報酬から源泉所得税を引かれた入金は、請求額に当て�
   assert.equal(withheldGap(110_000, 100_000), null, '源泉の額でない差は当てない');
   const open: OpenItem[] = [{ ref: 'invoice:a', accountId: 'receivable', amount: 110_000, party: '株式会社見本出版', date: '2026-12-10' }];
   const row = { amount: 110_000 - 10_210, description: 'カ）ミホンシユツパン 株式会社見本出版' };
-  assert.equal(matchBank(row, open).kind, 'none', '法人の帳簿では当てない');
+  const corp = matchBank(row, open);
+  assert.ok(corp.kind === 'matched' && corp.part && corp.withheld === undefined, '法人の帳簿では源泉と見ず、一部の入金として残りを追う');
   const m = matchBank(row, open, { withholding: true });
   assert.equal(m.kind, 'matched');
   if (m.kind !== 'matched') return;

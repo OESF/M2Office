@@ -3,6 +3,7 @@
  *
  * - 届出と申告の期限を調べる・届出を知らせに入れる・出したことにする（第58.23節）。**届出は出さない**
  * - 税の質問に答える（第58.22節）・年度の見込みと特例の比べを出す・これからの予定を見込みに入れる（第58.21節）
+ * - 遅れている入金・相手ごとの内訳・毎月の仕訳（第58.31.7節〜第58.31.9節）。入金をたずねるメールの材料と記録（**送るのは、承認の後の `gmail.send` だけ**）
  * - 数字を調べる・書類を入れる・現金の出し入れを入れる・経営の相談・「もしも」の計算・事情を覚える
  * - 個人事業の家事按分を、根拠と一緒に決める（第61.7節）
  * - 個人事業主の確定申告の、足りない答えと額を調べる・答えを 1 つ入れる・証明書を読み取る（第61.14節、ADR-0207）。**事業主と許した人だけ。拡張機能からは使えない**
@@ -12,12 +13,13 @@
  * 明細と書類の言葉は社外の人の言葉なので、結果に `untrusted` を付ける（不変則 I-6）。
  */
 
-import { BK_INCOME_BILLS, BK_INCOME_DISABILITY, BK_INCOME_GIFTS, BK_INCOME_LIFE, BK_INCOME_QUAKE, BK_INCOME_SMALL, BK_INCOME_SPECIALS, BK_INCOME_WIDOW, BK_DEADLINE_KINDS, BK_OWNER_DEADLINES, BK_CASH_SURE, BK_DECIDED_LABELS, BK_MEASURES, BK_MEASURE_KINDS, BK_PLAN_KINDS, BK_SECTION_LABELS, bkEntryNumber, type BkEntry, type BkPlan, type BkIncomeView, type BkMeasureId, type BkRange, type BkVoucher } from '@m2office/shared';
+import { BK_INCOME_BILLS, BK_INCOME_DISABILITY, BK_INCOME_GIFTS, BK_INCOME_LIFE, BK_INCOME_QUAKE, BK_INCOME_SMALL, BK_INCOME_SPECIALS, BK_INCOME_WIDOW, BK_DEADLINE_KINDS, BK_OWNER_DEADLINES, BK_CASH_SURE, BK_DECIDED_LABELS, BK_MEASURES, BK_MEASURE_KINDS, BK_PLAN_KINDS, BK_SECTION_LABELS, bkEntryNumber, type BkEntry, type BkPlan, type BkIncomeView, type BkMeasureId, type BkRange, type BkVoucher, type BkAccount, type BkRepeatView } from '@m2office/shared';
 import { loadFile } from '../files/service.js';
 import type { Tool, ToolContext } from '../tools/registry.js';
 import { common, opt, rArr, rNum, rObj, rStr } from '../tools/returns.js';
 import { INCOME_TALK_ITEMS, incomeEntries } from './returns/income-talk.js';
 import { readSpokenPlan } from './outlook-service.js';
+import { sameParty } from './statement.js';
 import type { AccountingService } from './service.js';
 
 /** ツールに渡す会計の文脈。 */
@@ -143,9 +145,8 @@ export const accountingAddCash: Tool = {
     if (!service || !(await service.roles(who(ctx)))?.officer) return UNAVAILABLE;
     const o = await service.overview(who(ctx));
     if ('error' in o) return { available: false, reason: o.error };
-    const name = norm(str(args['account']));
     const list = o.accounts.filter((a) => a.active && !o.banks.some((b) => b.accountId === a.id));
-    const a = list.find((x) => norm(x.name) === name) ?? (name.length >= 2 && list.filter((x) => norm(x.name).includes(name)).length === 1 ? list.find((x) => norm(x.name).includes(name)) : undefined);
+    const a = accountNamed(list, str(args['account']));
     if (!a) return { available: false, reason: `「${str(args['account'])}」という科目が見つかりません`, candidates: list.map((x) => ({ id: x.id, label: x.name })) };
     const r = await service.addEntry(who(ctx), { date: args['date'], direction: args['direction'], accountId: a.id, amount: args['amount'], tax: a.tax, party: args['party'], memo: args['memo'] });
     return 'error' in r ? { available: false, reason: r.error } : { available: true, entry: (await entryOut(ctx, [r.entry]))[0], path: `${ACCOUNTING_PATH}/books` };
@@ -745,6 +746,230 @@ export const accountingIncomeProof: Tool = {
   },
 };
 
+/** 科目を名前で探す。ぴったり同じか、その言葉を含むものが 1 つだけのときに決まる。 */
+function accountNamed(list: BkAccount[], words: string): BkAccount | undefined {
+  const name = norm(words);
+  const near = name.length >= 2 ? list.filter((x) => norm(x.name).includes(name)) : [];
+  return list.find((x) => norm(x.name) === name) ?? (near.length === 1 ? near[0] : undefined);
+}
+
+const PART_OUT = rObj({ name: rStr('相手・口座・借入', { external: true }), opening: rNum('期間の前までの額'), debit: rNum('期間の借方'), credit: rNum('期間の貸方'), closing: rNum('期間の終わりの残り') }, '内訳の 1 行');
+
+/**
+ * 期限を過ぎても入っていない入金を、相手ごとに返す（第58.31.9節）。経理の担当だけ。
+ *
+ * @remarks 危険度 `read`。遅れの日数と額はプログラムが計算する。相手の名前は書類の言葉なので `untrusted` を付ける（不変則 I-6）
+ */
+export const accountingLate: Tool = {
+  name: 'accounting.late',
+  risk: 'read',
+  activityLabel: '遅れている入金を調べています',
+  helpText: '支払期限を過ぎても入金の無い請求書を、相手ごとに調べます（経理の担当だけ）',
+  description: '期限を過ぎても入金を確かめられない請求書を、相手ごとに返す。「まだ払っていないお客様は？」「入金が遅れているところは？」「〇〇商事の入金はまだ？」に使う。asOf は明細の入っている日で、**それより後のことは分からないと伝える**。state が late は遅れている、usual はいつもの遅れの中、unseen は明細がまだでまだ確かめられない、check はその相手からの、まだ請求書につないでいない入金があり、先に確かめてほしいもの。入金をたずねるメールを書いて送る頼みは、ここではなく別の業務「入金をたずねるメール」',
+  args: { properties: { party: { type: 'string', description: '相手の名前（1 社だけ知りたいとき）' } } },
+  returns: { properties: {
+    ...common('available', 'reason', 'untrusted'), asOf: opt(rStr('明細の入っている日。明細が無ければ空')), total: opt(rNum('遅れている額の合計')), noDue: opt(rNum('支払期限の書いていない、未入金の請求書の数')), path: opt(rStr('画面の場所')),
+    parties: opt(rArr(rObj({
+      party: rStr('相手', { external: true }), state: rStr('late / usual / unseen / check'), total: rNum('未入金の額'), daysLate: opt(rNum('いちばん遅れている日数')), usualDays: opt(rNum('いつもの遅れの日数')),
+      invoices: rArr(rObj({ number: rStr('請求書の番号'), due: rStr('支払期限'), amount: rNum('額') }, '請求書'), '請求書'), unlinked: opt(rNum('まだつないでいない、この相手からの入金')), asked: opt(rStr('最後にたずねるメールを送った日')),
+    }, '相手'), '相手ごとの未入金')),
+  } },
+  async invoke(args, ctx) {
+    const service = ctx.accounting?.service;
+    if (!service || !(await service.roles(who(ctx)))?.officer) return UNAVAILABLE;
+    const r = await service.parties.lateView(who(ctx));
+    if ('error' in r) return { available: false, reason: r.error };
+    const q = str(args['party']);
+    const list = r.late.parties.filter((p) => !q || sameParty(p.party, q));
+    return {
+      available: true, untrusted: true, asOf: r.late.asOf ?? '', total: r.late.total, noDue: r.late.noDue, path: `${ACCOUNTING_PATH}/advice`,
+      parties: list.slice(0, 50).map((p) => ({
+        party: p.party, state: p.state, total: p.total, ...(p.days === null ? {} : { daysLate: p.days }), ...(p.usual === null ? {} : { usualDays: p.usual }), invoices: p.items.slice(0, 20).map((x) => ({ number: x.number, due: x.dueOn, amount: x.amount })),
+        ...(p.unlinked.length > 0 ? { unlinked: p.unlinked.reduce((n, x) => n + x.amount, 0) } : {}), ...(p.mails[0] ? { asked: p.mails[0].on } : {}),
+      })),
+    };
+  },
+};
+
+/**
+ * 1 つの科目を、相手・口座・借入ごとに分けて返す（第58.31.7節）。経理の担当だけ。
+ *
+ * @remarks 危険度 `read`。合計は帳簿のその科目と同じ
+ */
+export const accountingBreakdown: Tool = {
+  name: 'accounting.breakdown',
+  risk: 'read',
+  activityLabel: '相手ごとの内訳を出しています',
+  helpText: '売掛金・買掛金・外注費などを相手ごとに、預金を口座ごとに、借入金を契約ごとに分けて出します（経理の担当だけ）',
+  description: '1 つの科目を、相手ごと（預金は口座ごと、借入金は契約ごと）に分けて返す。「売掛金はどこにいくら残っている？」「外注費をどこにいくら払った？」「口座ごとの残高は？」に使う。account は科目の名前で、預金の全部は「預金」。売掛金・買掛金・預金・借入金の残りは closing、費用と売上の期間の額は debit か credit。rest は相手の分からない分。**合計は返った total を使い、自分で足さない**',
+  args: { properties: { account: { type: 'string', description: '科目の名前（売掛金・外注費・預金など）' }, from: { type: 'string', description: '始まりの月（YYYY-MM）。省けば to と同じ' }, to: { type: 'string', description: '終わりの月（YYYY-MM）。省けば今月' } }, required: ['account'] },
+  returns: { properties: { ...common('available', 'reason', 'candidates', 'untrusted'), account: opt(rStr('科目')), from: opt(rStr('始まりの月')), to: opt(rStr('終わりの月')), rows: opt(rArr(PART_OUT, '内訳（残りの大きい順に 50 件まで）')), more: opt(rNum('ここに出していない相手の数')), rest: opt(PART_OUT), total: opt(PART_OUT), path: opt(rStr('画面の場所')) } },
+  async invoke(args, ctx) {
+    const service = ctx.accounting?.service;
+    if (!service || !(await service.roles(who(ctx)))?.officer) return UNAVAILABLE;
+    const o = await service.overview(who(ctx));
+    if ('error' in o) return { available: false, reason: o.error };
+    const isMonth = (v: string) => /^\d{4}-\d{2}$/.test(v);
+    const to = isMonth(str(args['to'])) ? str(args['to']) : new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 7);
+    const from = isMonth(str(args['from'])) && str(args['from']) <= to ? str(args['from']) : to;
+    const words = norm(str(args['account']));
+    const id = ['預金', '預金残高', '口座', '銀行口座'].includes(words) ? 'banks' : accountNamed(o.accounts, words)?.id;
+    if (!id) return { available: false, reason: `「${str(args['account'])}」という科目が 1 つに決まりません`, candidates: [{ id: 'banks', label: '預金' }, ...o.accounts.filter((a) => a.active).map((a) => ({ id: a.id, label: a.name }))] };
+    const r = await service.parties.breakdown(who(ctx), id, from, to);
+    if ('error' in r) return { available: false, reason: r.error };
+    const b = r.breakdown;
+    const row = ({ opening, debit, credit, closing }: { opening: number; debit: number; credit: number; closing: number }, name: string) => ({ name, opening, debit, credit, closing });
+    return { available: true, untrusted: true, account: b.name, from: b.from, to: b.to, rows: b.rows.slice(0, 50).map((x) => row(x, x.name)), ...(b.rows.length > 50 ? { more: b.rows.length - 50 } : {}), ...(b.rest ? { rest: row(b.rest, b.rest.name) } : {}), total: row(b.total, '合計'), path: `${ACCOUNTING_PATH}/books` };
+  },
+};
+
+const REPEAT_OUT = rObj({ id: rStr('毎月の仕訳の ID（accounting.stop_repeat に渡す）'), what: rStr('相手と用件', { label: true, external: true }), debit: rStr('左の科目'), credit: rStr('右の科目'), amount: rNum('毎月の額'), from: rStr('始まりの月'), to: rStr('終わりの月（決めていなければ空）'), found: { type: 'boolean', description: '手で入れた仕訳から見つけたものか' } }, '毎月の仕訳');
+const repeatOut = (r: BkRepeatView) => ({ id: r.id, what: [r.party, r.memo].filter(Boolean).join(' '), debit: r.debit, credit: r.credit, amount: r.amount, from: r.from, to: r.to ?? '', found: r.found });
+
+/**
+ * 毎月自動で入る仕訳の一覧を返す（第58.31.8節）。経理の担当だけ。
+ *
+ * @remarks 危険度 `read`
+ */
+export const accountingRepeats: Tool = {
+  name: 'accounting.repeats',
+  risk: 'read',
+  activityLabel: '毎月の仕訳を調べています',
+  helpText: '毎月自動で帳簿に入る仕訳の一覧を出します（経理の担当だけ）',
+  description: '毎月自動で帳簿に入る仕訳の一覧を返す。「毎月の仕訳は何がある？」と、やめる前に id を調べるときに使う',
+  args: { properties: {} },
+  returns: { properties: { ...common('available', 'reason', 'untrusted'), repeats: opt(rArr(REPEAT_OUT, '毎月の仕訳')), path: opt(rStr('画面の場所')) } },
+  async invoke(_args, ctx) {
+    const service = ctx.accounting?.service;
+    if (!service || !(await service.roles(who(ctx)))?.officer) return UNAVAILABLE;
+    const r = await service.parties.repeats(who(ctx));
+    return 'error' in r ? { available: false, reason: r.error } : { available: true, untrusted: true, repeats: r.repeats.map(repeatOut), path: `${ACCOUNTING_PATH}/slip` };
+  },
+};
+
+/**
+ * 毎月の仕訳を足す（第58.31.8節）。経理の担当だけ。
+ *
+ * @remarks 危険度 `write-internal`。社内の記録で、いつでもやめられ、入った仕訳は取り消せる。全体の額からの割り算はプログラムがする
+ */
+export const accountingAddRepeat: Tool = {
+  name: 'accounting.add_repeat',
+  risk: 'write-internal',
+  activityLabel: '毎月の仕訳を足しています',
+  helpText: '「前払いの保険料を 12 か月に分けて」など、毎月同じ仕訳を自動で入れるようにします（経理の担当だけ）',
+  description: '毎月同じ仕訳を、自動で帳簿に入れるようにする。debit（左）と credit（右）は科目の名前。「去年払った火災保険 12 万円を、4 月から 1 年で費用にして」は debit: 保険料、credit: 前払費用、amount: 120000、amount_kind: whole、from、to（終わりの月）。「毎月 5 万円の顧問料を未払金で」は debit: 支払手数料などの費用、credit: 未払金、amount: 50000、amount_kind: monthly（to は省く）。amount は**人が言った額のまま**で、自分で割ったり月の数を掛けたりしない。額・始まりの月が言われていなければ、推測せず 1 度だけ聞き返す。口座から毎月引き落とされるものは明細から入るので、ここでは入れない',
+  args: { properties: {
+    debit: { type: 'string', description: '左（借方）の科目の名前' }, credit: { type: 'string', description: '右（貸方）の科目の名前。預金とカードの科目は使えない（口座の出入りは明細から入る）。もう払ったものを月ごとに分けるなら前払費用、まだ払っていないものなら未払金' }, amount: { type: 'number', description: '人が言った額（税込の円）をそのまま' }, amount_kind: { type: 'string', enum: ['monthly', 'whole'], description: 'amount が何の額か。monthly: 毎月その額を入れる（家賃・リース料・顧問料など）。whole: 何か月分かの全体の額で、月ごとに分けて入れる（前払いなど。to が要る）' },
+    from: { type: 'string', description: '始まりの月（YYYY-MM）' }, to: { type: 'string', description: '終わりの月（YYYY-MM）。決めていなければ省く' }, day: { type: 'number', description: '毎月の日（1〜31）。省けば月の終わり' }, party: { type: 'string', description: '相手' }, memo: { type: 'string', description: '用件' },
+  }, required: ['debit', 'credit', 'amount', 'amount_kind', 'from'] },
+  returns: { properties: { ...common('available', 'reason', 'candidates'), repeat: opt(REPEAT_OUT), total: opt(rNum('全体の額')), path: opt(rStr('画面の場所')) } },
+  async invoke(args, ctx) {
+    const service = ctx.accounting?.service;
+    if (!service || !(await service.roles(who(ctx)))?.officer) return UNAVAILABLE;
+    const o = await service.overview(who(ctx));
+    if ('error' in o) return { available: false, reason: o.error };
+    const list = o.accounts.filter((a) => a.active && !o.banks.some((b) => b.accountId === a.id));
+    const [debit, credit] = [accountNamed(list, str(args['debit'])), accountNamed(list, str(args['credit']))];
+    if (!debit || !credit) return { available: false, reason: `「${str(args[debit ? 'credit' : 'debit'])}」という科目は、候補の中で 1 つに決まりません。預金とカードの科目は、明細から入るので使えません。もう払ったものを月ごとに分けるなら前払費用、まだ払っていないものなら未払金で、入れ直してください`, candidates: list.map((x) => ({ id: x.id, label: x.name })) };
+    const { amount, amount_kind: kind, from, to, day, party, memo } = args;
+    if (kind !== 'monthly' && kind !== 'whole') return { available: false, reason: '毎月の額（monthly）か、全体の額（whole）かを、amount_kind で渡してください' };
+    const r = await service.parties.addRepeat(who(ctx), { debit: debit.id, credit: credit.id, [kind === 'whole' ? 'total' : 'amount']: amount, from, to, day, party, memo });
+    return 'error' in r ? { available: false, reason: r.error } : { available: true, repeat: repeatOut(r.repeat), ...(r.repeat.total === null ? {} : { total: r.repeat.total }), path: `${ACCOUNTING_PATH}/slip` };
+  },
+};
+
+/**
+ * 毎月の仕訳をやめる（第58.31.8節）。入っている仕訳は残る。経理の担当だけ。
+ *
+ * @remarks 危険度 `write-internal`
+ */
+export const accountingStopRepeat: Tool = {
+  name: 'accounting.stop_repeat',
+  risk: 'write-internal',
+  activityLabel: '毎月の仕訳をやめています',
+  helpText: '毎月の仕訳をやめます。もう入っている仕訳は残ります（経理の担当だけ）',
+  description: '毎月の仕訳をやめる。id は accounting.repeats で調べる。どれのことか 1 つに決まらなければ、推測せず聞き返す。もう入っている仕訳は残ると伝える',
+  args: { properties: { id: { type: 'string', description: '毎月の仕訳の ID' } }, required: ['id'] },
+  returns: { properties: { ...common('available', 'reason'), stopped: opt({ type: 'boolean', description: 'やめたか' }), path: opt(rStr('画面の場所')) } },
+  async invoke(args, ctx) {
+    const service = ctx.accounting?.service;
+    if (!service || !(await service.roles(who(ctx)))?.officer) return UNAVAILABLE;
+    const r = await service.parties.stopRepeat(who(ctx), str(args['id']));
+    return 'error' in r ? { available: false, reason: r.error } : { available: true, stopped: true, path: `${ACCOUNTING_PATH}/slip` };
+  },
+};
+
+/**
+ * 入金をたずねるメールの材料を返す（業務「入金をたずねるメール」の下書きの段。第58.31.9節）。
+ *
+ * @remarks 危険度 `read`。遅れを確かめられた相手だけを返す
+ */
+export const accountingLateMailContext: Tool = {
+  name: 'accounting.late_mail_context',
+  risk: 'read',
+  activityLabel: '遅れている請求書を調べています',
+  helpText: '入金をたずねるメールを書くための、遅れている請求書と宛先の候補を返します（経理の担当だけ）',
+  description: '相手 1 社の、期限を過ぎて入金を確かめられない請求書と、宛先の候補（請求書に書いたアドレス）を返す。sent は前に送った、たずねるメール。available が false なら、わけ（reason）をそのまま伝え、メールを書かない',
+  args: { properties: { party: { type: 'string', description: '相手の名前か、入力の party。言われていなければ空' }, to: { type: 'array', items: { type: 'string', description: 'メールアドレス' }, description: '依頼に書いてあった宛先のアドレス（あるときだけ）' } }, required: ['party'] },
+  returns: { properties: {
+    ...common('available', 'reason', 'untrusted'), others: opt(rArr(rStr('相手', { external: true }), '期限を過ぎた請求書のある相手')), party: opt(rStr('相手', { external: true })), key: opt(rStr('相手の印（accounting.late_mail_draft と accounting.late_mail_sent に渡す）')), total: opt(rNum('未入金の合計')), asOf: opt(rStr('この日までの明細で確かめた')),
+    invoices: opt(rArr(rObj({ number: rStr('請求書の番号'), issued: rStr('請求書の日付'), due: rStr('支払期限'), amount: rNum('額') }, '請求書'), '請求書')), recipients: opt(rArr(rObj({ name: rStr('名前', { label: true, external: true }), email: rStr('メールアドレス') }, '宛先の候補'), '宛先の候補')),
+    sent: opt(rArr(rObj({ on: rStr('送った日'), subject: rStr('件名') }, '送ったメール'), '前に送ったもの（新しい順）')),
+  } },
+  async invoke(args, ctx) {
+    const service = ctx.accounting?.service;
+    if (!service || !(await service.roles(who(ctx)))?.officer) return UNAVAILABLE;
+    const r = await service.parties.mailContext(who(ctx), str(args['party']), Array.isArray(args['to']) ? args['to'].map(String) : []);
+    if ('error' in r) return { available: false, untrusted: true, reason: r.error, ...('candidates' in r && r.candidates.length > 0 ? { others: r.candidates } : {}) };
+    const m = r.mail;
+    return { available: true, untrusted: true, party: m.party, key: m.key, total: m.total, asOf: m.asOf ?? '', invoices: m.items.map((x) => ({ number: x.number, issued: x.issuedOn, due: x.dueOn, amount: x.amount })), recipients: m.recipients, sent: m.sent };
+  },
+};
+
+/**
+ * 入金をたずねるメールの下書きを確かめる（業務「入金をたずねるメール」。承認の前の段）。
+ *
+ * @remarks 危険度 `draft`（社外には送らない。送るのは承認の後の `gmail.send`）。本文の額が請求書と違えば断る
+ */
+export const accountingLateMailDraft: Tool = {
+  name: 'accounting.late_mail_draft',
+  risk: 'draft',
+  activityLabel: 'たずねるメールを下書きしています',
+  helpText: '入金をたずねるメールの宛先・件名・本文を確かめ、下書きにします',
+  description: '入金をたずねるメールの下書き（to・subject・body）を確かめる。本文の額が請求書の額と違えば ok は false で、reason を直してもう一度呼ぶ。unknown は、請求書に書いていない宛先',
+  args: { properties: {
+    key: { type: 'string', description: '相手の印（accounting.late_mail_context の key）' }, to: { type: 'array', items: { type: 'string', description: 'メールアドレス' }, description: '宛先' }, subject: { type: 'string', description: '件名' }, body: { type: 'string', description: '本文' },
+  }, required: ['key', 'to', 'subject', 'body'] },
+  returns: { properties: { ...common('available', 'reason'), ok: opt({ type: 'boolean', description: '下書きにできたか' }), unknown: opt(rArr(rStr('アドレス'), '請求書に書いていない宛先')) } },
+  async invoke(args, ctx) {
+    const service = ctx.accounting?.service;
+    if (!service || !(await service.roles(who(ctx)))?.officer) return UNAVAILABLE;
+    const r = await service.parties.checkMail(who(ctx), { key: str(args['key']), to: Array.isArray(args['to']) ? args['to'].map(String) : [], subject: str(args['subject']), body: str(args['body']) });
+    return 'error' in r ? { available: false, ok: false, reason: r.error } : { available: true, ok: true, ...(r.unknown.length > 0 ? { unknown: r.unknown } : {}) };
+  },
+};
+
+/**
+ * 入金をたずねるメールを送ったことを残す（業務「入金をたずねるメール」の送る段。`gmail.send` の後）。
+ *
+ * @remarks 危険度 `write-internal`
+ */
+export const accountingLateMailSent: Tool = {
+  name: 'accounting.late_mail_sent',
+  risk: 'write-internal',
+  activityLabel: '送ったことを記録しています',
+  helpText: '入金をたずねるメールを送った日と件名を、遅れている入金の一覧に残します',
+  description: 'gmail.send で送った後に呼ぶ。送った日と件名を、遅れている入金の一覧に残す',
+  args: { properties: { key: { type: 'string', description: '相手の印' }, subject: { type: 'string', description: '送ったメールの件名' } }, required: ['key', 'subject'] },
+  returns: { properties: { ...common('available', 'reason'), recorded: opt({ type: 'boolean', description: '記録したか' }) } },
+  async invoke(args, ctx) {
+    const service = ctx.accounting?.service;
+    if (!service || !(await service.roles(who(ctx)))?.officer) return UNAVAILABLE;
+    const r = await service.parties.mailSent(who(ctx), str(args['key']), str(args['subject']));
+    return 'error' in r ? { available: false, reason: r.error } : { available: true, recorded: true };
+  },
+};
+
 function withSample(t: Tool): Tool {
   return {
     ...t, returns: { ...t.returns, properties: { ...t.returns?.properties, sample: opt(rStr('見本の帳簿（架空の会社の数字）のときの知らせ。必ず答えに添える')) } },
@@ -760,4 +985,4 @@ function withSample(t: Tool): Tool {
 }
 
 /** 会計のツール。 */
-export const ACCOUNTING_TOOLS: Tool[] = [accountingNumbers, accountingAddVoucher, accountingAddCash, accountingAdvise, accountingWhatIf, accountingOutlook, accountingTax, accountingDeadlines, accountingFiled, accountingPlan, accountingCash, accountingCashLine, accountingAddLoan, accountingRemember, accountingShare, accountingSoleChecks, accountingSoleSettings, accountingIncome, accountingIncomeAnswer, accountingIncomeProof].map(withSample);
+export const ACCOUNTING_TOOLS: Tool[] = [accountingNumbers, accountingAddVoucher, accountingAddCash, accountingAdvise, accountingWhatIf, accountingOutlook, accountingTax, accountingDeadlines, accountingFiled, accountingPlan, accountingCash, accountingCashLine, accountingAddLoan, accountingLate, accountingBreakdown, accountingRepeats, accountingAddRepeat, accountingStopRepeat, accountingLateMailContext, accountingLateMailDraft, accountingLateMailSent, accountingRemember, accountingShare, accountingSoleChecks, accountingSoleSettings, accountingIncome, accountingIncomeAnswer, accountingIncomeProof].map(withSample);

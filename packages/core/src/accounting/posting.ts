@@ -231,13 +231,35 @@ export interface OpenItem {
   date: string;
 }
 
+/** 残りに当てた結果。 */
+export interface Matched {
+  kind: 'matched';
+  items: OpenItem[];
+  welfare: number;
+  reason: string;
+  /** 報酬から引かれた源泉所得税（個人事業だけ。第61.8節）。事業主貸にする */
+  withheld?: number;
+  /** 相手が差し引いた振込の手数料（第58.31.9節） */
+  fee?: number;
+  /** 一部の入金（`items` は 1 つ）。残りは、同じ請求書で追う */
+  part?: boolean;
+}
+
+/** 相手の名前（鍵）→ ほかの呼び方（鍵）。 */
+export type PartyReadings = ReadonlyMap<string, ReadonlySet<string>>;
+
 /** 明細の行と、残りの対応。 */
 export type BankMatch =
-  /** `withheld` は、報酬から引かれた源泉所得税（個人事業だけ。第61.8節）。事業主貸にする */
-  | { kind: 'matched'; items: OpenItem[]; welfare: number; reason: string; withheld?: number }
-  /** 額の合うものはあるが、名前が合わない・いくつもある（AI か担当が選ぶ） */
-  | { kind: 'candidates'; items: OpenItem[] }
-  | { kind: 'none' };
+  | Matched
+  /** 額の合うものはあるが、名前が合わない・いくつもある（AI が相手の読みで選ぶ） */
+  | { kind: 'candidates'; options: Matched[] }
+  /** `why` は、名前は合うのにつながなかったわけ（担当に見せる）。AI には選ばせない */
+  | { kind: 'none'; why?: string };
+
+/** 入金が請求の額より少ないとき、差し引かれた振込の手数料とみなす差の上限（円。第58.31.9節）。 */
+export const BK_FEE_AUTO = 1_000;
+/** 人が「手数料」と選んだときの上限（円）。 */
+export const BK_FEE_BY_HAND = 2_000;
 
 const SOCIAL = /(シヤカイホケン|社会保険|年金|ネンキン|コウセイロウドウ|厚生労働省)/;
 const NATIONAL_TAX = /(ゼイムシヨ|税務署|国税|コクゼイ|源泉|ゲンセン)/;
@@ -274,9 +296,12 @@ export function withheldGap(billed: number, received: number): number | null {
 /**
  * 明細の行を、M2Office の記録の残りに当てる。
  *
+ * 額と名前がどちらも合うもの・同じ相手の合計と合うもの・振込の手数料だけ足りないもの・一部の入金を、**当てはまる組み合わせが 1 つだけのとき**に当てる（第58.31.9節）。
+ *
+ * @param opt.names 相手の、ほかの呼び方（前につないだ明細の名前・顧客の台帳の読み）。カナの明細と漢字の請求書を結ぶ
  * @param opt.withholding 報酬から源泉所得税を引かれる個人事業か（第61.8節）。入金が請求額から源泉の額を引いた額でも、名前が合えば当てる
  */
-export function matchBank(row: { amount: number; description: string }, open: OpenItem[], opt: { withholding?: boolean } = {}): BankMatch {
+export function matchBank(row: { amount: number; description: string }, open: OpenItem[], opt: { withholding?: boolean; names?: PartyReadings } = {}): BankMatch {
   const n = Math.abs(row.amount);
   const key = partyKey(row.description);
   if (row.amount < 0) {
@@ -296,15 +321,111 @@ export function matchBank(row: { amount: number; description: string }, open: Op
     const salary = open.filter((o) => o.ref.startsWith('salary:') && -o.amount === n);
     if (salary.length === 1) return { kind: 'matched', items: salary, welfare: 0, reason: '給与の差引支給の合計と同じ額' };
   }
+  const known = (x: OpenItem) => nameIn(key, x.party) || [...(opt.names?.get(partyKey(x.party)) ?? [])].some((n) => nameIn(key, n));
   const same = open.filter((x) => (row.amount > 0 ? x.ref.startsWith('invoice:') && x.amount === n : (x.ref.startsWith('voucher:') || x.ref.startsWith('person:')) && -x.amount === n));
-  const named = same.filter((x) => nameIn(key, x.party));
-  if (named.length === 1) return { kind: 'matched', items: named, welfare: 0, reason: '額と相手の名前が同じ' };
+  const named = same.filter(known);
+  const one = (x: OpenItem): Matched => ({ kind: 'matched', items: [x], welfare: 0, reason: '額と相手の名前が同じ' });
+  if (named.length === 1) return one(named[0]!);
   if (opt.withholding && row.amount > 0 && same.length === 0) {
     // 報酬から源泉所得税を引かれた入金。名前が合い、差が源泉の額に合うものが 1 つだけのときに当てる（第61.8節）
-    const held = open.filter((x) => x.ref.startsWith('invoice:') && nameIn(key, x.party)).map((x) => ({ x, w: withheldGap(x.amount, n) })).filter((y) => y.w !== null);
+    const held = open.filter((x) => x.ref.startsWith('invoice:') && known(x)).map((x) => ({ x, w: withheldGap(x.amount, n) })).filter((y) => y.w !== null);
     if (held.length === 1) return { kind: 'matched', items: [held[0]!.x], welfare: 0, withheld: held[0]!.w!, reason: `請求額から源泉所得税 ${held[0]!.w!.toLocaleString('ja-JP')} 円を引いた入金` };
   }
-  return same.length > 0 ? { kind: 'candidates', items: named.length > 1 ? named : same } : { kind: 'none' };
+  if (named.length > 1) {
+    // 同じ相手の、同じ額の請求書。古いものから消し込む
+    if (new Set(named.map((x) => partyKey(x.party))).size === 1) return { ...one([...named].sort(oldest)[0]!), reason: '額と相手の名前が同じ（いちばん古いもの）' };
+    return { kind: 'candidates', options: named.map(one) };
+  }
+
+  // まとめた振込と、手数料を引かれた入金（第58.31.9節）。相手ごとに、当てはまる組み合わせが 1 つだけのものを使う
+  const groups = new Map<string, OpenItem[]>();
+  for (const x of open) {
+    if (!(row.amount > 0 ? x.ref.startsWith('invoice:') && x.amount > 0 : x.ref.startsWith('voucher:') && x.amount < 0)) continue;
+    const k = partyKey(x.party);
+    if (k) groups.set(k, [...(groups.get(k) ?? []), x]);
+  }
+  const tried = [...groups.values()].map((items) => ({ items, known: known(items[0]!), ...together(items, row.amount) }));
+  const mine = tried.filter((t) => t.known);
+  const hits = mine.flatMap((t) => (t.hit ? [t.hit] : []));
+  if (hits.length === 1 && !mine.some((t) => t.many)) return hits[0]!;
+  const what = row.amount > 0 ? '請求書' : '書類';
+  if (hits.length > 1 || mine.some((t) => t.many)) return { kind: 'none', why: `合計の合う${what}の組み合わせがいくつもあるため、つないでいません` };
+  if (row.amount > 0 && mine.length === 1) {
+    const { items } = mine[0]!;
+    const all = items.reduce((t, x) => t + x.amount, 0);
+    if (items.length === 1 && n < all) return { kind: 'matched', items, welfare: 0, part: true, reason: `${items[0]!.party}の請求書の一部の入金（残り ${(all - n).toLocaleString('ja-JP')} 円）` };
+    return { kind: 'none', why: `${items[0]!.party}の請求書の残り（${items.length} 件・合計 ${all.toLocaleString('ja-JP')} 円）と額が合わないため、つないでいません` };
+  }
+  // 名前の合う相手がいない。額の合うものを、AI が相手の読みで選ぶ
+  const options = [...same.map(one), ...(mine.length > 0 ? [] : tried.flatMap((t) => (t.hit && !t.many ? [t.hit] : [])))];
+  return options.length > 0 ? { kind: 'candidates', options } : { kind: 'none' };
+}
+
+/** 古い順。 */
+const oldest = (a: OpenItem, b: OpenItem): number => a.date.localeCompare(b.date) || a.ref.localeCompare(b.ref);
+
+/** 組み合わせを試す回数の上限。超えたら「いくつもある」とみなし、人に任せる。 */
+const TRY_LIMIT = 200_000;
+
+/** 同じ相手の残りのうち、合計が `amount` になる組み合わせ（2 つ以上）か、手数料だけ足りない組み合わせを探す。 */
+function together(items: OpenItem[], amount: number): { hit: Matched | null; many: boolean } {
+  const n = Math.abs(amount);
+  // 額が同じものは、どれを選んでも合計が変わらないので、古いものから使う（毎月同じ額の請求書）
+  const byAmount = new Map<number, OpenItem[]>();
+  for (const x of [...items].sort(oldest)) byAmount.set(Math.abs(x.amount), [...(byAmount.get(Math.abs(x.amount)) ?? []), x]);
+  const sorted = [...byAmount].sort((a, b) => b[0] - a[0]).map(([each, list]) => ({ each, list }));
+  const left = sorted.map((_, i) => sorted.slice(i).reduce((t, x) => t + x.each * x.list.length, 0));
+  /** 合計が low 以上 high 以下になる組み合わせを、2 つ見つかるまで探す */
+  const search = (low: number, high: number, least: number): OpenItem[][] | null => {
+    const found: OpenItem[][] = [];
+    let count = 0;
+    const walk = (i: number, sum: number, picked: OpenItem[]): boolean => {
+      count += 1;
+      if (count > TRY_LIMIT) return false;
+      if (sum >= low && sum <= high && picked.length >= least && i >= sorted.length) found.push(picked);
+      if (i >= sorted.length || found.length > 1 || sum + left[i]! < low) return true;
+      const { each, list } = sorted[i]!;
+      for (let k = Math.min(list.length, Math.floor((high - sum) / each)); k >= 0; k -= 1) if (!walk(i + 1, sum + each * k, [...picked, ...list.slice(0, k)])) return false;
+      return true;
+    };
+    return walk(0, 0, []) ? found : null;
+  };
+  const total = (list: OpenItem[]) => list.reduce((t, x) => t + Math.abs(x.amount), 0);
+  const exact = search(n, n, 2);
+  if (!exact || exact.length > 1) return { hit: null, many: true };
+  if (exact.length === 1) return { hit: { kind: 'matched', items: exact[0]!, welfare: 0, reason: `同じ相手の${amount > 0 ? '請求書' : '書類'} ${exact[0]!.length} 件の合計と同じ額` }, many: false };
+  if (amount < 0) return { hit: null, many: false };
+  const near = search(n + 1, n + BK_FEE_AUTO, 1);
+  if (!near || near.length > 1) return { hit: null, many: true };
+  if (near.length === 0) return { hit: null, many: false };
+  const fee = total(near[0]!) - n;
+  return { hit: { kind: 'matched', items: near[0]!, welfare: 0, fee, reason: `請求の額${near[0]!.length > 1 ? `（${near[0]!.length} 件の合計）` : ''}より ${fee.toLocaleString('ja-JP')} 円少ない入金。差は、差し引かれた振込の手数料とみました` }, many: false };
+}
+
+/** 人が確かめる対応か（額に差があるもの）。 */
+export const isNear = (m: Matched): boolean => !!m.fee || !!m.part;
+
+/** 請求書の、税率ごとの額（税込）。 */
+export type RateShare = { rate: number; amount: number }[];
+
+/**
+ * 相手が差し引いた振込の手数料の行（第58.31.9節）。
+ *
+ * 科目は支払手数料、消費税は**売上の対価の返還**として、もとの売上の税率で分ける（国税庁 インボイス制度の多く寄せられるご質問 問 29・問 30。税込 1 万円未満は返還インボイスが要らない）。
+ *
+ * @param shares もとの請求書の、税率ごとの額。分からなければ空（標準の税率とする）
+ */
+export function feeLines(accountId: string, fee: number, shares: RateShare, taxable: boolean, standard: number): BkLine[] {
+  if (fee <= 0) return [];
+  if (!taxable) return taxedLine('debit', accountId, fee, BK_NO_TAX);
+  const byRate = new Map<number, number>();
+  for (const s of shares) if (s.amount > 0) byRate.set(s.rate, (byRate.get(s.rate) ?? 0) + s.amount);
+  if (byRate.size === 0) byRate.set(standard, 1);
+  const list = [...byRate].sort((a, b) => b[1] - a[1]);
+  const all = list.reduce((t, [, a]) => t + a, 0);
+  const parts = list.map(([rate, a]) => ({ rate, amount: Math.floor((fee * a) / all) }));
+  parts[0]!.amount += fee - parts.reduce((t, x) => t + x.amount, 0);
+  return parts.flatMap((x) => taxedLine('debit', accountId, x.amount, x.rate > 0 ? { kind: 'sales', rate: x.rate, deduct: 0, verified: true } : BK_NO_TAX));
 }
 
 function nameIn(key: string, party: string): boolean {
@@ -314,12 +435,13 @@ function nameIn(key: string, party: string): boolean {
   return p === key || (short.length >= 3 && long.includes(short));
 }
 
-/** 対応した明細の行の仕訳。 */
-export function matchedLines(row: { amount: number }, bankAccountId: string, m: Extract<BankMatch, { kind: 'matched' }>, accounts: BkAccount[]): BkLine[] {
+/** 対応した明細の行の仕訳。`fee` は、差し引かれた手数料の行（`feeLines`）。 */
+export function matchedLines(row: { amount: number }, bankAccountId: string, m: Matched, accounts: BkAccount[], fee: BkLine[] = []): BkLine[] {
   return [
     ...line('debit', bankAccountId, row.amount),
     // 残りを 0 にする向きに入れる
-    ...m.items.flatMap((o) => line('credit', o.accountId, o.amount, { ref: o.ref })),
+    ...m.items.flatMap((o) => line('credit', o.accountId, m.part ? row.amount : o.amount, { ref: o.ref })),
+    ...fee,
     ...line('debit', accountOf(accounts, 'welfare'), m.welfare),
     // 引かれた源泉所得税は、確定申告で精算する事業主の所得税の前払い（事業主貸。第61.8節）
     ...line('debit', accountOf(accounts, 'owner-draw'), m.withheld ?? 0),

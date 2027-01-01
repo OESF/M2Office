@@ -51,3 +51,18 @@ export async function sampleCompany(until, deals = null) {
   };
   return { ...c, answer };
 }
+
+/** 見本の会社（12 月）に、期限を過ぎても入金の無い請求書と、毎月の仕訳を足す。「遅れている入金」「内訳」「毎月の仕訳」の図に使う。 */
+export async function lateCompany() {
+  const c = await sampleCompany('december');
+  const add = (number, name, issuedOn, dueOn, base) => c.docs.push({ ...c.docs[0], id: `late-${number}`, number, issuedOn, dueOn, party: { ...c.docs[0].party, name, email: `${number.toLowerCase()}@customer.example` }, taxLines: [{ rate: 10, base, tax: base / 10 }], subtotal: base, total: base * 1.1 });
+  add('S-2026-101', '株式会社見本工務店', '2026-11-05', '2026-11-20', 180_000);
+  add('S-2026-102', '株式会社見本工務店', '2026-11-12', '2026-11-30', 60_000);
+  add('S-2026-103', '見本デザイン事務所', '2026-11-10', '2026-11-30', 95_000);
+  await c.service.sync(c.me.tenantId);
+  for (const x of [
+    { debit: 'insurance', credit: 'prepaid', total: 120_000, from: '2026-11', to: '2027-10', day: 31, memo: '火災保険' },
+    { debit: 'lease', credit: 'accrued', amount: 22_000, from: '2026-11', day: 31, party: '見本リース', memo: 'コピー機' },
+  ]) { const r = await c.service.parties.addRepeat(c.me, x); if ('error' in r) throw new Error(r.error); }
+  return c;
+}

@@ -9,7 +9,7 @@ import {
   DEFAULT_CT_REFUND, bkNamed, type AccountingSettings, type BkAccount, type BkCtRefund, type BkEntry, type BkLine, type BkRefundParty, type BkReturnSheet,
 } from '@m2office/shared';
 import { bookLines, isExcluded } from '../calc.js';
-import { obj, str } from './common.js';
+import { isSalesReturn, obj, str } from './common.js';
 import { partyId } from './corporate-details.js';
 import type { Boxes } from './consumption.js';
 
@@ -40,7 +40,6 @@ export interface RefundForm {
 
 /** 1 件か 1 相手の、書き始める額（税抜き）。 */
 const LEAST = 1_000_000;
-const RETURNED = /値引|返品|割戻|割り戻し|返還|戻し|戻り|リベート/;
 const STOCK = /商品|製品|仕掛|原材料|材料|貯蔵|棚卸|未成工事支出/;
 const DEFERRED = /創立費|開業費|開発費|株式交付費|社債発行費|繰延資産/;
 /** 取得価額に入れない、有価証券や預け金の科目（課税の行だけは「その他」に入れる）。 */
@@ -123,7 +122,7 @@ export function refundForm(i: {
         else if (!asset && !person && e.party.trim()) deal(groups.stock, partyId(e.party), e, wordOf(e, x), debit, net);
       } else if (l.tax.kind === 'sales') {
         const bad = l.accountId === 'bad-debt' || (!!x && bkNamed(x, /貸倒/));
-        const sign = bad || (net > 0 && !!x && bkNamed(x, RETURNED)) ? 1 : -1;
+        const sign = bad || (net > 0 && isSalesReturn(x)) ? 1 : -1;
         const label = bad ? '貸倒れ' : sign === 1 ? '対価の返還' : '';
         if (e.party.trim() && !person) deal(groups.sales, `${label}|${partyId(e.party)}`, e, label || wordOf(e, x), debit * sign, net * sign);
         else if (!label) nameless += debit * sign;

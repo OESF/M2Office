@@ -49,6 +49,7 @@ const LABELS: Record<string, Record<string, string>> = {
   'accounting.filed.action': { watch: '知らせに入れる', done: '出した', skip: '今年は出さない', undo: '取り消す' },
   'accounting.plan.kind': { sales: '売上', cost: '費用', pay: '給与', bonus: '賞与', asset: '設備などの買い物' },
   'accounting.plan.change': { more: 'いまより増える', less: 'いまより減る' },
+  'accounting.add_repeat.amount_kind': { monthly: '毎月の額', whole: '全体の額' },
   'accounting.sole_settings.filing': { blue: '青色申告', white: '白色申告' },
   'accounting.income_answer.item': {
     social: '社会保険料', small: '小規模企業共済・iDeCo などの掛金', life: '生命保険料', earthquake: '地震保険料', gift: '寄附（ふるさと納税を含む）',

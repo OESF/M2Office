@@ -10,6 +10,7 @@ import { BK_ROLE_LABELS, BK_SECTIONS, BK_SECTION_LABELS, BK_SOLE_LIMITS, bkIsBal
 import { api, describeError, type AccountingOverview } from './api.js';
 import { Accounts } from './AccountingAccounts.js';
 import { monthText } from './AccountingEntry.js';
+import { OpeningParts } from './AccountingParties.js';
 import { ExpenseNoteText, today, yen, type ExpenseNote } from './ExpenseForm.js';
 import { SaveButton } from './save.js';
 
@@ -22,6 +23,7 @@ export function AccountingSettingsForm({ o, onSaved }: { o: AccountingOverview; 
       {officer && o.form === 'sole' && <Sole o={o} onSaved={onSaved} />}
       {officer && o.ready && <Accounts o={o} onSaved={onSaved} />}
       {officer && o.ready && <Opening o={o} onSaved={onSaved} />}
+      {officer && o.ready && o.hasOpening && <OpeningParts o={o} />}
       {(officer || admin) && <People o={o} onSaved={onSaved} />}
       {hr && <Payroll o={o} onSaved={onSaved} />}
       {!hr && officer && <p className="muted small">給与: {o.settings.payroll.linked ? '会社の合計をつないでいます' : 'つないでいません（つなげるのは人事の担当だけです）'}</p>}

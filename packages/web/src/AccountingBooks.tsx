@@ -7,13 +7,14 @@
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import { BK_LIMITS, BK_SECTION_LABELS, BK_WHAT_IF_NONE, bkEntryNumber, bkFiscalYear, bkShiftMonth, type BkAdvice, type BkEntry, type BkMonthResult, type BkNote, type BkStatementLine, type BkStatements, type BkTaxRecord, type BkTrial, type BkWhatIf } from '@m2office/shared';
 import { AccountingCash } from './AccountingCash.js';
+import { Breakdown, LatePayments } from './AccountingParties.js';
 import { api, describeError, type AccountingOverview } from './api.js';
 import { AccountSelect, EntryItem, monthText } from './AccountingEntry.js';
 import { TaxAnswer, type TaxSeed } from './AccountingTax.js';
 import { ExpenseNoteText, today, yen, type ExpenseNote } from './ExpenseForm.js';
 
 const num = (n: number): string => (n < 0 ? `△${Math.abs(n).toLocaleString('ja-JP')}` : n.toLocaleString('ja-JP'));
-type View = 'months' | 'statements' | 'trial' | 'journal' | 'ledger';
+type View = 'months' | 'statements' | 'trial' | 'parts' | 'journal' | 'ledger';
 const LINES: [keyof BkMonthResult, string, boolean][] = [['sales', '売上高', true], ['cogs', '売上原価', false], ['gross', '粗利', true], ['sga', '販売費と管理費', false], ['operating', '営業の利益', true], ['ordinary', '経常の利益', false], ['profit', '利益（決算の前）', true],
   ['cash', '月末の現金と預金', false], ['receivable', '月末の売掛', false], ['payable', '月末の買掛と未払', false]];
 
@@ -21,7 +22,7 @@ const LINES: [keyof BkMonthResult, string, boolean][] = [['sales', '売上高', 
 export function AccountingBooks({ o, changeKey, onChanged }: { o: AccountingOverview; changeKey: string; onChanged: () => void }) {
   const [view, setView] = useState<View>('months');
   const [month, setMonth] = useState(() => (o.periods.at(-1)?.month ?? o.open ?? today().slice(0, 7)));
-  const views: [View, string][] = [['months', '月の推移'], ['statements', '決算書'], ['trial', '試算表'], ...(o.roles.officer ? [['journal', '仕訳帳'], ['ledger', '元帳']] as [View, string][] : [])];
+  const views: [View, string][] = [['months', '月の推移'], ['statements', '決算書'], ['trial', '試算表'], ...(o.roles.officer ? [['parts', '内訳'], ['journal', '仕訳帳'], ['ledger', '元帳']] as [View, string][] : [])];
   return (
     <div className="exp-review">
       <div className="row wrap exp-bar">
@@ -32,6 +33,7 @@ export function AccountingBooks({ o, changeKey, onChanged }: { o: AccountingOver
       {view === 'months' && <Months month={month} changeKey={changeKey} />}
       {view === 'statements' && <Statements o={o} month={month} changeKey={changeKey} />}
       {view === 'trial' && <Trial o={o} month={month} changeKey={changeKey} />}
+      {view === 'parts' && <Breakdown o={o} month={month} changeKey={changeKey} />}
       {view === 'journal' && <Journal o={o} month={month} changeKey={changeKey} onChanged={onChanged} />}
       {view === 'ledger' && <Ledger o={o} month={month} changeKey={changeKey} />}
     </div>
@@ -209,12 +211,16 @@ function AdviceView({ a, onAnswer, onAsk }: { a: BkAdvice; onAnswer: (question: 
 }
 
 /** 経営の相談（今月の読み・相談・税の質問・もしも・会社の事情）。 */
-export function AccountingAdvice({ officer, seed, onSeedEnd, onSlip, onDebate }: {
+export function AccountingAdvice({ officer, seed, onSeedEnd, onSlip, onDebate, onOpenRun, onReview }: {
   /** 経理の担当か（借入の書類は担当だけが扱う） */
   officer: boolean;
   seed: TaxSeed | null; onSeedEnd: () => void; onSlip?: (words: string) => void;
   /** 意思決定支援を使えるときに、始めた相談を開く（第58.25.4節） */
   onDebate?: (id: string) => void;
+  /** 始めた業務（入金をたずねるメール）を開く */
+  onOpenRun: (runId: string) => void;
+  /** 「確認待ち」を開く */
+  onReview: () => void;
 }) {
   const [reading, setReading] = useState<BkAdvice | null>(null);
   const [answer, setAnswer] = useState<{ advice: BkAdvice } | { tax: BkTaxRecord } | null>(null);
@@ -244,6 +250,7 @@ export function AccountingAdvice({ officer, seed, onSeedEnd, onSlip, onDebate }:
   return (
     <div className="exp-review">
       <AccountingCash officer={officer} />
+      {officer && <LatePayments onOpenRun={onOpenRun} onReview={onReview} />}
       <form className="row wrap exp-bar" onSubmit={(e) => { e.preventDefault(); void ask({ question: q, ...(seed ? { entryId: seed.entryId } : {}) }); }}>
         <input type="search" value={q} maxLength={1000} placeholder="人を 1 人増やしてだいじょうぶ？／この修理代は経費になる？" aria-label="相談したいこと" onChange={(e) => setQ(e.target.value)} />
         <button className="btn" disabled={!!busy || !q.trim()}>{busy === 'ask' ? '考えています…' : '相談する'}</button>

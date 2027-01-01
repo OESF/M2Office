@@ -2,7 +2,7 @@
  * @file 申告の処理の、消費税と法人税で同じところ（仕様書 第58.19節）。借りる処理・会社の情報・日付の決まり。
  */
 
-import { bkShiftMonth, type BkFiler, type BkRefundAccount } from '@m2office/shared';
+import { bkShiftMonth, type BkAccount, type BkFiler, type BkRefundAccount } from '@m2office/shared';
 import type { AccountingClosing, ClosingBooks } from '../closing-service.js';
 import { TAX_OFFICES } from '../law/tax-offices.js';
 import type { AccountingStore } from '../store.js';
@@ -92,3 +92,12 @@ export function lastEndedYear(d: Pick<ReturnDeps, 'now'>, fiscalStartMonth: numb
   while (to >= now) to = bkShiftMonth(to, -12);
   return to;
 }
+
+/** 値引き・返品・割戻しの科目の名前。 */
+export const RETURNED = /値引|返品|割戻|割り戻し|返還|戻し|戻り|リベート/;
+
+/**
+ * 売上の消費税の付いた借方の行が、売上の対価の返還か。値引きや返品の科目と、売上でない科目（入金から差し引かれた支払手数料。第58.31.9節）。
+ * 売上の科目の借方は、取り消しや直しなので、売上のマイナスとする。
+ */
+export const isSalesReturn = (a: Pick<BkAccount, 'name' | 'section'> | undefined): boolean => !!a && (RETURNED.test(a.name) || !['sales', 'other-income', 'special-income'].includes(a.section));

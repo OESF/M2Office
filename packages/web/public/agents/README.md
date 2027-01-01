@@ -97,11 +97,13 @@ agent01.png ～ agent80.png
 | 73 | 会社の決まりをメールで知らせる（`company-rules-mail`） | 公式のカタログ |
 | 74 | 確定申告の準備（`sole-accounting:income`） | 個人事業会計 |
 | 75 | お客様の取り込み（`crm:import`） | 顧客管理 |
+| 76 | 入金をたずねるメール（`sole-accounting:late-mail`） | 個人事業会計 |
 | 77 | 画像と動画の作成（`media-studio:desk`） | 画像と動画の作成 |
+| 78 | 入金をたずねるメール（`accounting:late-mail`） | 会計 |
 | 79 | 表をプロジェクトにする（`projects:import`） | プロジェクト管理 |
 | 80 | 満足度を聞く（`crm:survey`） | 顧客管理 |
 
-**未使用: 76・78**
+**未使用: なし**
 
 ### 業務を足すとき
 

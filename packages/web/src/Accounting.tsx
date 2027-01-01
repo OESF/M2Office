@@ -29,10 +29,12 @@ export type AccountingTab = 'slip' | 'review' | 'close' | 'closing' | 'statement
 const CORPORATE_TABS: ReadonlySet<AccountingTab | null> = new Set(['outlook']);
 
 /** 会計の画面。`sole` なら個人事業会計の場所から開いた。出す部分は会社の事業の形態で決める。 */
-export function Accounting({ tab, onTab, changeKey, onDebate, sole }: {
+export function Accounting({ tab, onTab, changeKey, onDebate, onOpenRun, sole }: {
   tab: AccountingTab | null; onTab: (tab: AccountingTab | null) => void; changeKey: string; sole?: boolean;
   /** 意思決定支援を使えるときに、「討論にかける」で始めた相談を開く */
   onDebate?: (id: string) => void;
+  /** 始めた業務を開く */
+  onOpenRun: (runId: string) => void;
 }) {
   const [o, setO] = useState<AccountingOverview | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -77,7 +79,7 @@ export function Accounting({ tab, onTab, changeKey, onDebate, sole }: {
       {current === 'income' && <AccountingIncome changeKey={key} onTab={work ? onTab : undefined} />}
       {current === 'books' && <AccountingBooks o={o} changeKey={key} onChanged={load} />}
       {current === 'outlook' && <AccountingOutlook changeKey={key} onTab={onTab} />}
-      {current === 'advice' && <AccountingAdvice officer={work} key={seed?.entryId ?? ''} seed={isSole ? null : seed} onSeedEnd={() => setSeed(null)} onSlip={work ? (w) => { setWords(w); onTab('slip'); } : undefined} onDebate={onDebate} />}
+      {current === 'advice' && <AccountingAdvice officer={work} key={seed?.entryId ?? ''} seed={isSole ? null : seed} onSeedEnd={() => setSeed(null)} onSlip={work ? (w) => { setWords(w); onTab('slip'); } : undefined} onDebate={onDebate} onOpenRun={onOpenRun} onReview={() => onTab('review')} />}
       {current === 'export' && <Export o={o} />}
       {current === 'settings' && <AccountingSettingsForm o={o} onSaved={load} />}
     </div>

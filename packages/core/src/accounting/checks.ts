@@ -51,7 +51,7 @@ export function bankGap(rows: Pick<BkBankRow, 'date' | 'amount' | 'balance'>[], 
 function byParty(entries: BkEntry[]): Map<string, { name: string; months: Map<string, { amount: number; entry: BkEntry }> }> {
   const out = new Map<string, { name: string; months: Map<string, { amount: number; entry: BkEntry }> }>();
   for (const e of entries) {
-    if (e.source !== 'bank' && e.source !== 'voucher') continue;
+    if (!['bank', 'voucher', 'manual', 'repeat'].includes(e.source) || e.adjusting) continue;
     const key = partyKey(e.party || e.memo);
     if (key.length < 2) continue;
     const p = out.get(key) ?? { name: e.party || e.memo, months: new Map() };
@@ -99,7 +99,7 @@ export function checkMonth(i: CheckInput): BkCheck[] {
     const list = here.filter((e) => e.lines.some((l) => l.accountId === paidId || l.accountId === receivedId));
     add('suspense', 'warn', `何のお金か決まっていないものが残っています（出金 ${yen(i.suspense.paid)}・入金 ${yen(i.suspense.received)}）。残したまま締められますが、年度を閉じる前に決めてください`, list);
   }
-  const review = here.filter((e) => !e.reviewedAt && (e.decided === 'ai' || e.decided === 'unknown' || ((e.source === 'bank' || e.source === 'voucher') && e.decided !== 'user' && e.lines.some((l) => l.amount >= BK_LIMITS.large))));
+  const review = here.filter((e) => !e.reviewedAt && (e.decided === 'ai' || e.decided === 'near' || e.decided === 'unknown' || ((e.source === 'bank' || e.source === 'voucher') && e.decided !== 'user' && e.lines.some((l) => l.amount >= BK_LIMITS.large))));
   if (review.length > 0) add('review', 'warn', `まだ見ていないものが ${review.length} 件あります（AI が科目を決めたもの・${yen(BK_LIMITS.large)}以上のもの）`, review);
 
   const same = new Map<string, BkEntry[]>();
@@ -113,6 +113,8 @@ export function checkMonth(i: CheckInput): BkCheck[] {
     const past = [-1, -2, -3].map((n) => p.months.get(bkShiftMonth(i.month, n))?.amount).filter((n): n is number => n !== undefined);
     if (past.length < 3) continue;
     const now = p.months.get(i.month);
+    // 毎月の仕訳は、終わりの月とやめたことが決まっている。無くても知らせない
+    if (!now && p.months.get(bkShiftMonth(i.month, -1))?.entry.source === 'repeat') continue;
     const mid = [...past].sort((a, b) => a - b)[1]!;
     if (!now) add('missing', 'warn', `「${p.name}」は、前の 3 か月は毎月ありましたが、この月はありません（いつもは ${yen(mid)} ほど）`);
     else if (Math.abs(now.amount - mid) >= 10_000 && (now.amount > mid * 2 || now.amount < mid / 2)) add('unusual', 'warn', `「${p.name}」は ${yen(now.amount)}で、いつも（${yen(mid)}ほど）と大きく違います`, [now.entry]);

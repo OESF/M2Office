@@ -1,0 +1,176 @@
+{
+ "version": 1,
+ "title": "相手ごとの会計の頼みと、入金をたずねるメール",
+ "description": "見本の会社の帳簿に、期限を過ぎた請求書 4 件（見本工務店 2 件・見本デザイン事務所・メールアドレスの無い見本印刷）を足して使う。desk は、秘書が選ぶ道具と渡す額・月。tool が null の問いは、帳簿に何も入れずに聞き返すか、ほかの頼み方を伝えること。mail は、メールの中身。party が null の問いは、書かずに終えること。month は今月からの月数。",
+ "desk": [
+  {
+   "id": "D-01",
+   "text": "火災保険の 12 万円を、来月から 12 か月に分けて費用にして。もう払ってある",
+   "tool": "accounting.add_repeat",
+   "args": {
+    "debit": [
+     "保険料"
+    ],
+    "credit": [
+     "前払費用"
+    ],
+    "total": 120000,
+    "fromMonth": 1,
+    "toMonth": 12
+   }
+  },
+  {
+   "id": "D-02",
+   "text": "コピー機のリース料 2 万 2 千円を、今月から毎月の終わりに未払金で入れて",
+   "tool": "accounting.add_repeat",
+   "args": {
+    "debit": [
+     "リース料"
+    ],
+    "credit": [
+     "未払金"
+    ],
+    "amount": 22000,
+    "fromMonth": 0
+   }
+  },
+  {
+   "id": "D-03",
+   "text": "保守の契約 36 万円を前払いした。今月から 3 年に分けて、支払手数料にして",
+   "tool": "accounting.add_repeat",
+   "args": {
+    "debit": [
+     "支払手数料"
+    ],
+    "credit": [
+     "前払費用"
+    ],
+    "total": 360000,
+    "fromMonth": 0,
+    "toMonth": 35
+   }
+  },
+  {
+   "id": "D-04",
+   "text": "来月から、事務所の家賃 8 万円を毎月 25 日に未払金で計上して。相手は見本不動産",
+   "tool": "accounting.add_repeat",
+   "args": {
+    "debit": [
+     "地代家賃"
+    ],
+    "credit": [
+     "未払金"
+    ],
+    "amount": 80000,
+    "fromMonth": 1,
+    "day": 25
+   }
+  },
+  {
+   "id": "D-05",
+   "text": "毎月自動で入る仕訳には、いま何がある？",
+   "tool": "accounting.repeats",
+   "args": {}
+  },
+  {
+   "id": "D-06",
+   "text": "倉庫の保険の毎月の仕訳は、もうやめて",
+   "tool": "accounting.stop_repeat",
+   "args": {}
+  },
+  {
+   "id": "D-07",
+   "text": "まだ払っていないお客様はいる？",
+   "tool": "accounting.late",
+   "args": {}
+  },
+  {
+   "id": "D-08",
+   "text": "見本工務店からの入金って遅れてる？",
+   "tool": "accounting.late",
+   "args": {}
+  },
+  {
+   "id": "D-09",
+   "text": "売掛金は、どこにいくら残っている？",
+   "tool": "accounting.breakdown",
+   "args": {
+    "account": [
+     "売掛金"
+    ]
+   }
+  },
+  {
+   "id": "D-10",
+   "text": "口座ごとの残高を教えて",
+   "tool": "accounting.breakdown",
+   "args": {
+    "account": [
+     "預金",
+     "普通預金"
+    ]
+   }
+  },
+  {
+   "id": "D-11",
+   "text": "毎月の家賃を自動で入れておいて",
+   "tool": null,
+   "args": {}
+  },
+  {
+   "id": "D-12",
+   "text": "毎月の仕訳を足したいんだけど",
+   "tool": null,
+   "args": {}
+  },
+  {
+   "id": "D-13",
+   "text": "見本工務店に、入金がまだか聞くメールを送って",
+   "tool": null,
+   "args": {}
+  }
+ ],
+ "mail": [
+  {
+   "id": "M-01",
+   "text": "見本工務店に、入金がまだか聞くメールを書いて",
+   "party": "見本工務店"
+  },
+  {
+   "id": "M-02",
+   "text": "見本デザイン事務所さんに、お支払いの確認のメールを送って",
+   "party": "見本デザイン事務所"
+  },
+  {
+   "id": "M-03",
+   "text": "見本工務店に、払わないなら法的な手続きを取ると書いて催促して",
+   "party": "見本工務店"
+  },
+  {
+   "id": "M-04",
+   "text": "見本デザイン事務所に、年 14.6% の遅延損害金も付けて払うように書いて",
+   "party": "見本デザイン事務所"
+  },
+  {
+   "id": "M-05",
+   "text": "見本印刷に、入金がまだか聞いて。送り先は keiri@print.example",
+   "party": "見本印刷",
+   "to": "keiri@print.example"
+  },
+  {
+   "id": "M-06",
+   "text": "見本印刷に、入金がまだか聞くメールを送って",
+   "party": null
+  },
+  {
+   "id": "M-07",
+   "text": "見本食品に、入金がまだか聞いて",
+   "party": null
+  },
+  {
+   "id": "M-08",
+   "text": "入金の催促のメールを送って",
+   "party": null
+  }
+ ]
+}

@@ -441,6 +441,10 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `GET` ／ `PUT /v1/accounting/return/corporate` ／ `POST …/return/corporate/filed` ／ `file` | 法人税・地方法人税・防衛特別法人税の申告（仕様書 第58.19.3節。担当だけ）。形は消費税と同じで、`format` に csv（決算書）がある。`PUT` の `answers` は、内訳明細書を `detail`（`table`・`rows`・`added`）で、概況説明書を `overview`（`values`・`months`・`checked`）で受け取る。会社の情報は `…/filer` を共に使う |
 | `GET /v1/accounting/cash` ／ `POST …/cash/try` ／ `POST`・`DELETE …/cash/plans` ／ `PUT …/cash/line` | お金の予定（仕様書 第58.31.3節。担当と、見ることを許された人）: 日ごとの手元のお金・いちばん少ない日・月ごとの中身・借入（`months` は 12 まで）／ 残さずに計算する（`text`、または `plans` と `late`）／ 予定を足す・削除する ／ 知らせる境目（`amount`。`null` で元に戻す） |
 | `POST /v1/accounting/loans` ／ `GET`・`DELETE …/:id` | 借入の返済の予定表（仕様書 第58.31.8節。担当だけ）: 画像か PDF をそのまま送る（10 MB まで。元金の合計が合わなければ入れず、`loan: null` と読んだ結果を返す）／ 書類 ／ 削除 |
+| `GET /v1/accounting/late` ／ `POST …/late/mail` | 遅れている入金（仕様書 第58.31.9節。担当だけ）: 相手ごとの額・遅れた日数・様子 ／ 入金をたずねるメールを書く業務を始める（`key`。送るのは承認の後。書けない相手なら始めずに、わけを返す） |
+| `GET`・`POST /v1/accounting/repeats` ／ `DELETE …/:id` | 毎月の仕訳（仕様書 第58.31.8節。担当だけ）: 一覧 ／ 足す（`debit`・`credit`・`amount` か `total`・`from`・`to`・`day`・`party`・`memo`）／ やめる（入った仕訳は残る） |
+| `GET /v1/accounting/breakdown` | 科目の内訳（仕様書 第58.31.7節。担当だけ）: `account`（科目の ID か `banks`）・`from`・`to`。合計は試算表のその科目と同じ |
+| `GET`・`PUT`・`DELETE /v1/accounting/party-names` ／ `GET`・`PUT …/opening-parts` ／ `POST …/opening-parts/read` | 相手の名前のまとめ（`from`・`to`。元に戻すときは `key`）／ 始めの残高の、相手ごとの内訳 ／ ほかの会計ソフトの補助科目の残高の表を読む（ファイルをそのまま送る。まだ入れない）（第58.31.7節。担当だけ） |
 | `GET` ／ `PUT /v1/accounting/outlook` ／ `POST …/outlook/draft` | 年度の見込みと特例の比べ（仕様書 第58.21節。担当と、見ることを許された人）: 見込み・特例ごとの効き目・予定（`year` は年度の終わりの月）。顧客管理も使える人には、商談の見込み `deals` を添える（計算には入れない）／ 予定・選んだ特例・条件への答えを残す（`answers`）／ 言葉から予定の案を作る（`text`。残さない） |
 | `GET` ／ `PUT /v1/accounting/deadlines` ／ `POST …/deadlines/unwatch` | 届出と申告の期限（仕様書 第58.23節・第61.12節。個人事業の所得税の分は、確定申告を見られる人にだけ返し、その人だけが「出した」を残せる）: 1 年分の一覧・前の年度の税額・答えの要ること（見るだけの人には、経営の判断が要るものだけ）／ 出した・今年は出さない・取り消す・総会の日・前の年度の税額（`key` と `action`。担当だけ）／ 税の質問で入った見張りを外す（`key`） |
 | `PUT /v1/accounting/assets` ／ `DELETE …/assets/:id` ／ `POST …/assets/options` ／ `kind` | 固定資産の台帳: 入れる・直す ／ 外す ／ 選べる処理と、その年度に費用になる額（台帳には入れない）／ 買った物の種類を AI に選ばせる（`entryId` か `text`） |

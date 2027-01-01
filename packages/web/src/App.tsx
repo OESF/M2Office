@@ -1110,13 +1110,13 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
           {view.kind === 'accounting' && (
             <>
               <ViewTitle>{ACCOUNTING_NAME} <HelpTip article="start-accounting">銀行とカードの明細、受け取った請求書を入れると、科目を決めて帳簿にします。月が終わったら点検して締めます。秘書に「先月の利益は？」「人を 1 人増やしてだいじょうぶ？」とも聞けます。</HelpTip></ViewTitle>
-              <Accounting tab={view.tab} changeKey={accountingChangeKey} onTab={(tab) => setView(tab === 'shares' || tab === 'statement' || tab === 'income' ? { kind: 'soleAccounting', tab } : { kind: 'accounting', tab })} {...(me.decisions ? { onDebate: (decisionId: string) => setView({ kind: 'decisions', decisionId }) } : {})} />
+              <Accounting tab={view.tab} changeKey={accountingChangeKey} onOpenRun={(runId) => setView({ kind: 'run', runId })} onTab={(tab) => setView(tab === 'shares' || tab === 'statement' || tab === 'income' ? { kind: 'soleAccounting', tab } : { kind: 'accounting', tab })} {...(me.decisions ? { onDebate: (decisionId: string) => setView({ kind: 'decisions', decisionId }) } : {})} />
             </>
           )}
           {view.kind === 'soleAccounting' && (
             <>
               <ViewTitle>{SOLE_ACCOUNTING_NAME} <HelpTip article="start-sole-accounting">銀行とカードの明細、受け取った請求書を入れると、科目を決めて事業の帳簿にします。家賃や電気など暮らしと一緒のものは、按分して月の締めで分けます。秘書に「家の 2 割を仕事に使っている」と話せます。</HelpTip></ViewTitle>
-              <Accounting sole tab={view.tab} changeKey={accountingChangeKey} onTab={(tab) => setView({ kind: 'soleAccounting', tab: tab === null || (SOLE_ACCOUNTING_TABS as readonly string[]).includes(tab) ? tab as SoleAccountingTab | null : null })} />
+              <Accounting sole tab={view.tab} changeKey={accountingChangeKey} onOpenRun={(runId) => setView({ kind: 'run', runId })} onTab={(tab) => setView({ kind: 'soleAccounting', tab: tab === null || (SOLE_ACCOUNTING_TABS as readonly string[]).includes(tab) ? tab as SoleAccountingTab | null : null })} />
             </>
           )}
           {view.kind === 'crm' && (

@@ -11293,7 +11293,69 @@ console.log('\n■ 167. お金の予定（手元のお金の見込み・予定�
     ng('お金の予定の確認が途中で止まった', String(err?.stack ?? err));
   } finally {
     if (used.length === 0) {
-      for (const t of ['bk_loans', 'bk_cash_plans', 'bk_outlooks', 'bk_advice', 'bk_periods', 'bk_entries', 'bk_events']) await owner.query(`delete from ${t} where tenant_id = 't-alpha'`).catch(() => undefined);
+      for (const t of ['bk_repeats', 'bk_party_names', 'bk_opening_parts', 'bk_loans', 'bk_cash_plans', 'bk_outlooks', 'bk_advice', 'bk_periods', 'bk_entries', 'bk_events']) await owner.query(`delete from ${t} where tenant_id = 't-alpha'`).catch(() => undefined);
+      const json = (v) => (v ? JSON.stringify(v) : null);
+      await owner.query(`update tenant_settings set accounting = $1, company = $2, hr = $3 where tenant_id = 't-alpha'`, [json(saved[0]?.accounting), json(saved[0]?.company), json(saved[0]?.hr)]).catch(() => undefined);
+    }
+    await owner.end();
+  }
+}
+
+console.log('\n■ 168. 相手ごとの会計（遅れている入金・内訳・毎月の仕訳・名前のまとめ。経理の担当だけ。第58.31.7節〜第58.31.9節、ADR-0238）');
+{
+  const { default: pg } = await import('pg');
+  const owner = new pg.Client({ connectionString: process.env.MIGRATION_DATABASE_URL ?? 'postgres://m2office:m2office@localhost:3105/m2office' });
+  await owner.connect();
+  const { rows: saved } = await owner.query(`select accounting, company, hr from tenant_settings where tenant_id = 't-alpha'`);
+  const { rows: used } = await owner.query(`select 1 from bk_periods where tenant_id = 't-alpha' union all select 1 from bk_entries where tenant_id = 't-alpha' limit 1`);
+  const at = (path, method = 'GET', body = undefined, who = 'admin', tenant = 'a') => call(tenant, `/v1/accounting${path}`, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }, who);
+  const jst = new Date(Date.now() + 9 * 3_600_000);
+  const month = (n) => new Date(Date.UTC(jst.getUTCFullYear(), jst.getUTCMonth() + n, 1)).toISOString().slice(0, 7);
+  try {
+    if (used.length > 0) console.log('  －  会社 a に帳簿があるため、相手ごとの会計は確かめていない');
+    else {
+      await call('a', '/v1/admin/extensions/accounting/enabled', { method: 'PUT', body: JSON.stringify({ enabled: true }) });
+      await at('/settings', 'PUT', { startMonth: month(-2), taxpayer: 'exempt' });
+      await at('/opening', 'PUT', { rows: [{ accountId: 'receivable', amount: 500_000 }, { accountId: 'capital', amount: 500_000 }] });
+      const slip = (n, party, amount) => at('/entries', 'POST', { date: `${month(n)}-10`, party, memo: '', lines: [{ side: 'debit', accountId: 'rent', amount, tax: 'none' }, { side: 'credit', accountId: 'accrued', amount, tax: 'none' }] });
+      await slip(-2, '㈱確認用の大家', 80_000); await slip(-1, '株式会社確認用の大家', 80_000); await slip(-1, '確認用の倉庫', 30_000);
+      const parts = async (account) => (await at(`/breakdown?account=${account}&from=${month(-2)}&to=${month(0)}`)).body?.breakdown;
+      const rent = await parts('rent');
+      const trial = (await at(`/trial?from=${month(-2)}&to=${month(0)}`)).body?.trial?.rows?.find((r) => r.accountId === 'rent');
+      rent?.rows?.length === 2 && rent.total.closing === trial?.closing && rent.total.closing === 190_000
+        ? ok('科目の内訳は相手ごとにまとまり、合計が試算表と同じ') : ng('内訳が試算表と合わない', JSON.stringify({ rent, trial }).slice(0, 700));
+
+      const over = await at('/opening-parts', 'PUT', { parts: [{ accountId: 'receivable', name: '確認用商事', amount: 600_000 }] });
+      const fits = await at('/opening-parts', 'PUT', { parts: [{ accountId: 'receivable', name: '確認用商事', amount: 300_000 }] });
+      const due = await parts('receivable');
+      over.status === 400 && fits.status === 200 && due?.rows?.[0]?.closing === 300_000 && due.rest?.closing === 200_000
+        ? ok('始めの残高に相手ごとの内訳を付けられ、残高より多いものは断る') : ng('始めの残高の内訳が合わない', JSON.stringify({ over: over.status, fits: fits.status, due }).slice(0, 700));
+
+      const made = await at('/repeats', 'POST', { debit: 'insurance', credit: 'prepaid', total: 100_000, from: month(-2), to: month(0), day: 1, memo: '確認用の保険' });
+      await at('/sync', 'POST', {}); await at('/sync', 'POST', {});
+      const { rows: monthly } = await owner.query(`select source_id from bk_entries where tenant_id = 't-alpha' and source = 'repeat' and voided_at is null and source_id like $1`, [`${made.body?.repeat?.id}:%`]);
+      const insurance = await parts('insurance');
+      const listed = async () => ((await at('/repeats')).body?.repeats ?? []).some((r) => r.id === made.body?.repeat?.id);
+      const before = await listed();
+      const stopped = await at(`/repeats/${made.body?.repeat?.id}`, 'DELETE');
+      made.status === 201 && made.body.repeat.amount === 33_333 && monthly.length === 3 && insurance?.total?.closing === 100_000 && before && stopped.status === 200 && !(await listed())
+        ? ok('毎月の仕訳は月に 1 回だけ入り、全体の額を 1 円も違わずに分け、やめられる') : ng('毎月の仕訳が合わない', JSON.stringify({ made: made.body, monthly: monthly.length, insurance: insurance?.total, stopped: stopped.status }).slice(0, 700));
+
+      const late = (await at('/late')).body?.late;
+      const mail = await at('/late/mail', 'POST', { key: '確認用商事' });
+      late && Array.isArray(late.parties) && mail.status >= 400 ? ok('遅れの一覧を読め、遅れを確かめられない相手には、たずねるメールを始めない') : ng('遅れの一覧かメールの入口が合わない', JSON.stringify({ late, mail: mail.status }).slice(0, 500));
+
+      const paths = ['/late', '/repeats', '/party-names', '/opening-parts', `/breakdown?account=receivable&from=${month(-2)}&to=${month(0)}`];
+      const outsider = await Promise.all([...paths.map((p) => at(p, 'GET', undefined, 'member')), at('/repeats', 'POST', { debit: 'rent', credit: 'accrued', amount: 1, from: month(0) }, 'member'), at('/party-names', 'PUT', { from: 'ア', to: 'イ' }, 'member'), at('/opening-parts', 'PUT', { parts: [] }, 'member'), at('/late/mail', 'POST', { key: '確認用商事' }, 'member')]);
+      const other = await Promise.all(paths.map((p) => at(p, 'GET', undefined, 'admin', 'b')));
+      outsider.every((r) => r.status >= 400) && [...outsider, ...other].every((r) => !/確認用/.test(JSON.stringify(r.body ?? '')))
+        ? ok('経理の担当でない人と、ほかの会社の人は、見ることも変えることもできない') : ng('相手ごとの会計が、見られない人に開いている', JSON.stringify({ outsider: outsider.map((r) => r.status), other: other.map((r) => r.status) }));
+    }
+  } catch (err) {
+    ng('相手ごとの会計の確認が途中で止まった', String(err?.stack ?? err));
+  } finally {
+    if (used.length === 0) {
+      for (const t of ['bk_repeats', 'bk_party_names', 'bk_opening_parts', 'bk_cash_plans', 'bk_outlooks', 'bk_advice', 'bk_periods', 'bk_entries', 'bk_events']) await owner.query(`delete from ${t} where tenant_id = 't-alpha'`).catch(() => undefined);
       const json = (v) => (v ? JSON.stringify(v) : null);
       await owner.query(`update tenant_settings set accounting = $1, company = $2, hr = $3 where tenant_id = 't-alpha'`, [json(saved[0]?.accounting), json(saved[0]?.company), json(saved[0]?.hr)]).catch(() => undefined);
     }

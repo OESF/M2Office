@@ -67,7 +67,7 @@ test('並べるときは、拡張機能の業務の絵をほかと重ならな�
   assert.notEqual(faces.get('some-extension-agent'), taken, '重なれば次の空いている番号にずらす');
   assert.equal(new Set(faces.values()).size, 3);
   const all = assignAgentFaces([...ALL_BUILTIN, ext, { id: 'other-extension' }]);
-  assert.equal(new Set(all.values()).size, all.size, '内蔵の業務をすべて並べても重ならない');
+  assert.equal(new Set(all.values()).size, Math.min(all.size, AGENT_FACE_COUNT), '重なるのは、絵を使い切ったときだけ');
 });
 
 test('台帳（絵の README の表）と、業務の定義の face が 1 つずつ合っている（使い回しを止める）', () => {

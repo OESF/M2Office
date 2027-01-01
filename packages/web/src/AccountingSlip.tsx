@@ -8,6 +8,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { BK_LIMITS, bkEntryNumber, bkFiscalYear, type BkEntry, type BkTaxDefault } from '@m2office/shared';
 import { api, describeError, type AccountingOverview } from './api.js';
 import { AccountSelect, EntryItem, monthText, TAX_CHOICES } from './AccountingEntry.js';
+import { Repeats } from './AccountingParties.js';
 import { ExpenseNoteText, today, yen, type ExpenseNote } from './ExpenseForm.js';
 
 type Kind = 'in' | 'out' | 'transfer' | 'closing';
@@ -121,6 +122,7 @@ export function AccountingSlip({ o, changeKey, start = '', onChanged }: { o: Acc
         <ExpenseNoteText note={note} />
         <div className="row"><button type="button" className="btn ghost small" disabled={rows.length >= BK_LIMITS.linesMax / 2} onClick={() => setRows([...rows, row()])}>行を足す</button><button className="btn" disabled={!!busy || !head.date || gap !== 0 || !filled || broken}>{busy === 'save' ? '入れています…' : '入れる'}</button></div>
       </form>
+      <Repeats o={o} changeKey={changeKey} onChanged={() => { void load(); onChanged(); }} />
       {recent.length > 0 && (
         <section className="exp-month">
           <h3>入れた伝票</h3>

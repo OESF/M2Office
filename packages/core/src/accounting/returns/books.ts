@@ -1,12 +1,13 @@
 /**
  * @file 帳簿の仕訳から、消費税の申告書のもとになる額を集める（仕様書 第58.19.1節）。
  *
- * 仕訳の行が持つ税込の額・税率・控除の割合をそのまま足す（割戻し計算）。値引きや返品は、科目の名前に「値引」「返品」などがあるときだけ「返還」の欄に入れ、ほかは売上や仕入れから直接引く（続けて同じ形にしていれば認められる）。
+ * 仕訳の行が持つ税込の額・税率・控除の割合をそのまま足す（割戻し計算）。値引きや返品は、科目の名前に「値引」「返品」などがあるときと、売上でない科目（入金から差し引かれた支払手数料）のときだけ「返還」の欄に入れ、ほかは売上や仕入れから直接引く（続けて同じ形にしていれば認められる）。
  * **まだ対応していない形を見つけたら、`stop` か `form` に理由を入れる。** 近い額を出して申告書にはしない。
  */
 
 import { bkMonthEnd, bkShiftMonth, bkNamed, bkIs, type AccountingSettings, type BkAccount, type BkClosingAnswers, type BkEntry, type BkLine, type BkReturnSource } from '@m2office/shared';
 import { isJapaneseHoliday } from '../../hr/holidays.js';
+import { RETURNED, isSalesReturn } from './common.js';
 import { ZERO, consumptionReturn, part, type CtInput, type CtResult, type Rates } from './consumption.js';
 
 /** 集めた額と、どの科目から来たか。 */
@@ -26,7 +27,6 @@ export const CT_FORM_RANGE = { from: '2023-10', to: '2029-03' } as const;
 /** 食料品が 1% になる日と、0.78% の列がある様式を使い始める課税期間の終わりの月（第58.30.2節）。 */
 export const CT_FOOD = { from: '2027-04-01', formTo: '2027-04' } as const;
 
-const RETURNED = /値引|返品|割戻|割り戻し|返還|戻し|戻り|リベート/;
 const yen = (n: number) => `${n.toLocaleString('ja-JP')} 円`;
 const colOf = (rate: number): keyof Rates => (rate === 1 ? 'y' : rate === 8 ? 'a' : 'b');
 const add = (p: Rates, rate: number, n: number): Rates => ({ ...p, [colOf(rate)]: p[colOf(rate)] + n });
@@ -88,7 +88,7 @@ export function consumptionFromBooks(i: {
       if ((l.tax.kind === 'sales' || l.tax.kind === 'purchase') && l.tax.rate !== 8 && l.tax.rate !== 10 && !(l.tax.rate === 1 && e.date >= CT_FOOD.from)) { odd.add(l.tax.rate); continue; }
       if (l.tax.kind === 'sales') {
         if (l.accountId === 'bad-debt' || (a && bkNamed(a, /貸倒/))) { input.badDebts = add(input.badDebts, l.tax.rate, -n); note('貸倒れ', l, -n); continue; }
-        const back = n < 0 && RETURNED.test(a?.name ?? '');
+        const back = n < 0 && isSalesReturn(a);
         keep('sales', e.date, l, n);
         const kind = kindOf(a);
         const k = kinds.get(kind) ?? { sales: ZERO, returns: ZERO };
