@@ -277,6 +277,17 @@ export interface ArgSpec {
   enum?: string[];
   /** 配列の要素の定義。 */
   items?: ArgSpec;
+  /**
+   * 推論に見せない引数（仕様書 第9.3.2節「見せない引数」）。約束した引数は消せないので、受け取りは続ける。
+   *
+   * @remarks 絞らなくても答えを読めば分かる条件に付ける。推論に絞らせると、外れた分があることを知らないまま答える
+   */
+  retired?: boolean;
+}
+
+/** 推論に見せる引数（名前と定義）。 */
+export function offeredArgs(tool: { args?: ToolArgsSchema }): [string, ArgSpec][] {
+  return Object.entries(tool.args?.properties ?? {}).filter(([, v]) => !v.retired);
 }
 
 /**

@@ -1052,6 +1052,9 @@ export const inventoryTransferSkip: Tool = {
   },
 };
 
+/** 発注の記録を 1 度に返す数。 */
+const ORDERS_SHOWN = 30;
+
 /**
  * 発注の記録を答える（第29.14.4節）。入荷待ち・届いていない発注・品目の発注。
  *
@@ -1062,10 +1065,10 @@ export const inventoryOrders: Tool = {
   risk: 'read',
   activityLabel: '発注の記録を確かめています',
   helpText: '発注済み・入荷待ち・届いていない発注を確かめます',
-  description: '発注の記録を返す。item を入れるとその品目の発注だけ、late を true にすると届く予定の日を過ぎた発注だけ。既定は閉じていない発注（発注前・承認待ち・入荷待ち・一部入荷）',
-  args: { properties: { item: { type: 'string', description: '品目（品名・コード）' }, late: { type: 'boolean', description: '届いていない（遅れた）発注だけ' } } },
+  description: '発注の記録を返す。閉じていない発注（発注前・承認待ち・入荷待ち・一部入荷）のすべてで、届く予定の日を過ぎたものには、過ぎた日数（overdueDays）が付く。item を入れるとその品目の発注だけ',
+  args: { properties: { item: { type: 'string', description: '品目（品名・コード）' }, late: { type: 'boolean', description: '届く予定の日を過ぎた発注だけ', retired: true } } },
   /** 返すもの（仕様書 第54.4.2節）。 */
-  returns: { properties: { orders: rArr(ORDER_RETURN, '発注（30 件まで）'), ...common('note', 'candidates') } },
+  returns: { properties: { orders: rArr(ORDER_RETURN, `発注（遅れの大きい順に ${ORDERS_SHOWN} 件まで）`), ...common('note', 'candidates') } },
   async invoke(args, ctx) {
     const inv = await inventoryOf(ctx);
     if (!inv) return UNAVAILABLE;
@@ -1077,7 +1080,11 @@ export const inventoryOrders: Tool = {
       if (!('item' in hit)) return unresolved(query, hit.candidates);
       orders = orders.filter((o) => o.lines.some((l) => l.itemId === hit.item.id));
     }
-    return { available: true, orders: orders.slice(0, 30).map(orderView), ...(orders.length === 0 ? { note: '閉じていない発注はありません' } : {}) };
+    // 新しい順のまま切ると、古くて遅れている発注から落ちる。遅れの大きいものを先にし、切った分は件数を伝える
+    orders = orders.toSorted((a, b) => (b.overdueDays ?? 0) - (a.overdueDays ?? 0));
+    const rest = orders.length - ORDERS_SHOWN;
+    const note = orders.length === 0 ? '閉じていない発注はありません' : rest > 0 ? `ほかに ${rest} 件あります（ここに無い発注は、在庫管理の画面で見られます）` : '';
+    return { available: true, orders: orders.slice(0, ORDERS_SHOWN).map(orderView), ...(note ? { note } : {}) };
   },
 };
 

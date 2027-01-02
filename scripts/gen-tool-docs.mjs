@@ -52,7 +52,7 @@ const lines = [
     const props = Object.entries(t.args?.properties ?? {});
     const req = new Set(t.args?.required ?? []);
     const text = props.length === 0 ? 'なし' : props.map(([k, v]) =>
-      `\`${k}\`${req.has(k) ? '（必須）' : ''}: ${esc(v.description)}${v.enum ? `（${v.enum.join('・')}）` : ''}`).join('、');
+      `\`${k}\`${req.has(k) ? '（必須）' : ''}${v.retired ? '（推論には見せない）' : ''}: ${esc(v.description)}${v.enum ? `（${v.enum.join('・')}）` : ''}`).join('、');
     return `| \`${t.name}\` | ${text} |`;
   }),
   '',

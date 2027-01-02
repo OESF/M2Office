@@ -273,6 +273,20 @@ test('在庫の読む道具: 行えたときの結果が約束に合い、記録
   assert.match(orders['orders'][0].number, /^PO-/);
   assert.equal((await call('inventory.orders', { item: 'コピー用紙 A4' }, s.ctx))['orders'].length, 1);
 
+  // 30 件を超えても、いちばん古くて遅れている発注を落とさず、切った件数を伝える
+  const made = (n: number, late?: number) => ({
+    number: `PO-${n}`, supplierName: '見本商会', method: 'email', status: 'ordered', orderedAt: null, dueOn: null, lines: [], ...(late ? { overdueDays: late } : {}),
+  });
+  const many = [...Array.from({ length: 32 }, (_, i) => made(i + 1)), made(33, 2), made(34, 9)];
+  const service = s.service;
+  const real = service.orders.bind(service);
+  service.orders = async () => many as never;
+  const long = await call('inventory.orders', {}, s.ctx);
+  service.orders = real;
+  assert.equal(long['orders'].length, 30);
+  assert.deepEqual(long['orders'].slice(0, 3).map((o: { number: string }) => o.number), ['PO-34', 'PO-33', 'PO-1']);
+  assert.match(long['note'], /ほかに 4 件/);
+
   const forecast = await call('inventory.forecast', { all: true }, s.ctx);
   ok(forecast, 'inventory.forecast');
   assert.ok(forecast['items'].length > 0);

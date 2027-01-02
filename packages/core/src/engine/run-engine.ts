@@ -29,7 +29,7 @@ import {
 import type { Repository } from '../repository/types.js';
 import type { LlmMessage, LlmProvider, LlmResponse } from '../llm/provider.js';
 import { imageModel, responseCost } from '../llm/models.js';
-import { ARGS_UNKNOWN_NOTE, argsUnknown, validateToolArgs, type PreparedCall, type Tool, type ToolContext, type ToolRegistry } from '../tools/registry.js';
+import { ARGS_UNKNOWN_NOTE, argsUnknown, offeredArgs, validateToolArgs, type PreparedCall, type Tool, type ToolContext, type ToolRegistry } from '../tools/registry.js';
 import { ConnectorUnavailableError, type WorkspaceConnector } from '../connectors/types.js';
 import type { FileStore } from '../files/store.js';
 import type { ResearchProvider } from '../research/provider.js';
@@ -1621,6 +1621,13 @@ export class RunEngine {
             history.push({ role: 'user', content: `この段で必ず呼ぶツールを、まだ呼んでいません: ${missing.join('、')}。指示に従って呼んでください。` });
             continue;
           }
+          // 調べる段が、何も調べずに終えようとした。「探して、直しておいて」の「直す」に引かれて探しもせず、「見つかりませんでした」と答えたことがある
+          if (calls.length === 0 && step.looksUp && called.size === 0 && stepTools.length > 0 && !nudged && !lastRound && round < MAX_TOOL_ROUNDS - 1) {
+            nudged = true;
+            history.push({ role: 'assistant', content: res.text });
+            history.push({ role: 'user', content: 'この段では、まだ道具を 1 つも呼んでいません。頼みのうち、道具で調べられる部分があれば呼んでください。無ければ、そのまま終えてください。' });
+            continue;
+          }
           if (calls.length === 0) {
             // 文で終わった。ツールの囲みが混じっていても、答えとしては残さない
             text = withoutToolBlocks(res.text);
@@ -1852,7 +1859,9 @@ export class RunEngine {
 
       // 呼び出しの記録は段の出力に残す。利用者の画面には出さず、管理者の画面の実行の詳細で見る（第49.7節。第 0.606.2 版）
       const final = answersHere && deferred.length === 0 && asked.length === 0 && text.trim() !== '';
-      const output = { text, tools: toolResults, ...(final ? { final } : {}), ...(record.length ? { record } : {}), ...(mode === 'plan' ? { planned: true } : {}), ...(selection.selected ? { selectedTools: selection.selected } : {}) };
+      // 何も調べていないことは、推論の文ではなく記録から次の段に伝える（第9.2.7節）
+      const idle = step.looksUp && toolResults.length === 0 && deferred.length === 0 && asked.length === 0;
+      const output = { text, tools: toolResults, ...(idle ? { note: NOTHING_LOOKED_UP } : {}), ...(final ? { final } : {}), ...(record.length ? { record } : {}), ...(mode === 'plan' ? { planned: true } : {}), ...(selection.selected ? { selectedTools: selection.selected } : {}) };
       await repo.updateRunStep(run.tenantId, {
         ...runStep, status: 'succeeded', output, endedAt: new Date().toISOString(),
       });
@@ -2739,7 +2748,7 @@ const AFTER_APPROVAL_NOTE = [
 /** ツールの説明と引数を、推論に渡す文にする（仕様書 第9.4.4節）。 */
 function describeTools(tools: Tool[]): string[] {
   return tools.map((t) => {
-    const props = Object.entries(t.args?.properties ?? {});
+    const props = offeredArgs(t);
     const req = new Set(t.args?.required ?? []);
     const argText = props.length === 0 ? (argsUnknown(t) ? ARGS_UNKNOWN_NOTE : '引数なし')
       : props.map(([k, v]) => `${k}（${v.type}${req.has(k) ? '・必須' : ''}${v.enum ? `・${v.enum.join('|')}` : ''}）: ${v.description}`).join('、');
@@ -2986,6 +2995,9 @@ export function previousResults(done: Pick<RunStep, 'stepId' | 'kind' | 'output'
     return { ...texts[i], ...(cut ? { tools: cut } : {}) };
   }), null, 1);
 }
+
+/** 調べる段が道具を 1 つも呼ばなかったとき、次の段に渡す事実。 */
+const NOTHING_LOOKED_UP = 'この段では、道具を 1 つも呼んでいない。何も探しておらず、何も読んでいない。';
 
 function buildStepPrompt(step: Step, input: Record<string, unknown>, previous: RunStep[], now: Date = new Date()): string {
   const instruction = step.type === 'agent' ? step.instruction : step.present;

@@ -210,6 +210,32 @@ const SEARCH_THEN_ANSWER: AgentDefinition = {
   ], constraints: [], limits: { maxSteps: 3, maxTokens: 100_000, timeoutSec: 60 },
 };
 
+/** 調べる段と答える段に分かれた見本の業務。 */
+const LOOK_THEN_ANSWER: AgentDefinition = {
+  ...SEARCH_THEN_ANSWER,
+  steps: [
+    { id: 'look', type: 'agent', instruction: '必要なものを読む。', looksUp: true },
+    { id: 'answer', type: 'agent', instruction: '答えをまとめる。', tools: [] },
+  ],
+};
+
+test('調べる段: 道具を 1 つも呼ばずに終えようとしたら、一度だけ促す', async () => {
+  const r = await play(LOOK_THEN_ANSWER, { 'knowledge.search': HITS }, [
+    () => ({ text: '変更はできません。' }), () => ({ call: { name: 'knowledge.search', args: { query: '特急' } } }), () => ({ text: '読みました。' }), () => ({ text: '特急を使えます。' }),
+  ], {}, { question: '特急の決まりを探して、直しておいて' });
+  assert.match(r.asked[1]!.prompt, /まだ道具を 1 つも呼んでいません/);
+  assert.deepEqual(r.names, ['knowledge.search']);
+  assert.equal(r.asked.length, 4);
+  assert.doesNotMatch(r.asked[3]!.prompt, /何も探しておらず/);
+});
+
+test('調べる段: 促しても呼ばなければ、何も調べていないことを次の段に伝え、二度は促さない', async () => {
+  const r = await play(LOOK_THEN_ANSWER, {}, [() => ({ text: '特にありません。' }), () => ({ text: 'ありません。' }), () => ({ text: 'こんにちは。' })], {}, { question: 'こんにちは' });
+  assert.equal(r.asked.length, 3);
+  assert.match(r.asked[2]!.prompt, /何も探しておらず/);
+  assert.equal(r.steps.at(-1)!.output.text, 'こんにちは。');
+});
+
 test('答えまで続けて書く段: 入力の言葉でプログラムが先に探し、推論は 1 回で答えまで書く', async () => {
   const r = await play(SEARCH_THEN_ANSWER, { 'knowledge.search': HITS }, [() => ({ text: '片道 100 km を超えれば特急を使えます（旅費規程）。' })], {}, { question: '出張で特急は使える？' });
   assert.equal(r.run.status, 'completed', r.run.failureReason ?? '');

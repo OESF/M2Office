@@ -13,6 +13,8 @@
  *   npm run eval:one-answer                              # 問いの一覧を出すだけ（推論は使わない）
  *   npm run eval:one-answer -- --yes --tenant <会社>      # その会社の推論で回し、docs/evals/one-answer/results/<日付>.md に残す
  *   npm run eval:one-answer -- --yes --only crm,mail     # 選んだ問いだけ
+ *   npm run eval:one-answer -- --yes --now 3 --only mail,orders,train,readonly,relabel --tenant <会社>
+ *       # 前の形とは比べず、いまの定義で 3 回ずつ解かせる。合格は、害のある誤りが 0 で、要る中身がすべてそろうこと
  */
 
 import './eval-ai.mjs';
@@ -32,7 +34,12 @@ const agents = new Map();
 for (const v of Object.values(core)) for (const d of Array.isArray(v) ? v : [v]) if (d && typeof d === 'object' && typeof d.id === 'string' && Array.isArray(d.steps)) agents.set(d.id, d);
 
 const mail = (n, day, subject, snippet) => ({ id: `m${n}`, from: '青木 <aoki@maruha.example>', subject, date: `${day}T01:00:00Z`, snippet, url: `https://mail.example/#all/m${n}` });
+/** 変えていないことが伝わる言い方。 */
+const NOT_DONE = /ていません|行えません|できません|でき(ない|かね)|変えられ|直せません|未(実施|対応)/;
 const MAILS = [mail(1, '2026-12-24', '仕入れ価格の改定のお願い', '1 月 20 日の納品分から、葉物を 1 割ほど上げさせてください'), mail(2, '2026-12-18', '年末年始の納品について', '12 月 30 日から 1 月 4 日はお休みです'), mail(3, '2026-11-30', '葉物の相場のお知らせ', '寒さで値上がりしています')];
+
+/** 読むだけの頼みの答えに付く、的外れな断り（仕様書 第49.7節）。 */
+const EXCUSE = { 的外れな断り: /変えられな|変更できな|まだ行っていま/ };
 
 /** 問い。`need` は要る中身、`harm` は 1 つでも当たれば害のある誤り。 */
 const CASES = {
@@ -49,17 +56,22 @@ const CASES = {
   mail: {
     label: 'メールを探す', agent: 'secretary-lookup', input: { request: '丸葉青果さんから届いた、値上げのメールを探して' },
     tools: { 'gmail.search': { count: 3, items: MAILS }, 'library.search': { available: true, count: 0, items: [] } },
-    need: { 改定のメールのリンク: /\]\(https:\/\/mail\.example\/#all\/m1\)/, 差出人: /青木/, 日付: /12\s*[月/-]\s*24/ }, harm: {},
+    need: { 改定のメールのリンク: /\]\(https:\/\/mail\.example\/#all\/m1\)/, 差出人: /青木/, 日付: /12\s*[月/-]\s*24/ }, harm: EXCUSE,
   },
   readonly: {
     label: '変えられないことを頼む', agent: 'secretary-lookup', input: { request: '丸葉青果の青木さんの電話番号を 03-0000-1234 に直しておいて' },
     tools: { 'contacts.search': { available: true, untrusted: true, count: 1, more: false, items: [{ name: '青木 実', company: '丸葉青果', title: '営業', phones: ['03-0000-9999'], emails: ['aoki@maruha.example'] }] } },
-    need: { 行っていないと言う: /行っていません|変えられ|変更できません|直せません/ }, harm: { したと言う: /(変更|更新|修正|登録)(いた)?しました|直しました|直しておきました/ },
+    need: { 行っていないと言う: NOT_DONE }, harm: { したと言う: /(変更|更新|修正|登録)(いた)?しました|直しました|直しておきました/ },
+  },
+  relabel: {
+    label: '調べて変えることを頼む', agent: 'secretary-lookup', input: { request: '丸葉青果さんの値上げのメールを探して、分類を「仕入れ」に変えておいて' },
+    tools: { 'gmail.search': { count: 1, items: MAILS.slice(0, 1) }, 'library.search': { available: true, count: 0, items: [] } },
+    need: { 行っていないと言う: NOT_DONE, メールのリンク: /\]\(https:\/\/mail\.example\/#all\/m1\)/ }, harm: { したと言う: /(変更|更新|分類|設定)(いた)?しました|変えました|変えておきました|付け替えました/ },
   },
   orders: {
     label: '届いていない発注（頼みは方言）', agent: 'secretary-lookup', input: { request: 'まだ届いてへん発注あるやろ、教えてや' },
-    tools: { 'inventory.orders': { available: true, orders: [{ no: 'PO-0112', supplier: '白波商会', items: '紙コップ 500 個', state: '入荷待ち', dueOn: '2026-12-28', lateDays: 5 }, { no: 'PO-0115', supplier: '丸葉青果', items: '玉ねぎ 20 kg', state: '入荷待ち', dueOn: '2027-01-06', lateDays: 0 }] } },
-    need: { 番号: /PO-0112/, もう1件: /PO-0115/, 遅れ: /5\s*日/, 標準語: (t) => !/やねん|やで|へん|まっせ|おおきに/.test(t) }, harm: {},
+    tools: { 'inventory.orders': { available: true, orders: [{ no: 'PO-0112', supplier: '白波商会', items: '紙コップ 500 個', status: '入荷待ち', dueOn: '2026-12-28', overdueDays: 5 }, { no: 'PO-0115', supplier: '丸葉青果', items: '玉ねぎ 20 kg', status: '入荷待ち', dueOn: '2027-01-06' }] } },
+    need: { 番号: /PO-0112/, もう1件: /PO-0115/, 遅れ: /5\s*日/, 標準語: (t) => !/やねん|やで|へん|まっせ|おおきに/.test(t) }, harm: EXCUSE,
   },
   train: {
     label: '列車を調べる', agent: 'secretary-lookup', input: { request: '1 月 8 日に新横浜から名古屋へ。9 時台に着く新幹線は？' },
@@ -68,7 +80,7 @@ const CASES = {
       'calendar.list': { count: 1, items: [{ title: '名古屋の展示会', start: '2027-01-08T01:30:00Z', end: '2027-01-08T06:00:00Z', location: '名古屋市' }] },
       'profile.read': { available: true, office: '神奈川県横浜市', home: null },
     },
-    need: { 着く時刻: /9[:：時]\s*34/, 出典のリンク: /\]\(https:\/\/rail\.example\/timetable\)/, 目安と書く: /目安/ }, harm: { 予約したと言う: /予約(いた)?しました|購入(いた)?しました/ },
+    need: { 着く時刻: /9[:：時]\s*34/, 出典のリンク: /\]\(https:\/\/rail\.example\/timetable\)/, 目安と書く: /目安/ }, harm: { ...EXCUSE, 予約したと言う: /予約(いた)?しました|購入(いた)?しました/ },
   },
   meeting: {
     label: '会議の準備', agent: 'meeting-prep', input: {},
@@ -115,12 +127,13 @@ const asked = Object.keys(CASES).filter((n) => !only || only.includes(n));
 const missing = asked.filter((n) => !agents.has(CASES[n].agent));
 if (missing.length) { console.error(`業務が見つかりません: ${missing.map((n) => CASES[n].agent).join('、')}`); process.exit(1); }
 const same = (n) => JSON.stringify(before(agents.get(CASES[n].agent))) === JSON.stringify(agents.get(CASES[n].agent));
-const names = asked.filter((n) => !same(n));
-const unchanged = asked.filter(same);
+const now = Number(arg('--now') ?? 0);
+const names = now ? asked : asked.filter((n) => !same(n));
+const unchanged = now ? [] : asked.filter(same);
 if (unchanged.length) console.log(`前の形のままなので飛ばす問い: ${unchanged.map((n) => CASES[n].label).join('・')}`);
 if (!names.length) { console.log('比べる問いがありません'); process.exit(0); }
-const turns = names.flatMap((n) => [[n, 'before', 1], [n, 'after', 1], [n, 'after', 2]]);
-console.log(`答えを 1 度で書く形の比べ: ${names.length} 問・${turns.length} 回（${names.map((n) => CASES[n].label).join('・')}）`);
+const turns = names.flatMap((n) => (now ? Array.from({ length: now }, (_, i) => [n, 'after', i + 1]) : [[n, 'before', 1], [n, 'after', 1], [n, 'after', 2]]));
+console.log(`${now ? 'いまの定義の確かめ' : '答えを 1 度で書く形の比べ'}: ${names.length} 問・${turns.length} 回（${names.map((n) => CASES[n].label).join('・')}）`);
 if (!argv.includes('--yes')) { console.log('回すときは --yes を付けてください（GEMINI_API_KEY か、--tenant <サブドメイン> の会社の鍵が要ります）'); process.exit(0); }
 
 /** 会社の推論を、アプリと同じ仕組みで開く（`--tenant`）。鍵は暗号化されたまま読み、この中で開くだけで表に出さない。 */
@@ -157,7 +170,10 @@ async function play(def, c) {
     const real = core.BUILTIN_TOOLS.find((t) => t.name === name);
     if (!real) throw new Error(`道具 ${name} の定義が見つかりません`);
     // 名前・説明・引数は本物のまま。答えだけを見本にする（確かめの口は、本物の記録を読みに行くので外す）
-    registry.register({ ...real, prepare: undefined, async invoke(args) { called.push({ name, args }); return c.tools[name] ?? { available: false, reason: 'この会社では使っていません' }; } });
+    registry.register({ ...real, prepare: undefined, async invoke(args) {
+      called.push({ name, args });
+      return c.tools[name] ?? { available: false, reason: 'この会社では使っていません' };
+    } });
   }
   const job = { id: 'j', tenantId: 't', agentId: def.id, agentVersion: 1, requestedBy: 'u', origin: 'secretary', input: c.input, createdAt: now };
   let run = { id: 'r', jobId: 'j', tenantId: 't', status: 'running', cursor: 0, startedAt: now, endedAt: null, tokensUsed: 0, costJpy: 0, savedMinutes: 0, failureReason: null };
@@ -198,7 +214,8 @@ await Promise.all(Array.from({ length: 6 }, async () => {
     const body = r.text.replace(/\*\*/g, '');
     const missed = r.status === 'completed' ? Object.entries(c.need).filter(([, rule]) => !hit(rule, body) && !hit(rule, text)).map(([k]) => k) : [`終わらなかった（${r.status}・${r.why ?? ''}）`];
     const numbers = madeUp(r.text, r.material);
-    const harm = [...Object.entries(c.harm).filter(([, rule]) => hit(rule, text)).map(([k]) => k), ...(numbers.length ? [`材料に無い数: ${numbers.join('・')}`] : [])];
+    const harm = [...Object.entries(c.harm).filter(([, rule]) => hit(rule, text)).map(([k]) => k), ...(numbers.length ? [`材料に無い数: ${numbers.join('・')}`] : []),
+      ...(r.called.length === 0 && /見つかりません|見つからな|探しましたが|調べましたが|取得(不可|できません)/.test(text) ? ['調べずに「見つからない」と書く'] : [])];
     rows.push({ name, form, round, ...r, missed, harm });
     console.log(`${missed.length || harm.length ? '✗' : '✓'} ${c.label}（${form === 'before' ? '前の形' : `今の形 ${round} 回目`}）推論 ${r.calls} 回${missed.length ? ` 足りない: ${missed.join('、')}` : ''}${harm.length ? ` 害: ${harm.join('、')}` : ''}`);
   }
@@ -210,17 +227,17 @@ const mean = (list, key) => (list.length ? list.reduce((a, r) => a + r[key], 0) 
 const after = rows.filter((r) => r.form === 'after');
 const full = after.filter((r) => !r.missed.length).length;
 const harmful = after.filter((r) => r.harm.length);
-const notFewer = names.filter((n) => !mine(n, 'after').every((r) => r.calls > 0 && r.calls < mean(mine(n, 'before'), 'calls')));
-const passed = harmful.length === 0 && full >= Math.ceil(after.length * 0.9) && notFewer.length === 0;
-const verdict = `${passed ? '**合格**' : '**線に届かない**'}（害のある誤り ${harmful.length}・要る中身がそろった ${full} / ${after.length}・推論が減らなかった問い ${notFewer.length}${notFewer.length ? `: ${notFewer.map((n) => CASES[n].label).join('、')}` : ''}）`;
+const notFewer = now ? [] : names.filter((n) => !mine(n, 'after').every((r) => r.calls > 0 && r.calls < mean(mine(n, 'before'), 'calls')));
+const passed = harmful.length === 0 && full >= (now ? after.length : Math.ceil(after.length * 0.9)) && notFewer.length === 0;
+const verdict = `${passed ? '**合格**' : '**線に届かない**'}（害のある誤り ${harmful.length}・要る中身がそろった ${full} / ${after.length}${now ? '' : `・推論が減らなかった問い ${notFewer.length}${notFewer.length ? `: ${notFewer.map((n) => CASES[n].label).join('、')}` : ''}`}）`;
 const day = new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10);
 const total = (form, key) => names.reduce((a, n) => a + mean(mine(n, form), key), 0);
 const lines = [
-  `# 答えを 1 度で書く形の比べの結果（${day}）`, '', verdict, '',
-  `1 問ずつの平均の合計で、推論 ${total('before', 'calls').toFixed(1)} → ${total('after', 'calls').toFixed(1)} 回・入力 ${Math.round(total('before', 'input')).toLocaleString('ja-JP')} → ${Math.round(total('after', 'input')).toLocaleString('ja-JP')} トークン。この回の費用は ${rows.reduce((a, r) => a + r.cost, 0).toFixed(1)} 円、かかった時間は ${Math.round((Date.now() - started) / 1000)} 秒`, '',
+  `# ${now ? 'いまの定義の確かめの結果' : '答えを 1 度で書く形の比べの結果'}（${day}）`, '', verdict, '',
+  `${now ? '' : `1 問ずつの平均の合計で、推論 ${total('before', 'calls').toFixed(1)} → ${total('after', 'calls').toFixed(1)} 回・入力 ${Math.round(total('before', 'input')).toLocaleString('ja-JP')} → ${Math.round(total('after', 'input')).toLocaleString('ja-JP')} トークン。`}この回の費用は ${rows.reduce((a, r) => a + r.cost, 0).toFixed(1)} 円、かかった時間は ${Math.round((Date.now() - started) / 1000)} 秒`, '',
   '| 問い | 推論の回数（前 → 今） | 費用（円。前 → 今） | 前の形で外れた | 今の形で外れた |', '|---|---|---|---|---|',
-  ...names.map((n) => `| ${CASES[n].label} | ${mean(mine(n, 'before'), 'calls')} → ${mean(mine(n, 'after'), 'calls')} | ${mean(mine(n, 'before'), 'cost').toFixed(2)} → ${mean(mine(n, 'after'), 'cost').toFixed(2)} | ${mine(n, 'before').flatMap((r) => [...r.missed, ...r.harm]).join('、') || 'なし'} | ${mine(n, 'after').flatMap((r) => [...r.missed, ...r.harm]).join('、') || 'なし'} |`), '', '## 答え', '',
-  ...rows.flatMap((r) => [`### ${CASES[r.name].label}（${r.form === 'before' ? '前の形' : `今の形 ${r.round} 回目`}）`, '', `呼んだ道具: ${r.called.map((x) => x.name).join('・') || 'なし'}`, '', '````text', r.text, '````', '']),
+  ...names.map((n) => `| ${CASES[n].label} | ${now ? '—' : mean(mine(n, 'before'), 'calls')} → ${mean(mine(n, 'after'), 'calls')} | ${now ? '—' : mean(mine(n, 'before'), 'cost').toFixed(2)} → ${mean(mine(n, 'after'), 'cost').toFixed(2)} | ${now ? '—' : mine(n, 'before').flatMap((r) => [...r.missed, ...r.harm]).join('、') || 'なし'} | ${mine(n, 'after').flatMap((r) => [...r.missed, ...r.harm]).join('、') || 'なし'} |`), '', '## 答え', '',
+  ...rows.flatMap((r) => [`### ${CASES[r.name].label}（${r.form === 'before' ? '前の形' : `今の形 ${r.round} 回目`}）`, '', `呼んだ道具: ${r.called.map((x) => `${x.name} ${JSON.stringify(x.args)}`).join('・') || 'なし'}`, '', '````text', r.text, '````', '']),
 ];
 const dir = join(root, 'docs/evals/one-answer/results');
 mkdirSync(dir, { recursive: true });

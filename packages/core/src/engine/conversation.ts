@@ -6,7 +6,7 @@
  * 症状ごとに指示を足さない。変えるときは版を上げ、問題集で測ってから変える（Q-377）。
  */
 
-import { ARGS_UNKNOWN_NOTE, argsUnknown, type Tool } from '../tools/registry.js';
+import { ARGS_UNKNOWN_NOTE, argsUnknown, offeredArgs, type Tool } from '../tools/registry.js';
 import type { LlmProvider, LlmResponse } from '../llm/provider.js';
 import type { LlmChatMessage, LlmToolCall, LlmToolSpec } from '../llm/tools.js';
 import { parseToolCalls } from './tool-protocol.js';
@@ -112,7 +112,7 @@ export function handedFilesText(files: HandedFile[]): string {
 export function jsonSchemaOf(tool: Tool): Record<string, unknown> {
   if (tool.jsonSchema) return tool.jsonSchema;
   const props: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(tool.args?.properties ?? {})) {
+  for (const [k, v] of offeredArgs(tool)) {
     props[k] = { type: v.type, description: v.description, ...(v.enum ? { enum: v.enum } : {}), ...(v.items ? { items: { type: v.items.type, description: v.items.description } } : {}) };
   }
   return { type: 'object', properties: props, ...(tool.args?.required?.length ? { required: tool.args.required } : {}) };
