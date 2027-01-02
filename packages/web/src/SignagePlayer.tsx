@@ -9,10 +9,10 @@
  */
 
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
-import { activeSignageBand, type SignageBand } from '@m2office/shared';
+import { activeSignageBand, type SignageBand, type SignageTextPlace } from '@m2office/shared';
 import { APP_VERSION } from './version.js';
 import { JinglePlayer } from './signage-audio.js';
-import { HtmlFrame, InterruptText } from './signage-view.js';
+import { HtmlFrame, InterruptText, type TextImage } from './signage-view.js';
 
 /** 端末に置く画面の鍵・最後の状態・夜中の読み直しの日の名前。 */
 const KEY_STORE = 'm2o-signage-key';
@@ -47,8 +47,10 @@ interface PlayState {
   entries: { assetId: string; seconds: number | null; sound?: boolean }[];
   /** 時間帯の流れ（第31.6.6節。前の版のサーバーには無い） */
   bands?: (SignageBand & { entries: { assetId: string; seconds: number | null; sound?: boolean }[] })[];
-  assets: { id: string; kind: 'image' | 'video' | 'html'; mime: string; sha256: string; bytes: number; width: number; height: number; durationMs: number | null; caption?: string | null }[];
+  assets: { id: string; kind: 'image' | 'video' | 'html'; mime: string; sha256: string; bytes: number; width: number; height: number; durationMs: number | null; caption?: string | null; textPlace?: SignageTextPlace | null }[];
   interruptAssets?: string[];
+  /** 呼び出しの背景の画像（画面の向きごと。第31.19.2節。前の版のサーバーには無い） */
+  callBacks?: { landscape?: string; portrait?: string };
   sounds?: { id: string; mime: string }[];
   interrupts?: PlayInterrupt[];
   jingle?: string;
@@ -63,7 +65,7 @@ interface PlayState {
 interface Layer { seq: number; assetId: string; kind: 'image' | 'video' | 'html'; url: string; html: string | null; thumb: string | null; seconds: number; durationMs: number | null; caption: string | null; sound: boolean }
 
 /** 出している割り込み（素材なら中身を開いたもの）。 */
-interface Showing { item: PlayInterrupt; url: string | null; html: string | null; kind: 'text' | 'image' | 'html' }
+interface Showing { item: PlayInterrupt; url: string | null; html: string | null; kind: 'text' | 'image' | 'html'; /** 文をのせる画像 */ image: TextImage | null }
 
 /** 割り込みを出せる時間（作ってから。第31.7.2節）。 */
 const EXPIRE_MS = 2 * 60_000;
@@ -474,7 +476,14 @@ function Player({ screenKey, onUnregistered }: { screenKey: string; onUnregister
     let kind: Showing['kind'] = 'text';
     let url: string | null = null;
     let html: string | null = null;
-    if (item.kind === 'asset') {
+    let image: TextImage | null = null;
+    if (item.kind === 'text') {
+      // 一緒に送られた画像か、会社の呼び出しの背景の上に出す。まだ取り置けていなければ、待たずに背景色の上に出す
+      const id = item.assetId ?? state?.callBacks?.[state.screen.orientation];
+      const a = id ? state?.assets.find((x) => x.id === id && x.kind === 'image') : undefined;
+      const blob = a ? await cached(cacheUrl(a.sha256)) : null;
+      if (a && blob) { url = URL.createObjectURL(blob); image = { url, width: a.width, height: a.height, place: a.textPlace ?? null }; }
+    } else {
       const a = state?.assets.find((x) => x.id === item.assetId);
       const blob = a ? await cached(cacheUrl(a.sha256)) : null;
       if (!a || !blob) { void playFetch(`/interrupts/${item.id}/ended`, { method: 'POST' }, screenKey).catch(() => undefined); return false; }
@@ -482,7 +491,7 @@ function Player({ screenKey, onUnregistered }: { screenKey: string; onUnregister
       if (kind === 'html') html = await blob.text(); else url = URL.createObjectURL(blob);
     }
     pauseFlow();
-    const s: Showing = { item, url, html, kind };
+    const s: Showing = { item, url, html, kind, image };
     showingRef.current = s;
     setShowing(s);
     if (item.state === 'waiting') void playFetch(`/interrupts/${item.id}/started`, { method: 'POST' }, screenKey).catch(() => undefined);
@@ -681,7 +690,7 @@ function Player({ screenKey, onUnregistered }: { screenKey: string; onUnregister
           })}
         {showing && (
           <div className="signage-int" key={showing.item.id}>
-            {showing.kind === 'text' && <InterruptText text={showing.item.text ?? ''} number={showing.item.number} color={ps?.color ?? '#1f3a5f'} />}
+            {showing.kind === 'text' && <InterruptText text={showing.item.text ?? ''} number={showing.item.number} color={ps?.color ?? '#1f3a5f'} image={showing.image} />}
             {showing.kind === 'image' && showing.url && (
               <>
                 <div className="signage-bg" style={{ backgroundImage: `url(${showing.url})` }} />

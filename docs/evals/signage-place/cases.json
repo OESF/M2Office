@@ -1,0 +1,124 @@
+{
+  "cases": [
+    {
+      "id": "shopkeeper",
+      "width": 926,
+      "height": 521,
+      "subject": "店主の顔",
+      "box": [
+        0.26,
+        0.13,
+        0.48,
+        0.48
+      ]
+    },
+    {
+      "id": "office-man",
+      "width": 960,
+      "height": 540,
+      "subject": "男性の顔",
+      "box": [
+        0.61,
+        0.06,
+        0.8,
+        0.42
+      ]
+    },
+    {
+      "id": "panel",
+      "width": 938,
+      "height": 528,
+      "subject": "操作の盤",
+      "box": [
+        0.5,
+        0.05,
+        0.93,
+        0.92
+      ]
+    },
+    {
+      "id": "book-left",
+      "width": 938,
+      "height": 528,
+      "subject": "本と電球",
+      "box": [
+        0.05,
+        0.12,
+        0.5,
+        0.88
+      ]
+    },
+    {
+      "id": "shelf-left",
+      "width": 914,
+      "height": 514,
+      "subject": "棚と人",
+      "box": [
+        0.05,
+        0.02,
+        0.54,
+        0.95
+      ]
+    },
+    {
+      "id": "ships",
+      "width": 960,
+      "height": 540,
+      "subject": "船団と操縦する人",
+      "box": [
+        0.27,
+        0.03,
+        0.88,
+        0.68
+      ]
+    },
+    {
+      "id": "meeting",
+      "width": 960,
+      "height": 540,
+      "subject": "会議の人たち",
+      "box": [
+        0.1,
+        0.38,
+        0.95,
+        0.86
+      ]
+    },
+    {
+      "id": "shopkeeper-tall",
+      "width": 339,
+      "height": 602,
+      "subject": "店主の顔",
+      "box": [
+        0.25,
+        0.11,
+        0.76,
+        0.47
+      ]
+    },
+    {
+      "id": "woman-tall",
+      "width": 540,
+      "height": 960,
+      "subject": "女性の顔",
+      "box": [
+        0.1,
+        0.1,
+        0.72,
+        0.42
+      ]
+    },
+    {
+      "id": "meeting-tall",
+      "width": 540,
+      "height": 960,
+      "subject": "会議の人たち",
+      "box": [
+        0.0,
+        0.41,
+        1,
+        0.9
+      ]
+    }
+  ]
+}

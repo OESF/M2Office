@@ -145,6 +145,77 @@ export interface SignageScreen {
   registeredAt: string;
 }
 
+/** 画像の上に文をのせるときの、字を置く所（第31.19.2節）。 */
+export type SignageTextPlace = 'top' | 'bottom' | 'left' | 'right' | 'center';
+
+/** 字を置く所の呼び方。 */
+export const SIGNAGE_TEXT_PLACES: Record<SignageTextPlace, string> = { top: '上', bottom: '下', left: '左', right: '右', center: '中央' };
+
+/** 縦横から向きを決める（正方形は横とみなす）。 */
+export const signageShape = (width: number, height: number): SignageOrientation => (width >= height ? 'landscape' : 'portrait');
+
+/** その画像で選べる字の置き場所。縦の画像では、左と右は狭すぎるので選べない。 */
+export function signageTextPlaces(width: number, height: number): SignageTextPlace[] {
+  return signageShape(width, height) === 'landscape' ? ['top', 'bottom', 'left', 'right', 'center'] : ['top', 'bottom', 'center'];
+}
+
+/** 後ろで改行してよい助詞（第31.7.1節）。 */
+const PARTICLES = new Set(['は', 'が', 'を', 'に', 'へ', 'で', 'と', 'の', 'も', 'や']);
+const isMark = (s: string) => /^[、。，．,.!！?？）」』】・]+$/.test(s);
+
+/**
+ * 割り込みの文を、途中で改行しないまとまりに分ける（句読点・助詞・空白の後ろだけで切る。第31.7.1節）。純粋な関数。
+ *
+ * @returns つなげると元の文に戻るまとまり。単語の境目を調べられない環境では、文のまま 1 つ
+ */
+export function signagePhrases(text: string): string[] {
+  if (typeof Intl === 'undefined' || !('Segmenter' in Intl)) return [text];
+  const words = [...new Intl.Segmenter('ja', { granularity: 'word' }).segment(text)].map((x) => x.segment);
+  const out: string[] = [];
+  let cur = '';
+  words.forEach((w, i) => {
+    // 助詞だけのまとまり（番号を外した後の「の方」の「の」）では切らない
+    const alone = cur === '';
+    cur += w;
+    const next = words[i + 1];
+    if (next === undefined || isMark(next)) return;
+    if (isMark(w) || /^\s+$/.test(w) || (PARTICLES.has(w) && !alone)) { out.push(cur); cur = ''; }
+  });
+  return cur ? [...out, cur] : out;
+}
+
+/** 画像の上の字の大きさが、画面の短い辺のこの割合を下回るなら、画像を使わずに全面で出す（読めることを先にする）。 */
+export const SIGNAGE_MIN_TEXT = 0.05;
+
+/**
+ * 画像の上で、文を収める範囲（第31.19.2節）。純粋な関数。
+ *
+ * 画像と画面の向きが違うと、画像の外に広い余白ができる。そのときは置き場所の決まりによらず余白に出し、画像に重ねない。
+ *
+ * @param stage 画面の縦横（回した後）
+ * @returns 左上からの位置と大きさ（`stage` と同じ単位）
+ */
+export function signageTextBox(place: SignageTextPlace | null, image: { width: number; height: number }, stage: { width: number; height: number }): { left: number; top: number; width: number; height: number; place: SignageTextPlace } {
+  const { width: W, height: H } = stage;
+  const wide = signageShape(W, H) === 'landscape';
+  const same = signageShape(image.width, image.height) === signageShape(W, H);
+  const p: SignageTextPlace = !same ? (wide ? 'right' : 'bottom') : signageTextPlaces(image.width, image.height).includes(place ?? 'bottom') ? place ?? 'bottom' : 'bottom';
+  const scale = Math.min(W / Math.max(1, image.width), H / Math.max(1, image.height));
+  // 余白の広さ（向きが違うときだけ使う。画像は中央に収まっている）
+  const gapX = (W - image.width * scale) / 2;
+  const gapY = (H - image.height * scale) / 2;
+  const mx = W * 0.03;
+  const my = H * 0.04;
+  // 余白に出すときは、画像との間を 1% 空ける
+  const sideW = same ? W * 0.45 : Math.max(W * 0.25, gapX - W * 0.01);
+  const bandH = same ? H * (wide ? 0.38 : 0.3) : Math.max(H * 0.2, gapY - my - H * 0.01);
+  if (p === 'left') return { left: mx, top: my, width: sideW - mx, height: H - my * 2, place: p };
+  if (p === 'right') return { left: W - sideW, top: my, width: sideW - mx, height: H - my * 2, place: p };
+  if (p === 'top') return { left: mx, top: my, width: W - mx * 2, height: bandH, place: p };
+  if (p === 'center') return { left: W * 0.08, top: H * 0.25, width: W * 0.84, height: H * 0.5, place: p };
+  return { left: mx, top: H - my - bandH, width: W - mx * 2, height: bandH, place: p };
+}
+
 /** 素材の種類。 */
 export type SignageAssetKind = 'image' | 'video' | 'html';
 
@@ -165,6 +236,10 @@ export interface SignageAsset {
   isInterrupt: boolean;
   /** 割り込みの素材にしたときの音（`null` なら会社の既定）。 */
   jingle: string | null;
+  /** 文をのせるときの字の置き場所（画像だけ。決めていなければ `null` で、下に出す。第31.19.2節）。 */
+  textPlace: SignageTextPlace | null;
+  /** 呼び出しの背景に使う画像か（会社に、横と縦で 1 枚ずつ。第31.19.2節）。 */
+  isCallBack: boolean;
   /**
    * 動画の下に重ねて出す字幕（コラムから作った動画の題名と一言。第32.18.6節）。無ければ `null`。
    *
@@ -281,7 +356,7 @@ export interface SignageInterruptInput {
   number?: string;
   /** 場所（言い回しに差し込む）。 */
   place?: string;
-  /** 割り込みの素材の ID。 */
+  /** 割り込みの素材の ID。文か番号を一緒に送ると、その画像の上に文を出す（第31.19.2節）。 */
   assetId?: string;
   /** 出す先の画面の ID（無ければすべて）。 */
   screens?: string[];
@@ -297,6 +372,7 @@ export interface SignagePlayInterrupt {
   text: string | null;
   /** 大きく出す番号（文の先頭）。 */
   number: string | null;
+  /** 素材。`kind` が `text` なら、文をのせる画像（無ければ呼び出しの背景か、背景色）。 */
   assetId: string | null;
   seconds: number;
   /** 鳴らす音（鳴らさなければ `null`）。 */

@@ -5196,6 +5196,25 @@ console.log('\n■ 63. サイネージ（内蔵の拡張。第31章の段 1・�
       && i5.status === 201 && i6.status === 422 && st5.body?.interruptAssets?.includes(pic.body.asset.id) && st5.body.interrupts?.[0]?.jingle === 'bell'
       ? ok('サイネージの割り込みの素材は画像と HTML だけで、素材ごとの音で鳴る。HTML は外への参照を断り、外と通信させない見出しを付けて返す')
       : ng('サイネージの割り込みの素材・HTML が合わない', JSON.stringify({ setInt: setInt.status, vidInt: vidInt.status, html: html.body, bad: htmlBad.body, csp, i5: i5.body, i6: i6.status, st5: st5.body?.interrupts }).slice(0, 700));
+
+    // 画像の上の文（第31.19.2節）: 呼び出しの背景は向きごとに 1 枚で、管理者だけが変えられる。文と画像を一緒に送ると両方が画面に届く
+    const patchPic = (id, body, who = 'admin') => call('a', `/v1/signage/assets/${id}`, { method: 'PATCH', body: JSON.stringify(body) }, who);
+    const pic2 = await upload(png(900, 600, 11), '店内.png');
+    const back1 = await patchPic(pic.body.asset.id, { isCallBack: true });
+    const back2 = await patchPic(pic2.body.asset.id, { isCallBack: true, textPlace: 'left' });
+    const backHtml = await patchPic(html.body?.asset?.id, { isCallBack: true });
+    const badPlace = await patchPic(pic2.body.asset.id, { textPlace: 'corner' });
+    const memberPatch = [await patchPic(pic2.body.asset.id, { isCallBack: false }, 'member'), await patchPic(pic2.body.asset.id, { textPlace: 'top' }, 'member'), await patchPic(pic.body.asset.id, { textPlace: 'top' }, 'member')].map((x) => x.status).join();
+    const both = await call('a', '/v1/signage/interrupts', { method: 'POST', body: JSON.stringify({ assetId: pic.body.asset.id, text: '食パン 10 時', screens: [sid3] }) });
+    const htmlText = await call('a', '/v1/signage/interrupts', { method: 'POST', body: JSON.stringify({ assetId: html.body?.asset?.id, text: '食パン', screens: [sid3] }) });
+    const listed = (await call('a', '/v1/signage/assets')).body?.assets ?? [];
+    const st6 = await play('/state', {}, k3);
+    const shown = st6.body?.interrupts?.find((x) => x.text === '食パン 10 時');
+    back1.status === 200 && back2.status === 200 && backHtml.status === 400 && badPlace.status === 400 && memberPatch === '403,403,200' && both.status === 201 && htmlText.status === 422
+      && listed.filter((x) => x.isCallBack).map((x) => x.id).join() === pic2.body.asset.id && st6.body?.callBacks?.landscape === pic2.body.asset.id && !st6.body.callBacks.portrait
+      && st6.body.assets.find((x) => x.id === pic2.body.asset.id)?.textPlace === 'left' && shown?.kind === 'text' && shown.assetId === pic.body.asset.id
+      ? ok('サイネージの呼び出しの背景は向きごとに 1 枚だけで、管理者だけが変えられる。文と画像を一緒に送ると、両方が画面に届く。HTML には文をのせられない')
+      : ng('サイネージの画像の上の文が合わない', JSON.stringify({ back1: back1.body, back2: back2.body, backHtml: backHtml.status, badPlace: badPlace.status, memberPatch, both: both.body, htmlText: htmlText.status, backs: st6.body?.callBacks, shown }).slice(0, 900));
     await call('a', '/v1/signage/clear', { method: 'POST', body: '{}' });
 
     // 呼び出しの受け口は第 0.346.0 版で外した（外のシステムからは外部のアプリの機能で出す）。道も管理の操作も残っていない

@@ -110,14 +110,14 @@ const SCREENS = [
   ['年末年始の休み', { headline: '年末年始の休み', period: '12 月 29 日（火）〜 1 月 4 日（月）', detail: '新年は 1 月 5 日（火）の 10 時から開けます。', note: 'どうぞよいお年をお迎えください', color: null }],
   ['名入れのご案内', { headline: '名入れ 3 日で', period: 'ペン・ノート・手帳', detail: '1 点から承ります。', note: '受付はレジで', color: '#6b4a8c' }],
 ];
-const ASSETS = SCREENS.map(([name], i) => ({ id: `as${i}`, kind: 'image', name, mime: 'image/png', bytes: 420000, sha256: '', width: 1920, height: 1080, durationMs: null, hasThumbnail: true, isInterrupt: i === 3, jingle: null, caption: null, narration: false, createdAt: ago(60 * 24 * 5), screens: i === 3 ? [] : ['sc1'] }));
+const ASSETS = SCREENS.map(([name], i) => ({ id: `as${i}`, kind: 'image', name, mime: 'image/png', bytes: 420000, sha256: '', width: 1920, height: 1080, durationMs: null, hasThumbnail: true, isInterrupt: i === 3, isCallBack: false, textPlace: i === 3 ? 'bottom' : null, jingle: null, caption: null, narration: false, createdAt: ago(60 * 24 * 5), screens: i === 3 ? [] : ['sc1'] }));
 const screenOf = (id, name, current) => ({ id, name, orientation: 'landscape', rotation: 0, volume: 40, transition: 'fade', kenBurns: false, flowVersion: 3, lastSeenAt: NOW, onlineSince: ago(60 * 6), lastReport: { current, flowVersion: 3, cached: 4, uncached: [], failed: [], pageVersion: '', viewport: { width: 1920, height: 1080 }, storageFree: null, audio: true }, online: true, registeredAt: NOW });
 const interrupt = (id, text, min, origin) => ({ id, kind: 'text', text, assetId: null, origin, seconds: 15, createdAt: ago(min), targets: [{ screenId: 'sc1', state: 'done', startedAt: ago(min), endedAt: ago(min) }] });
 const phrase = (id, template, count, hasNumber = false) => ({ id, template, hasNumber, count });
 const BAND = { id: 'bd1', start: '17:00', end: '20:00', days: 63 };
 const signageAnswer = async ({ path }) => {
   const [p, query = ''] = path.replace(/^\/v1/, '').split('?');
-  if (p === '/signage') return json({ screens: [screenOf('sc1', '入口', 'as0'), screenOf('sc2', 'レジの横', 'as2')], usage: { bytes: 1680000, limit: 2 * 1024 ** 3 }, maxScreens: 3, settings: { enabled: true, imageSeconds: 15, color: null, interruptSeconds: 15, chime: true, jingle: '', callTemplate: '', callTemplateNoPlace: '', stockNotices: false }, admin: true });
+  if (p === '/signage') return json({ screens: [screenOf('sc1', '入口', 'as0'), screenOf('sc2', 'レジの横', 'as2')], usage: { bytes: 1680000, limit: 2 * 1024 ** 3 }, maxScreens: 3, settings: { enabled: true, imageSeconds: 15, color: null, interruptSeconds: 15, chime: true, jingle: '', callTemplate: '', callTemplateNoPlace: '', stockNotices: false }, color: '#1f3a5f', admin: true });
   if (p === '/signage/assets') return json({ assets: ASSETS });
   if (p === '/signage/interrupts') return json({ interrupts: [interrupt('i1', '12 番の方、レジへどうぞ', 4, 'mobile'), interrupt('i2', '名入れの受付は 2 階です', 38, 'secretary')] });
   if (p === '/signage/sounds') return json({ sounds: [] });
@@ -136,7 +136,7 @@ await take(signageAnswer, [
   part('sg-screens', signage, [wait(1200), card('.signage-screens'), marks([[1, '.signage-screen .signage-name', '', 'right'], [2, '.signage-screen .badge'], [3, '.signage-screen .signage-settings'], [4, '.signage-add input']])], 1040),
   part('sg-flow', signage, [wait(1200), card('.signage-flow'), marks([[1, '.signage-bands'], [2, '.signage-entries > *'], [3, '.signage-entries .num-input', '', 'top'], [4, '.signage-entries .switch', '', 'top'], [5, '.signage-flow button', 'ファイルを選ぶ', 'bottom']])], 1040),
   part('sg-band', signage, [wait(1200), "[...document.querySelectorAll('.signage-bands button')][1].click()", wait(), card('.signage-flow'), marks([[1, '.signage-bands button:nth-child(2)', '', 'top'], [2, '.signage-band-edit'], [3, '.signage-days', '', 'top']])], 1040),
-  part('sg-assets', signage, [wait(1200), card('.signage-assets'), marks([[1, '.signage-assets button', 'ファイルを選ぶ', 'bottom'], [2, '.signage-asset .signage-thumb'], [3, '.signage-asset:nth-child(4) label.check', '', 'left']])], 1040),
+  part('sg-assets', signage, [wait(1200), card('.signage-assets'), marks([[1, '.signage-assets button', 'ファイルを選ぶ', 'bottom'], [2, '.signage-asset .signage-thumb'], [3, '.signage-asset:nth-child(4) label.check', '', 'left'], [4, '.signage-asset:nth-child(4) select', '', 'left']])], 1040),
   part('sg-message', signage, [wait(1200), card('.m-sig-compose'), "document.querySelectorAll('.m-sig-targets, .m-sig-buttons, .m-sig-options').forEach((x) => { x.style.display = ''; });", marks([[1, '.m-sig-targets'], [2, '.m-sig-buttons'], [3, '.m-sig-compose'], [4, '.m-sig-options']])], 1040),
   ['sg-staff', STAFF, [type('.phone:nth-child(2) .m-sig-compose input, .phone:nth-child(2) .m-sig-compose textarea', '本日は 18 時まで営業します'), off('.phone:nth-child(1) .m-sig-section:nth-of-type(2), .phone:nth-child(2) .m-sig-section:nth-of-type(1)'), wait(600),
     marks([[1, '.phone:nth-child(1) .m-sig-targets'], [2, '.phone:nth-child(1) .m-sig-buttons'], [3, '.phone:nth-child(1) .m-sig-compose'], [4, '.phone:nth-child(2) .m-sig-screen']])], { path: '/expense-entry', width: 940 }],

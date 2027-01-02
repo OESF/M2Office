@@ -25,6 +25,8 @@ export interface MediaSignage {
   addVideo(tenantId: string, userId: string, mp4: Uint8Array, name: string, poster: Uint8Array | null, o: { aiMade: boolean; sound: boolean }): Promise<{ assetId: string } | { error: string }>;
   /** 画面のスケジュールの最後に足す。`replace` の素材が入っていれば、その場所で入れ替える。 */
   place(tenantId: string, userId: string, screenId: string, assetId: string, replace: string | null): Promise<{ error: string } | null>;
+  /** 素材を、呼び出しの背景にする（第31.19.2節。管理者だけ）。 */
+  callBack(tenantId: string, userId: string, assetId: string): Promise<{ error: string } | null>;
 }
 
 /** サイネージの処理を、{@link MediaSignage} にする。 */
@@ -50,5 +52,10 @@ export function signageForMedia(svc: SignageService, access: (tenantId: string, 
     },
     addVideo: (t, userId, mp4, name, poster, o) => add(t, userId, mp4, { mime: 'video/mp4', name, thumbnail: poster ? thumbnailPng(poster) : null, aiMade: o.aiMade, narration: o.sound }),
     place: (t, userId, screenId, assetId, replace) => svc.putInFlows(t, userId, screenId, assetId, replace),
+    async callBack(t, userId, assetId) {
+      if (!(await svc.deps.repo.findUserById(t, userId))?.roles.includes('admin')) return { error: '呼び出しの背景を変えられるのは管理者です' };
+      const r = await svc.setInterruptAsset(t, userId, assetId, { isCallBack: true });
+      return 'error' in r ? r : null;
+    },
   };
 }

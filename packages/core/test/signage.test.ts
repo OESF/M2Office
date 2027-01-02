@@ -6,15 +6,18 @@
  * 段 2: 割り込みの文の整え方・よく出す案内の形・受け口の骨組み（値を渡さない）・音の形式・HTML の外への参照・秘書への依頼の見分け方（第31.7節〜第31.9節）。
  */
 
+import { randomUUID } from 'node:crypto';
+import pg from 'pg';
+import { dbTest } from './db.js';
 import { mp4 } from './mp4-fixture.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { activeSignageBand, signageBandLabel, signageBandsOverlap, signageDaysLabel, signageMinutes } from '@m2office/shared';
+import { activeSignageBand, signageBandLabel, signagePhrases, signageTextBox, signageTextPlaces, type SignageTextPlace, signageBandsOverlap, signageDaysLabel, signageMinutes } from '@m2office/shared';
 import {
   readMp4, imageSize, usualSlot, jstSlot, cleanReport, normalizeText, fillTemplate, leadingNumber, phraseTemplate,
   soundMime, externalRefs, signageRequest, signageFileRequest, stockChanges, stockCardText, applyStockChanges, sweepStockNotices,
   isPlaceholderAssetName, cleanAiAssetName, signageConfirmText, SIGNAGE_YES, SIGNAGE_NO,
-  type SignageService,
+  PostgresSignageStore, readTextPlace, answerSignage, SignageInterrupts, type SignageService,
 } from '../src/index.js';
 
 const reader = (b: Buffer) => async (o: number, l: number) => new Uint8Array(b.subarray(o, Math.min(b.length, o + l)));
@@ -295,4 +298,152 @@ test('流れの止めた行: 流れには残し、画面の再生には渡さな
   assert.deepEqual(s.entries, [{ assetId: 'a1', seconds: null }], '止めた行は渡さない');
   assert.deepEqual(s.bands[0]!.entries, [], '時間帯の流れが全部止まっていれば空（端末はいつもの流れを流す）');
   assert.deepEqual(s.assets.map((a) => a.id), ['a1'], '止めた行だけの素材は取り置かせない');
+});
+
+test('画像の上の字: 置き場所の側の空いた所に収め、画面からはみ出さない。画像と画面の向きが違えば、画像の外の余白に出す（第31.19.2節）', () => {
+  const wide = { width: 1920, height: 1080 };
+  const tall = { width: 1080, height: 1920 };
+  for (const [image, stage] of [[wide, wide], [tall, tall], [wide, tall], [tall, wide]] as const) {
+    for (const p of ['top', 'bottom', 'left', 'right', 'center', null] as (SignageTextPlace | null)[]) {
+      const b = signageTextBox(p, image, stage);
+      assert.ok(b.left >= 0 && b.top >= 0 && b.left + b.width <= stage.width + 0.01 && b.top + b.height <= stage.height + 0.01, `${p} がはみ出さない`);
+      assert.ok(b.width >= stage.width * 0.2 && b.height >= stage.height * 0.15, `${p} が狭すぎない`);
+    }
+  }
+  assert.equal(signageTextBox(null, wide, wide).place, 'bottom', '決めていなければ下');
+  assert.equal(signageTextBox('left', tall, tall).place, 'bottom', '縦の画像の左は、下にする');
+  // 横の画像を縦の画面に出すと、画像は縦の中央の 607 画素。字はその下に出る
+  assert.ok(signageTextBox('top', wide, tall).top >= (1920 + 1080 * 9 / 16) / 2, '画像に重ならない');
+  assert.ok(signageTextBox('top', tall, wide).left >= (1920 + 1080 * 9 / 16) / 2, '画像に重ならない');
+  assert.deepEqual(signageTextPlaces(1080, 1920), ['top', 'bottom', 'center']);
+});
+
+test('字の置き場所: AI に渡すのは画像だけ。選べない所や読めない答えなら決めない', async () => {
+  const seen: string[] = [];
+  const llm = (text: string) => ({ extractFromImage: async (i: { prompt: string }) => { seen.push(i.prompt); return { text, tokensUsed: 1 }; } }) as never;
+  const wide = { bytes: new Uint8Array([1]), mimeType: 'image/png', width: 1920, height: 1080 };
+  assert.equal(await readTextPlace(llm('{"subject":"右のパン","place":"left"}'), wide), 'left');
+  assert.equal(await readTextPlace(llm('{"subject":"右のパン","place":"left"}'), { ...wide, width: 1080, height: 1920 }), null, '縦の画像では左を選べない');
+  assert.ok(!/left/.test(seen[1]!), '選べない所は、選ぶ中に入れない');
+  assert.equal(await readTextPlace(llm('下がよいです'), wide), null);
+  assert.equal(await readTextPlace({} as never, wide), null, '画像を見られない AI');
+});
+
+test('秘書の頼み: 呼び出しの背景・字の置き場所・画像にのせる文を見分け、ほかの頼みと取り違えない（第31.19.2節）', () => {
+  assert.deepEqual(signageFileRequest('この画像を呼び出しの背景にして'), { kind: 'call-back' });
+  assert.deepEqual(signageRequest('店内の写真を呼び出しの背景にして'), { kind: 'call-back', assetHint: '店内の写真' });
+  assert.equal(signageRequest('この画像を呼び出しの背景にして'), null, '何を指すかは会話から読む');
+  for (const m of ['呼び出しの背景をやめて', '呼び出しの背景を消して', '呼び出しの背景の画像を外して']) assert.deepEqual(signageRequest(m), { kind: 'call-back', off: true }, m);
+  assert.deepEqual(signageRequest('呼び出しの字を左に出して'), { kind: 'text-place', place: 'left' });
+  assert.deepEqual(signageRequest('焼き上がりの案内の字を真ん中にして'), { kind: 'text-place', assetHint: '焼き上がり', place: 'center' });
+  assert.equal(signageRequest('字を左に出して'), null, '作っている画像の直しかもしれないので、会話に回す');
+  const on = { kind: 'show', assetHint: '焼き上がり', text: '食パン 10 時', screens: [], seconds: undefined, chime: undefined };
+  assert.deepEqual(signageRequest('焼き上がりの画像に、食パン 10 時と出して'), on);
+  assert.deepEqual(signageRequest('焼き上がりの画像に「食パン 10 時」を出して'), on);
+  assert.equal(signageConfirmText(on as never), 'すべての画面に「焼き上がり」の画像に「食パン 10 時」を表示します。よろしいですか？（はい／いいえ）');
+  assert.deepEqual(signageRequest('待合の画面に「本日休診」を出して'), { kind: 'show', text: '本日休診', screens: ['待合'], seconds: undefined, chime: undefined });
+  assert.deepEqual(signageRequest('焼き上がりの案内を出して'), { kind: 'show', assetHint: '焼き上がり', screens: [], seconds: undefined, chime: undefined });
+  assert.deepEqual(signageRequest('呼び出しを消して'), { kind: 'clear', all: false, screens: [] });
+});
+
+/** 割り込みの処理を、置き場の代わりに記録を持つ形で動かす。 */
+function interruptsWith(assets: Record<string, unknown>[], admin = true) {
+  const made: Record<string, unknown>[] = [];
+  const phrases: string[] = [];
+  const store = {
+    settleTargets: async () => [], listScreens: async () => [{ id: 's1', name: '入口', status: 'active' }],
+    getAsset: async (_t: string, id: string) => assets.find((a) => a['id'] === id) ?? null, listAssets: async () => assets, listSounds: async () => [],
+    activeTargets: async () => made.map((m) => ({ ...m, state: 'showing' })), createInterrupt: async (_t: string, i: Record<string, unknown>) => { made.push(i); },
+    bumpPhrase: async (_t: string, p: { template: string }) => { phrases.push(p.template); },
+    listInterrupts: async () => made,
+    setAssetInterrupt: async (_t: string, id: string, p: Record<string, unknown>) => Object.assign(assets.find((a) => a['id'] === id)!, p),
+  };
+  const repo = {
+    getTenantSettings: async () => ({ signage: { interruptSeconds: 15, chime: true, jingle: 'pinpon', callTemplate: '{番号}番の方、{場所}へ', callTemplateNoPlace: '{番号}番の方' } }),
+    appendAudit: async () => undefined, findUserById: async () => ({ roles: admin ? ['admin'] : ['member'] }),
+  };
+  const service = { deps: { store, repo }, changes: { emit: () => true }, settings: async () => ({}), setInterruptAsset: async (_t: string, _u: string, id: string, p: Record<string, unknown>) => ({ asset: await store.setAssetInterrupt('', id, p) }) };
+  return { made, phrases, service, interrupts: new SignageInterrupts({ service: service as never, repo: repo as never }) };
+}
+const BREAD = { id: 'a1', kind: 'image', name: '焼き上がり', isInterrupt: true, isCallBack: false, jingle: 'bell', width: 1920, height: 1080, textPlace: 'left' };
+const PAGE = { id: 'h1', kind: 'html', name: '本日のおすすめ', isInterrupt: true, isCallBack: false, jingle: null, width: 1920, height: 1080, textPlace: null };
+
+test('割り込み: 画像と文を一緒に送ると、文の割り込みに画像が付く。片方だけ・HTML の扱いは変わらない', async () => {
+  const x = interruptsWith([BREAD, PAGE]);
+  await x.interrupts.create('t1', 'u1', { assetId: 'a1', text: '食パン 10 時' }, 'staff');
+  assert.deepEqual([x.made[0]!['kind'], x.made[0]!['text'], x.made[0]!['assetId'], x.made[0]!['jingle']], ['text', '食パン 10 時', 'a1', 'bell'], '前の版の画面でも、文は出る');
+  assert.deepEqual(x.phrases, [], '画像にのせた文は、よく出す案内に数えない');
+  assert.deepEqual(await x.interrupts.create('t1', 'u1', { assetId: 'a1', text: '食パン 10 時' }, 'staff').then((r) => 'merged' in r && r.merged), ['s1'], '同じ中身はまとめる');
+  await x.interrupts.create('t1', 'u1', { text: '食パン 10 時' }, 'staff');
+  await x.interrupts.create('t1', 'u1', { assetId: 'a1' }, 'staff');
+  assert.deepEqual(x.made.slice(1).map((m) => [m['kind'], m['text'], m['assetId']]), [['text', '食パン 10 時', null], ['asset', null, 'a1']], '同じ文でも画像が違えば別のもの');
+  assert.deepEqual(x.phrases, ['食パン 10 時']);
+  assert.match((await x.interrupts.create('t1', 'u1', { assetId: 'h1', text: 'あ' }, 'staff') as { error: string }).error, /画像だけ/);
+});
+
+test('外部のアプリ: 文と画像を一緒に送ると画像の上に出す。使えない画像なら、文だけを出す（呼び出しを落とさない）', async () => {
+  const x = interruptsWith([BREAD, PAGE]);
+  const send = (p: Record<string, unknown>) => x.interrupts.fromApp('t1', 'app1', p, null);
+  await send({ number: '12', image: '焼き上がり' });
+  await send({ text: '無い画像', image: '無い' });
+  await send({ text: 'HTML', image: '本日のおすすめ' });
+  assert.deepEqual(x.made.map((m) => [m['text'], m['assetId'], m['number']]), [['12番の方', 'a1', '12'], ['無い画像', null, null], ['HTML', null, null]]);
+  assert.match((await send({ image: '無い' }) as { error: string }).error, /見つかりません/, '画像だけなら、これまでどおり断る');
+});
+
+test('秘書: 呼び出しの背景は管理者だけが変えられる。合う画像が無ければ会話に回す', async () => {
+  const run = (x: ReturnType<typeof interruptsWith>, admin: boolean, req: Parameters<typeof answerSignage>[4]) =>
+    answerSignage({ service: x.service as never, interrupts: x.interrupts, access: async () => true }, 't1', 'u1', admin, req);
+  const x = interruptsWith([{ ...BREAD, name: '店内' }, { ...PAGE }]);
+  assert.match((await run(x, false, { kind: 'call-back', assetHint: '店内' }))!, /管理者/);
+  assert.equal(await run(x, true, { kind: 'call-back', assetHint: '本日のおすすめ' }), null, 'HTML は背景にできない');
+  assert.equal(await run(x, true, { kind: 'call-back', assetHint: '店内の写真' }), '「店内」を、横の画面の呼び出しの背景にしました。字は左に出します。');
+  assert.equal(await run(x, true, { kind: 'text-place', place: 'top' }), '「店内」の字を、上に出すようにしました。');
+  assert.match((await run(x, true, { kind: 'show', assetHint: '店内', text: '12時から', screens: [] }))!, /入口に「店内」の画像に『12時から』を表示しました/);
+  assert.match((await run(x, true, { kind: 'call-back', off: true }))!, /やめました/);
+  assert.match((await run(x, true, { kind: 'text-place', place: 'top' }))!, /まだ決まっていません/);
+});
+
+test('割り込みの文の改行: 句読点・助詞・空白の後ろだけで切り、つなげると元に戻る（第31.7.1節）', () => {
+  assert.deepEqual(signagePhrases('の方、第2診療室へお越しください'), ['の方、', '第2診療室へ', 'お越しください']);
+  assert.deepEqual(signagePhrases('食パン 10 時'), ['食パン ', '10 ', '時']);
+  for (const t of ['本日は院内研修のため、午後の受付は15時までとさせていただきます。ご不便をおかけしますが、よろしくお願いいたします。', 'Open 10:00!', 'の', '']) {
+    assert.equal(signagePhrases(t).join(''), t);
+    assert.ok(signagePhrases(t).slice(1).every((p) => !/^[、。！!]/.test(p)), '句読点を行の頭に置かない');
+  }
+});
+
+const OWNER_URL = process.env['DATABASE_OWNER_URL'] ?? 'postgres://m2office:m2office@localhost:3105/m2office';
+const APP_URL = process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office';
+
+dbTest('呼び出しの背景の置き場（PostgreSQL）: 横と縦に 1 枚ずつで、後から選んだものに替わる。ほかの会社の素材には触れない', { url: OWNER_URL, migration: 324, ready: (c) => c.query('select text_place, is_call_back from signage_assets limit 0') }, async () => {
+  const owner = new pg.Client({ connectionString: OWNER_URL });
+  await owner.connect();
+  const [a, b] = [`t-sig-${randomUUID().slice(0, 8)}`, `t-sig-${randomUUID().slice(0, 8)}`];
+  const store = new PostgresSignageStore(APP_URL);
+  const add = async (tenant: string, width: number, height: number) => {
+    const id = randomUUID();
+    await owner.query("insert into signage_assets (id, tenant_id, kind, name, mime, bytes, sha256, width, height, created_by) values ($1, $2, 'image', '見本', 'image/png', 1, $1, $3, $4, 'u')", [id, tenant, width, height]);
+    return id;
+  };
+  const backs = async (tenant: string) => (await store.listAssets(tenant)).filter((x) => x.isCallBack).map((x) => x.id).sort();
+  try {
+    await owner.query('insert into tenants (id, name, subdomain) values ($1, $1, $1), ($2, $2, $2)', [a, b]);
+    const [wide1, wide2, tall, other] = [await add(a, 1920, 1080), await add(a, 1600, 900), await add(a, 1080, 1920), await add(b, 1920, 1080)];
+    assert.deepEqual([(await store.getAsset(a, wide1))?.isCallBack, (await store.getAsset(a, wide1))?.textPlace], [false, null]);
+    await store.setAssetInterrupt(b, other, { isCallBack: true }, 'u');
+    await store.setAssetInterrupt(a, wide1, { isCallBack: true, textPlace: 'left' }, 'u');
+    await store.setAssetInterrupt(a, tall, { isCallBack: true }, 'u');
+    assert.deepEqual(await backs(a), [wide1, tall].sort());
+    const next = await store.setAssetInterrupt(a, wide2, { isCallBack: true }, 'u');
+    assert.equal(next?.isCallBack, true);
+    assert.deepEqual(await backs(a), [wide2, tall].sort(), '同じ向きの前の画像は外れる');
+    assert.equal((await store.getAsset(a, wide1))?.textPlace, 'left', '置き場所は残る');
+    assert.equal(await store.setAssetInterrupt(a, other, { isCallBack: false }, 'u'), null, 'ほかの会社の素材は変えられない');
+    assert.deepEqual(await backs(b), [other]);
+  } finally {
+    await owner.query('delete from tenants where id = any($1)', [[a, b]]);
+    await owner.end();
+    await store.close();
+  }
 });

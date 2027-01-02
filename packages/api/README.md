@@ -204,9 +204,9 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `GET` ／ `PUT /v1/signage/screens/:id/entries` | 画面の流れと版（`band` で時間帯の流れ。答えに時間帯の一覧）／ 並びごと置き換える（`version` が違えば 409） |
 | `POST /v1/signage/screens/:id/bands` ／ `PATCH`・`DELETE /v1/signage/bands/:bandId` | 時間帯を足す（`start`・`end`・`days`。画面ごとに 3 つまで、重なれば 409）／ 直す ／ 削除（その流れも。仕様書 第31.6.6節） |
 | `GET` ／ `POST /v1/signage/assets` | 素材の一覧（どの画面の流れに入っているかつき）／ 足す（本文はファイルの中身そのもの。`x-file-name`・`x-width`・`x-height`。形式・縦横・長さをサーバーでも確かめ、H.264 でない動画は 422。HTML は 10 MB・UTF-8 で、外への参照（`http:`・`https:`・`//`）が残れば 422、`<title>` を名前にする。同じ中身は 200 と前の素材） |
-| `PUT /v1/signage/assets/:id/thumbnail` ／ `PATCH` ／ `DELETE /v1/signage/assets/:id` | 縮小画像（JPEG・100 KB まで）／ 名前・割り込みの素材にするか（`isInterrupt`。画像と HTML だけ。50 個まで）・鳴らす音（`jingle`）を直す ／ 消す（流れからも外し、外した画面の名前を返す） |
+| `PUT /v1/signage/assets/:id/thumbnail` ／ `PATCH` ／ `DELETE /v1/signage/assets/:id` | 縮小画像（JPEG・100 KB まで）／ 名前・割り込みの素材にするか（`isInterrupt`。画像と HTML だけ。50 個まで）・鳴らす音（`jingle`）・呼び出しの背景にするか（`isCallBack`。画像だけ・管理者だけ）・字の置き場所（`textPlace`）を直す ／ 消す（流れからも外し、外した画面の名前を返す） |
 | `GET /v1/signage/assets/:id/content` ／ `/thumbnail` | 素材の中身（`Range` に応じる。HTML には外と通信させない `content-security-policy` を付ける）／ 縮小画像 |
-| `POST` ／ `GET /v1/signage/interrupts` | 割り込みを出す（`text` か `number`・`place` か `assetId`、`screens`・`seconds`・`chime`・`jingle`。文は 80 字まで。同じ中身が待っているか出している画面にはまとめる。201 と足した画面・まとめた画面）／ 最近 24 時間の割り込みと画面ごとの状態 |
+| `POST` ／ `GET /v1/signage/interrupts` | 割り込みを出す（`text` か `number`・`place` か `assetId`。文と画像の `assetId` を一緒に送ると、画像の上に文を出す。ほかに `screens`・`seconds`・`chime`・`jingle`。文は 80 字まで。同じ中身が待っているか出している画面にはまとめる。201 と足した画面・まとめた画面）／ 最近 24 時間の割り込みと画面ごとの状態 |
 | `POST /v1/signage/interrupts/:id/clear` ／ `POST /v1/signage/clear` | その割り込みを消す ／ すべて消す（`screens` で画面を選べる） |
 | `GET /v1/signage/phrases` ／ `POST /v1/signage/phrases/:id/hide` | よく出す案内（14 日に 3 回以上出した形）と割り込みの素材の使った回数 ／ 案内を外す |
 | `GET /v1/signage/sounds` ／ `GET /v1/signage/mobile-qr.svg` | 会社のジングルの音の一覧 ／ スタッフのページ（`/m/signage`）の QR |

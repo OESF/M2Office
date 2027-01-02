@@ -683,7 +683,7 @@
 | `library.update` | `id`（必須）: 資料の ID、`title`: 題名、`docType`: 種類、`counterparty`: 取引先、`tags`: タグ |
 | `media.create` | `request`（必須）: 頼みの文、`photoFileId`: 写真のファイルの ID、`side`: 向き（言われたときだけ）（landscape・portrait・both）、`kind`: 画像か動画か（言われたときだけ）（image・video）、`seconds`: 動画の長さ（秒。言われたときだけ）（15・30・60） |
 | `media.revise` | `workId`: 直す物の ID（media.find などの結果）、`query`: 直す物の題名の言葉（ID が分からないとき）、`instruction`（必須）: 直したいこと（頼みの文のまま）、`photoFileId`: 差し替える写真のファイルの ID |
-| `media.signage` | `workId`: 送る物の ID（media.find などの結果）、`query`: 送る物の題名の言葉（ID が分からないとき）、`screen`: 画面の名前の言葉（言われたときだけ）、`action`: send か register（send・register）、`replace`: 前に送ったものと入れ替えるか（yes・no） |
+| `media.signage` | `workId`: 送る物の ID（media.find などの結果）、`query`: 送る物の題名の言葉（ID が分からないとき）、`screen`: 画面の名前の言葉（言われたときだけ）、`action`: send か register か call_back（send・register・call_back）、`replace`: 前に送ったものと入れ替えるか（yes・no） |
 | `members.points` | `memberId`: 会員の ID（members.find の結果の id）。あれば query より先に使う、`query`: 会員番号か呼び名。memberId が無いときに使う、`points`（必須）: 足す数（引くなら負）、`note`（必須）: 理由 |
 | `members.rank` | `action`（必須）: show・set・auto、`silver`: シルバーになる直近 1 年の来店の回数、`gold`: ゴールドになる直近 1 年の来店の回数 |
 | `members.rewards` | `action`（必須）: list・create・update・stop、`name`: 特典の名前、`points`: 必要なポイント、`newName`: 新しい名前、`birthdayOnly`: 誕生月の会員だけが使える特典か、`minRank`: regular（全員）・silver（シルバー以上）・gold（ゴールドだけ） |

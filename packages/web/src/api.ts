@@ -29,7 +29,7 @@ import type { RuntimeEnvironment, RuntimeNetTotal, RuntimeSampleDays, RuntimeSam
   InventoryCount, InventoryCountRow, InventoryCountScope, InventoryCountView, InventorySupplier,
   InventoryBooking, InventoryBookingMapping, InventoryBookingSource, InventoryPublication, InventoryPublicationScope, InventoryPublicSnapshot,
   InventoryCatalogScope, InventorySaleUnmatched, ExternalApp, AppFunctionId, AppFunctionInfo, AppSettings, AppSettingOptions, AppBindingView,
-  SignageAsset, SignageBand, SignageEntry, SignageScreen, SignageSettings, SignageTransition, SignageInterruptInput, SignageInterruptView, SignagePhrase, SignageSound,
+  SignageAsset, SignageBand, SignageEntry, SignageScreen, SignageSettings, SignageTextPlace, SignageTransition, SignageInterruptInput, SignageInterruptView, SignagePhrase, SignageSound,
   ColumnWordPress, WebColumn, WebColumnSettings, WebColumnVersion, WebColumnTheme, ColumnPlanSlot, ColumnSignageSet, ColumnImageStyle, ColumnNarrationVoice, ColumnBgmTrack,
   Inquiry, InquiryDetail, InquiryParty, InquiryTask, InquiryReply, InquiryMailSkipped, InquiryMonthStats, InquirySettings, InquiryFaqTopic,
   CompetitorOverview, CompetitorFact, CompetitorReport, CompetitorSettings,
@@ -1673,6 +1673,8 @@ export interface ColumnDetail {
 /** サイネージの管理の画面の中身（仕様書 第31.9.4節）。 */
 export interface SignageOverview {
   screens: SignageScreen[];
+  /** 背景色（決めていなければ、会社の見た目の色） */
+  color: string;
   usage: { bytes: number; limit: number };
   maxScreens: number;
   settings: SignageSettings;
@@ -3603,7 +3605,7 @@ export const api = {
     /** 素材の中身の URL（動画を一覧で再生して確かめる。`Range` に応じるので、全部を読み込まずに再生できる）。 */
     contentUrl: (id: string) => `/v1/signage/assets/${encodeURIComponent(id)}/content`,
     /** 割り込みの素材にする・外す、その音（`null` なら会社の既定）。 */
-    setAssetInterrupt: (id: string, patch: { isInterrupt?: boolean; jingle?: string | null }) =>
+    setAssetInterrupt: (id: string, patch: { isInterrupt?: boolean; jingle?: string | null; textPlace?: SignageTextPlace; isCallBack?: boolean }) =>
       call<{ asset: SignageAsset }>(`/signage/assets/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
     /** 割り込みを出す（仕様書 第31.7.2節）。まとめた画面は `merged`。 */
     sendInterrupt: (input: SignageInterruptInput) =>

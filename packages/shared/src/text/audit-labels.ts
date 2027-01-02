@@ -258,6 +258,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   'column.schedule': 'コラムを予約にした',
   'column.publish_at': 'コラムの公開の日時を変えた',
   'column.withdraw': 'コラムを取り下げた',
+  'signage.call_back.set': '呼び出しの背景の画像を変えた',
   'column.signage_make': 'コラムからサイネージの画面用の画像・動画を作り始めた',
   'column.signage_submit': 'サイネージの画面用の画像を承認へ進めた',
   'column.signage_publish': 'サイネージの画面用の画像・動画を素材に登録した',

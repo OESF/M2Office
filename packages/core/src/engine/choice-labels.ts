@@ -34,7 +34,7 @@ const LABELS: Record<string, Record<string, string>> = {
   'media.create.side': { landscape: '横', portrait: '縦', both: '横と縦' },
   'media.create.kind': { image: '画像', video: '動画' },
   'media.create.seconds': { 15: '15 秒', 30: '30 秒', 60: '60 秒' },
-  'media.signage.action': { send: '画面に送る', register: '素材に登録するだけ' },
+  'media.signage.action': { send: '画面に送る', register: '素材に登録するだけ', call_back: '呼び出しの背景にする' },
   'media.signage.replace': YES_NO,
   'site_chat.settings.icon': { logo: '会社のロゴ', chat: '吹き出し' },
   'counterparts.correct.relation': { partner: '取引先', customer: 'お客様', supplier: '仕入先', advisor: '顧問', other: 'その他' },

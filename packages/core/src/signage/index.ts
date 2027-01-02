@@ -10,6 +10,7 @@ export {
 } from './service.js';
 export { readMp4, type Mp4Info, type ReadAt } from './mp4.js';
 export { imageSize } from './image-size.js';
+export { readTextPlace } from './text-place.js';
 export { thumbnailMime, thumbnailPng } from './thumbnail.js';
 export { externalRefs } from './service.js';
 export {

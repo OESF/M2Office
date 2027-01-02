@@ -2082,12 +2082,13 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
 .signage-entries .paused { opacity: 0.45; }
 .signage-thumb { width: 64px; height: 36px; flex: none; background: #000; border-radius: 4px; overflow: hidden; }
 .signage-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.signage-thumb.large { width: 100%; height: auto; aspect-ratio: 16 / 9; }
+.signage-thumb.large { width: 100%; height: auto; aspect-ratio: 16 / 9; position: relative; }
+.signage-place-mark { position: absolute; display: grid; place-items: center; border-radius: 4px; font-size: 11px; font-weight: 700; line-height: 1; opacity: .9; }
 .signage-thumb.large img { object-fit: contain; }
 .signage-thumb.large video { width: 100%; height: 100%; object-fit: contain; display: block; background: #000; }
 .signage-asset-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
 /* 素材が多くても、スケジュールへ引いて足しやすいよう、一覧の中だけでスクロールする（第31.9.4節） */
-.signage-asset-grid { max-height: min(60vh, 560px); overflow-y: auto; padding-right: 4px; overscroll-behavior: contain; }
+.signage-asset-grid { max-height: clamp(380px, 60vh, 560px); overflow-y: auto; padding-right: 4px; overscroll-behavior: contain; }
 .signage-asset { display: flex; flex-direction: column; gap: 4px; }
 .signage-asset-name { width: 100%; }
 .signage-asset .btn { align-self: flex-start; }
@@ -2103,6 +2104,13 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
 .signage-int-body { font-family: "BIZ UDPGothic", "BIZ UDPゴシック", "Yu Gothic", "游ゴシック", "Meiryo", sans-serif; font-weight: 700; line-height: 1.25;
   text-align: center; word-break: auto-phrase; overflow-wrap: anywhere; max-width: 100%; }
 .signage-int-num { font-size: 1.6em; line-height: 1.1; white-space: nowrap; }
+/* 文節の途中で改行しない（第31.7.1節。大きさを決めるときに付け外しする） */
+.signage-int-body.whole span { white-space: nowrap; }
+/* 画像の上に文をのせる割り込み（第31.19.2節）。範囲の中で、置き場所の側に寄せる */
+.signage-int-text.on-image .signage-int-box { position: absolute; }
+.signage-int-text.on-image .signage-int-body { padding: .3em .55em; border-radius: .28em; }
+.signage-int-text.at-top .signage-int-box { align-items: flex-start; }
+.signage-int-text.at-bottom .signage-int-box { align-items: flex-end; }
 .signage-html { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #fff; }
 .signage-mute { position: fixed; right: 1.2vmin; bottom: 1.2vmin; z-index: 20; background: rgba(0, 0, 0, .45); color: #fff; border: 0; border-radius: 50%;
   width: 5vmin; height: 5vmin; font-size: 2.6vmin; cursor: pointer; opacity: .6; }

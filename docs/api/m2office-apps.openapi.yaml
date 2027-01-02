@@ -931,7 +931,7 @@ paths:
                 text: { type: string, maxLength: 80, description: 出す文 }
                 number: { type: string, maxLength: 8, description: 番号（text が無いとき） }
                 place: { type: string, maxLength: 30, description: 場所（number と一緒に） }
-                image: { type: string, maxLength: 60, description: 登録した割り込みの素材の名前（text と number が無いとき） }
+                image: { type: string, maxLength: 60, description: 登録した割り込みの素材の名前。text か number と一緒に送ると、画像の上に文を出す（使えない画像なら文だけを出す） }
                 screens: { type: array, items: { type: string }, description: 出す画面の名前（省けば承認した画面すべて） }
                 seconds: { type: integer, description: 出す秒数（省けば会社の既定） }
                 chime: { type: boolean, description: ジングルを鳴らすか（省けば会社の既定） }

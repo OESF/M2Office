@@ -505,7 +505,7 @@ export class MediaStudioService {
    * @param input.replace 前に送ったものと入れ替えるか（その画面のスケジュールに前のものが残っていれば、同じ場所で替える）
    * @remarks 社外には出さないので、承認は挟まない（ADR-0051）
    */
-  async send(who: MediaViewer, workId: string, input: { screenIds?: unknown; replace?: unknown }): Promise<{ screens: string[]; problems: string[]; later?: boolean } | { error: string }> {
+  async send(who: MediaViewer, workId: string, input: { screenIds?: unknown; replace?: unknown; callBack?: boolean }): Promise<{ screens: string[]; problems: string[]; later?: boolean } | { error: string }> {
     const { tenantId, userId } = who;
     const all = await this.screens(who);
     const sg = this.deps.signage;
@@ -515,6 +515,7 @@ export class MediaStudioService {
     const ids = Array.isArray(input.screenIds) ? input.screenIds.filter((x): x is string => typeof x === 'string') : [];
     const targets = all.filter((x) => ids.includes(x.id));
     if (targets.length < new Set(ids).size) return { error: '画面が見つかりません。読み直してから、もう一度送ってください' };
+    if (cur.v.video && input.callBack) return { error: '呼び出しの背景にできるのは画像だけです' };
     if (cur.v.video) return this.sendVideo(who, cur.work, cur.v, targets, input.replace === true, sg);
     let v = cur.v;
     const need = SIDES.filter((x) => targets.some((t) => t.orientation === x) && !v.sides.includes(x));
@@ -527,6 +528,12 @@ export class MediaStudioService {
       const r = await sg.addImage(tenantId, userId, png, name, v.art === 'ai');
       if ('error' in r) return { error: `サイネージに足せませんでした（${r.error}）` };
       assets.set(side, r.assetId);
+    }
+    if (input.callBack) {
+      for (const id of assets.values()) {
+        const e = await sg.callBack(tenantId, userId, id);
+        if (e) return e;
+      }
     }
     return this.place(who, cur.work, v.id, assets, targets, input.replace === true, sg);
   }

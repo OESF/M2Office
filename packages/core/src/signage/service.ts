@@ -10,15 +10,16 @@ import { EventEmitter } from 'node:events';
 import { rm } from 'node:fs/promises';
 import {
   canUseAgent, SIGNAGE_EXTENSION_ID, SIGNAGE_JINGLES, SIGNAGE_LIMITS, SIGNAGE_MAX_SCREENS, SIGNAGE_STORAGE_LIMIT, SIGNAGE_DEFAULT_COLOR,
-  signageBandLabel, signageBandsOverlap, signageMinutes, SIGNAGE_TRANSITIONS,
+  signageBandLabel, signageBandsOverlap, signageMinutes, signageShape, signageTextPlaces, SIGNAGE_TRANSITIONS,
   type AuditEvent, type SignageAsset, type SignageBand, type SignageEntry, type SignageOrientation, type SignageReport, type SignageRotation,
-  type CompanyDesignTokens, type SignageScreen, type SignageSettings, type SignageTransition,
+  type CompanyDesignTokens, type SignageScreen, type SignageSettings, type SignageTextPlace, type SignageTransition,
 } from '@m2office/shared';
 import { stripHidden, stripHtmlTags } from '../competitors/html.js';
 import type { Repository } from '../repository/types.js';
 import type { LlmProvider } from '../llm/provider.js';
 import { fileReader, type FileStore } from '../files/store.js';
-import type { ScreenRecord, SignageStore } from './store.js';
+import type { InterruptAssetPatch, ScreenRecord, SignageStore } from './store.js';
+import { readTextPlace } from './text-place.js';
 import { thumbnailMime, thumbnailPng } from './thumbnail.js';
 import { readMp4 } from './mp4.js';
 import { imageSize } from './image-size.js';
@@ -143,7 +144,7 @@ export interface AssetUpload {
 }
 
 /** 再生のページに渡す素材（中身の場所は ID で引く）。 */
-export type PlayAsset = Pick<SignageAsset, 'id' | 'kind' | 'mime' | 'sha256' | 'bytes' | 'width' | 'height' | 'durationMs' | 'caption'>;
+export type PlayAsset = Pick<SignageAsset, 'id' | 'kind' | 'mime' | 'sha256' | 'bytes' | 'width' | 'height' | 'durationMs' | 'caption' | 'textPlace'>;
 
 /**
  * サイネージの処理。
@@ -210,9 +211,9 @@ export class SignageService {
   }
 
   /** 管理の画面の中身（画面の一覧と状態・使っている容量と上限）。 */
-  async overview(tenantId: string): Promise<{ screens: SignageScreen[]; usage: { bytes: number; limit: number }; maxScreens: number; settings: SignageSettings }> {
-    const [screens, bytes, settings] = await Promise.all([this.deps.store.listScreens(tenantId), this.deps.store.totalBytes(tenantId), this.settings(tenantId)]);
-    return { screens: screens.map((s) => this.view(s)), usage: { bytes, limit: SIGNAGE_STORAGE_LIMIT }, maxScreens: SIGNAGE_MAX_SCREENS, settings };
+  async overview(tenantId: string): Promise<{ screens: SignageScreen[]; usage: { bytes: number; limit: number }; maxScreens: number; settings: SignageSettings; color: string }> {
+    const [screens, bytes, settings, color] = await Promise.all([this.deps.store.listScreens(tenantId), this.deps.store.totalBytes(tenantId), this.settings(tenantId), this.bandColor(tenantId)]);
+    return { screens: screens.map((s) => this.view(s)), usage: { bytes, limit: SIGNAGE_STORAGE_LIMIT }, maxScreens: SIGNAGE_MAX_SCREENS, settings, color };
   }
 
   /**
@@ -468,14 +469,26 @@ export class SignageService {
   }
 
   /**
-   * 割り込みの素材にする・外す、その音を変える（画像か HTML だけ。会社で 50 まで。第31.7.3節）。
+   * 割り込みでの使い方を直す。割り込みの素材にする・外す（画像か HTML だけ。会社で 50 まで）、その音（第31.7.3節）、
+   * 呼び出しの背景にする・外す、字の置き場所（画像だけ。第31.19.2節）。
    *
-   * @remarks 危険度: 低（会社の画面に出せる素材を選ぶ）
+   * @remarks 危険度: 低（会社の画面に出せる素材を選ぶ）。呼び出しの背景を変えられるのは管理者だけで、確かめは呼ぶ側が行う
    */
-  async setInterruptAsset(tenantId: string, userId: string, id: string, input: { isInterrupt?: unknown; jingle?: unknown }): Promise<{ asset: SignageAsset } | { error: string }> {
+  async setInterruptAsset(tenantId: string, userId: string, id: string, input: { isInterrupt?: unknown; jingle?: unknown; textPlace?: unknown; isCallBack?: unknown }): Promise<{ asset: SignageAsset } | { error: string }> {
     const a = await this.deps.store.getAsset(tenantId, id);
     if (!a) return { error: '素材が見つかりません' };
-    const patch: { isInterrupt?: boolean; jingle?: string | null } = {};
+    const patch: InterruptAssetPatch = {};
+    if (input.isCallBack !== undefined) {
+      if (typeof input.isCallBack !== 'boolean') return { error: '呼び出しの背景にするかは真偽で送ってください' };
+      if (input.isCallBack && a.kind !== 'image') return { error: '呼び出しの背景にできるのは画像だけです' };
+      patch.isCallBack = input.isCallBack;
+    }
+    if (input.textPlace !== undefined) {
+      if (a.kind !== 'image') return { error: '字をのせられるのは画像だけです' };
+      const place = signageTextPlaces(a.width, a.height).find((p) => p === input.textPlace);
+      if (!place) return { error: '字の置き場所は、上・下・中央（横の画像は左・右も）から選んでください' };
+      patch.textPlace = place;
+    }
     if (input.isInterrupt !== undefined) {
       if (typeof input.isInterrupt !== 'boolean') return { error: '割り込みの素材にするかは真偽で送ってください' };
       if (input.isInterrupt && a.kind === 'video') return { error: '動画は割り込みの素材にできません' };
@@ -492,13 +505,34 @@ export class SignageService {
     const next = await this.deps.store.setAssetInterrupt(tenantId, id, patch, userId);
     if (!next) return { error: '素材が見つかりません' };
     if (patch.isInterrupt !== undefined) await this.audit(tenantId, userId, 'signage.interrupt_asset.set', id, { isInterrupt: patch.isInterrupt });
+    if (patch.isCallBack !== undefined) await this.audit(tenantId, userId, 'signage.call_back.set', id, { isCallBack: patch.isCallBack });
     // 画面は割り込みの素材を取り置き直す
     this.emit(tenantId, '*', 'settings');
-    if (patch.isInterrupt && isPlaceholderAssetName(next.name)) {
-      const named = await this.nameByAi(tenantId, userId, next);
-      if (named) return { asset: named };
+    const [named, placed] = await Promise.all([
+      patch.isInterrupt && isPlaceholderAssetName(next.name) ? this.nameByAi(tenantId, userId, next) : null,
+      (patch.isInterrupt || patch.isCallBack) && next.kind === 'image' && !next.textPlace ? this.placeByAi(tenantId, userId, next) : null,
+    ]);
+    return { asset: { ...next, ...(named ? { name: named.name } : {}), ...(placed ? { textPlace: placed } : {}) } };
+  }
+
+  /**
+   * 画像の上のどこに字を置くかを、AI が画像を 1 度だけ見て決める（第31.19.2節）。
+   *
+   * @remarks 推論に渡すのは画像だけ。割り込みの文と番号は渡さない（第31.13節）。決められなければ何も変えない（画面では下に出す）
+   */
+  private async placeByAi(tenantId: string, userId: string, a: SignageAsset): Promise<SignageTextPlace | null> {
+    if (!this.deps.llmFor) return null;
+    try {
+      const llm = await this.deps.llmFor(tenantId);
+      const bytes = llm.extractFromImage ? await this.deps.files.get(tenantId, assetKey(a.id)) : null;
+      const place = bytes ? await readTextPlace(llm, { bytes, mimeType: a.mime, width: a.width, height: a.height }) : null;
+      if (!place) return null;
+      await this.deps.store.setAssetInterrupt(tenantId, a.id, { textPlace: place }, userId);
+      this.emit(tenantId, '*', 'settings');
+      return place;
+    } catch {
+      return null;
     }
-    return { asset: next };
   }
 
   /**
@@ -753,7 +787,7 @@ export class SignageService {
    */
   async playState(tenantId: string, s: ScreenRecord): Promise<{
     screen: { id: string; name: string; orientation: SignageOrientation; rotation: SignageRotation; volume: number; transition: SignageTransition; kenBurns: boolean; flowVersion: number };
-    entries: SignageEntry[]; bands: (SignageBand & { entries: SignageEntry[] })[]; assets: PlayAsset[]; interruptAssets: string[]; sounds: { id: string; mime: string }[]; jingle: string;
+    entries: SignageEntry[]; bands: (SignageBand & { entries: SignageEntry[] })[]; assets: PlayAsset[]; interruptAssets: string[]; callBacks: Partial<Record<SignageOrientation, string>>; sounds: { id: string; mime: string }[]; jingle: string;
     imageSeconds: number; color: string; company: string; serverTime: string;
   }> {
     const [rows, bandList, all, tenantSettings, tenant, sounds] = await Promise.all([
@@ -769,13 +803,15 @@ export class SignageService {
     const used = new Set(live.map((e) => e.assetId));
     // 割り込みの素材も取り置く（つながらない間にも出せるように。第31.9.1節）
     const interrupts = all.filter((a) => a.isInterrupt && a.kind !== 'video');
-    for (const a of interrupts) used.add(a.id);
+    const backs = all.filter((a) => a.isCallBack);
+    for (const a of [...interrupts, ...backs]) used.add(a.id);
     return {
       screen: { id: s.id, name: s.name, orientation: s.orientation, rotation: s.rotation, volume: s.volume, transition: s.transition, kenBurns: s.kenBurns, flowVersion: s.flowVersion },
       entries,
       bands,
-      assets: all.filter((a) => used.has(a.id)).map(({ id, kind, mime, sha256, bytes, width, height, durationMs, caption }) => ({ id, kind, mime, sha256, bytes, width, height, durationMs, caption })),
+      assets: all.filter((a) => used.has(a.id)).map(({ id, kind, mime, sha256, bytes, width, height, durationMs, caption, textPlace }) => ({ id, kind, mime, sha256, bytes, width, height, durationMs, caption, textPlace })),
       interruptAssets: interrupts.map((a) => a.id),
+      callBacks: Object.fromEntries(backs.map((a) => [signageShape(a.width, a.height), a.id])),
       sounds: sounds.map((x) => ({ id: x.id, mime: x.mime })),
       jingle: tenantSettings.signage.jingle,
       imageSeconds: tenantSettings.signage.imageSeconds,
@@ -789,7 +825,7 @@ export class SignageService {
   async screenCanRead(tenantId: string, screenId: string, assetId: string): Promise<SignageAsset | null> {
     const a = await this.deps.store.getAsset(tenantId, assetId);
     if (!a) return null;
-    if (a.isInterrupt && a.kind !== 'video') return a;
+    if ((a.isInterrupt && a.kind !== 'video') || a.isCallBack) return a;
     const entries = await this.deps.store.listAllEntries(tenantId, screenId);
     return entries.some((e) => e.assetId === assetId) ? a : null;
   }

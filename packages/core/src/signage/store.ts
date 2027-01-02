@@ -10,7 +10,7 @@ import { createPool } from '../repository/pool.js';
 import {
   signageMinutes,
   type SignageAsset, type SignageBand, type SignageEntry, type SignageOrientation, type SignageReport, type SignageRotation, type SignageOrigin, type SignageTransition,
-  type SignageTargetState, type SignageInterruptView, type SignagePhrase, type SignageSound,
+  type SignageTargetState, type SignageTextPlace, type SignageInterruptView, type SignagePhrase, type SignageSound,
 } from '@m2office/shared';
 
 const iso = (v: unknown): string => (v instanceof Date ? v.toISOString() : String(v ?? ''));
@@ -59,7 +59,10 @@ export interface PairingRecord {
 }
 
 /** 素材を足すときの値。 */
-export type AssetInput = Omit<SignageAsset, 'hasThumbnail' | 'createdAt' | 'isInterrupt' | 'jingle' | 'narration'> & { thumbnail: Uint8Array | null; narration?: boolean };
+export type AssetInput = Omit<SignageAsset, 'hasThumbnail' | 'createdAt' | 'isInterrupt' | 'jingle' | 'textPlace' | 'isCallBack' | 'narration'> & { thumbnail: Uint8Array | null; narration?: boolean };
+
+/** 割り込みでの使い方を直すときの値（送った項目だけを直す）。 */
+export interface InterruptAssetPatch { isInterrupt?: boolean; jingle?: string | null; textPlace?: SignageTextPlace; isCallBack?: boolean }
 
 /** 置き場の中の割り込み（画面ごとの出す先の 1 行と、割り込みの中身）。 */
 export interface TargetRecord {
@@ -111,12 +114,12 @@ const toScreen = (r: ScreenRow): ScreenRecord => ({
 
 interface AssetRow {
   id: string; kind: SignageAsset['kind']; name: string; mime: SignageAsset['mime']; bytes: string | number; sha256: string;
-  width: number; height: number; duration_ms: number | null; has_thumbnail: boolean; is_interrupt: boolean; jingle: string | null; caption: string | null; narration: boolean | null; ai_made: boolean | null; created_at: unknown;
+  width: number; height: number; duration_ms: number | null; has_thumbnail: boolean; is_interrupt: boolean; jingle: string | null; text_place: SignageTextPlace | null; is_call_back: boolean; caption: string | null; narration: boolean | null; ai_made: boolean | null; created_at: unknown;
 }
-const ASSET_COLS = 'id, kind, name, mime, bytes, sha256, width, height, duration_ms, thumbnail is not null as has_thumbnail, is_interrupt, jingle, caption, narration, ai_made, created_at';
+const ASSET_COLS = 'id, kind, name, mime, bytes, sha256, width, height, duration_ms, thumbnail is not null as has_thumbnail, is_interrupt, jingle, text_place, is_call_back, caption, narration, ai_made, created_at';
 const toAsset = (r: AssetRow): SignageAsset => ({
   id: r.id, kind: r.kind, name: r.name, mime: r.mime, bytes: Number(r.bytes), sha256: r.sha256, width: r.width, height: r.height,
-  durationMs: r.duration_ms, hasThumbnail: r.has_thumbnail, isInterrupt: r.is_interrupt, jingle: r.jingle, caption: r.caption ?? null, narration: r.narration === true, aiMade: r.ai_made === true, createdAt: iso(r.created_at),
+  durationMs: r.duration_ms, hasThumbnail: r.has_thumbnail, isInterrupt: r.is_interrupt, jingle: r.jingle, textPlace: r.text_place, isCallBack: r.is_call_back, caption: r.caption ?? null, narration: r.narration === true, aiMade: r.ai_made === true, createdAt: iso(r.created_at),
 });
 
 interface TargetRow {
@@ -196,7 +199,7 @@ export interface SignageStore {
   screensUsing(tenantId: string, assetId: string): Promise<string[]>;
 
   /** 割り込みの素材にする・外す（音も変えられる）。 */
-  setAssetInterrupt(tenantId: string, id: string, patch: { isInterrupt?: boolean; jingle?: string | null }, by: string): Promise<SignageAsset | null>;
+  setAssetInterrupt(tenantId: string, id: string, patch: InterruptAssetPatch, by: string): Promise<SignageAsset | null>;
   /** 割り込みを作り、出す先を足す（同じトランザクション）。 */
   createInterrupt(tenantId: string, i: InterruptRecord, targets: { screenId: string; seconds: number }[]): Promise<void>;
   /** 画面の、待っているか出している割り込み（受け取った順）。 */
@@ -536,12 +539,19 @@ export class PostgresSignageStore implements SignageStore {
     return rows.map((r) => r.screen_id);
   }
 
-  async setAssetInterrupt(tenantId: string, id: string, patch: { isInterrupt?: boolean; jingle?: string | null }, by: string): Promise<SignageAsset | null> {
-    const rows = await this.q<AssetRow>(tenantId, `update signage_assets set is_interrupt = coalesce($3, is_interrupt),
-      jingle = case when $4 then $5 else jingle end, updated_by = $6, updated_at = now()
-      where tenant_id = $1 and id = $2 returning ${ASSET_COLS}`,
-    [tenantId, id, patch.isInterrupt ?? null, patch.jingle !== undefined, patch.jingle ?? null, by]);
-    return rows[0] ? toAsset(rows[0]) : null;
+  async setAssetInterrupt(tenantId: string, id: string, patch: InterruptAssetPatch, by: string): Promise<SignageAsset | null> {
+    return this.tx(tenantId, async (c) => {
+      // 呼び出しの背景は、向きごとに 1 枚。同じ向きの前のものを外してから付ける
+      if (patch.isCallBack) {
+        await c.query(`update signage_assets a set is_call_back = false, updated_by = $3, updated_at = now() from signage_assets n
+          where n.tenant_id = $1 and n.id = $2 and a.tenant_id = $1 and a.id <> $2 and a.is_call_back and (a.width >= a.height) = (n.width >= n.height)`, [tenantId, id, by]);
+      }
+      const rows = (await c.query<AssetRow>(`update signage_assets set is_interrupt = coalesce($3, is_interrupt), jingle = case when $4 then $5 else jingle end,
+        text_place = coalesce($6, text_place), is_call_back = coalesce($7, is_call_back), updated_by = $8, updated_at = now()
+        where tenant_id = $1 and id = $2 returning ${ASSET_COLS}`,
+      [tenantId, id, patch.isInterrupt ?? null, patch.jingle !== undefined, patch.jingle ?? null, patch.textPlace ?? null, patch.isCallBack ?? null, by])).rows;
+      return rows[0] ? toAsset(rows[0]) : null;
+    });
   }
 
   async createInterrupt(tenantId: string, i: InterruptRecord, targets: { screenId: string; seconds: number }[]): Promise<void> {

@@ -8,7 +8,8 @@
 
 import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react';
 import {
-  SIGNAGE_JINGLES, SIGNAGE_LIMITS, SIGNAGE_TRANSITIONS, SIGNAGE_WEEKDAYS, signageBandLabel, type SignageTransition,
+  SIGNAGE_JINGLES, SIGNAGE_LIMITS, SIGNAGE_TEXT_PLACES, SIGNAGE_TRANSITIONS, SIGNAGE_WEEKDAYS, signageBandLabel, signageTextBox, signageTextPlaces,
+  type SignageTextPlace, type SignageTransition,
   type SignageBand, type SignageEntry, type SignageInterruptView, type SignageScreen, type SignageSound,
 } from '@m2office/shared';
 import { api, describeError, type SignageAssetView, type SignageOverview } from './api.js';
@@ -16,6 +17,7 @@ import { SortableList } from './Sortable.js';
 import { inspectPptx } from './pptx.js';
 import { firstImage, inlineHtml } from './html-inline.js';
 import { SignageMessageSender } from './signage-message.js';
+import { textColorOn } from './signage-view.js';
 
 const fmtBytes = (n: number) => (n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(1)} GB` : n >= 1024 ** 2 ? `${(n / 1024 ** 2).toFixed(1)} MB` : `${n === 0 ? 0 : Math.max(1, Math.round(n / 1024))} KB`);
 const fmtDuration = (ms: number) => { const s = Math.round(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
@@ -278,7 +280,7 @@ export function Signage({ onMakeImage }: { /** 「AI で作る」を押したと
         </div>
       )}
       <RecentInterrupts recent={recent} screens={data.screens} assets={assets} onChanged={load} onError={setError} />
-      <AssetList assets={assets} screens={data.screens} usage={data.usage} sounds={sounds} thumbs={thumbs} onFiles={(fs) => void addFiles(fs, null)} onChanged={load} onError={setError} onMakeImage={onMakeImage} />
+      <AssetList admin={data.admin} color={data.color} assets={assets} screens={data.screens} usage={data.usage} sounds={sounds} thumbs={thumbs} onFiles={(fs) => void addFiles(fs, null)} onChanged={load} onError={setError} onMakeImage={onMakeImage} />
     </div>
   );
 }
@@ -552,8 +554,25 @@ function FlowEditor({ screen, screens, assets, thumbs, defaultSeconds, onFiles, 
   );
 }
 
+/** 素材の縮小画像の上に、字が出る所を示す小さな板（画面に出るときと同じ計算。第31.19.2節）。 */
+function TextPlaceMark({ asset, color }: { asset: SignageAssetView; color: string }) {
+  // 縮小画像の枠は 16:9。その中で画像が占める所に、画像と同じ向きの画面で出すときの範囲を重ねる
+  const frame = { width: 160, height: 90 };
+  const scale = Math.min(frame.width / Math.max(1, asset.width), frame.height / Math.max(1, asset.height));
+  const shown = { width: asset.width * scale, height: asset.height * scale };
+  const b = signageTextBox(asset.textPlace, asset, shown);
+  const pct = (v: number, of: number) => `${(v / of) * 100}%`;
+  return (
+    <span className="signage-place-mark" aria-hidden="true" style={{
+      left: pct((frame.width - shown.width) / 2 + b.left, frame.width), top: pct((frame.height - shown.height) / 2 + b.top, frame.height),
+      width: pct(b.width, frame.width), height: pct(b.height, frame.height), background: color, color: textColorOn(color),
+    }}>12番</span>
+  );
+}
+
 /** 会社の素材の一覧と、使っている容量。 */
-function AssetList({ assets, screens, usage, sounds, thumbs, onFiles, onChanged, onError, onMakeImage }: {
+function AssetList({ assets, screens, usage, sounds, thumbs, admin, color, onFiles, onChanged, onError, onMakeImage }: {
+  /** 管理者か（呼び出しの背景を変えられる）と、字の板の色 */ admin: boolean; color: string;
   assets: SignageAssetView[]; screens: SignageScreen[]; usage: { bytes: number; limit: number }; sounds: SignageSound[]; thumbs: ReturnType<typeof useThumbs>;
   onFiles: (files: File[]) => void; onChanged: () => void; onError: (m: string) => void; onMakeImage: (() => void) | undefined;
 }) {
@@ -579,6 +598,7 @@ function AssetList({ assets, screens, usage, sounds, thumbs, onFiles, onChanged,
               {a.kind === 'video'
                 ? <video src={api.signage.contentUrl(a.id)} poster={thumbs.urls[a.id]} controls preload="none" playsInline aria-label={`${a.name}を再生`} />
                 : thumbs.urls[a.id] ? <img src={thumbs.urls[a.id]} alt="" /> : null}
+              {a.kind === 'image' && (a.isInterrupt || a.isCallBack) && <TextPlaceMark asset={a} color={color} />}
             </span>
             <input className="signage-asset-name" defaultValue={a.name} maxLength={60} aria-label="素材の名前" draggable={false}
               onDragStart={(e) => { e.preventDefault(); e.stopPropagation(); }}
@@ -587,6 +607,16 @@ function AssetList({ assets, screens, usage, sounds, thumbs, onFiles, onChanged,
             {a.kind !== 'video' && (
               <label className="check small"><input type="checkbox" checked={a.isInterrupt}
                 onChange={(e) => void api.signage.setAssetInterrupt(a.id, { isInterrupt: e.target.checked }).then(onChanged).catch((er) => onError(describeError(er, '変えられませんでした')))} /> 割り込みに使う</label>
+            )}
+            {a.kind === 'image' && admin && (
+              <label className="check small"><input type="checkbox" checked={a.isCallBack}
+                onChange={(e) => void api.signage.setAssetInterrupt(a.id, { isCallBack: e.target.checked }).then(onChanged).catch((er) => onError(describeError(er, '変えられませんでした')))} /> 呼び出しの背景に使う</label>
+            )}
+            {a.kind === 'image' && (a.isInterrupt || a.isCallBack) && (
+              <select className="small" value={a.textPlace ?? 'bottom'} aria-label="字の置き場所" disabled={a.isCallBack && !admin}
+                onChange={(e) => void api.signage.setAssetInterrupt(a.id, { textPlace: e.target.value as SignageTextPlace }).then(onChanged).catch((er) => onError(describeError(er, '変えられませんでした')))}>
+                {signageTextPlaces(a.width, a.height).map((p) => <option key={p} value={p}>字: {SIGNAGE_TEXT_PLACES[p]}</option>)}
+              </select>
             )}
             {a.isInterrupt && (
               <select className="small" value={a.jingle ?? ''} aria-label="割り込みの音"

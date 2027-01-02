@@ -1,6 +1,6 @@
 /**
  * @file 秘書からサイネージを使う（仕様書 第31.11.1節・第31.11.2節）。割り込みを出す・消す、画面の状態、割り込みの素材の音、呼び出しの言い回し、画面を切断する、
- * 渡された画像を流れに足す、時間帯を作る・消す、画像表示時間・割り込み表示時間・背景色・ジングルを変える。
+ * 渡された画像を流れに足す、呼び出しの背景の画像と字の置き場所、時間帯を作る・消す、画像表示時間・割り込み表示時間・背景色・ジングルを変える。
  *
  * **秘書の欄で本人が話した回（音声を含む）にだけ使う。** 決まった言い方で見分けてその場で行い、業務の実行・定時実行・ブリーフ・
  * 会話から学ぶ処理・メールや文書を読んだ結果からは呼ばれない（秘書の返事の処理だけが呼ぶ。第31.14節）。推論に選ばせない。
@@ -12,7 +12,8 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  ANNOUNCEMENT_BAND_COLORS, SIGNAGE_JINGLES, SIGNAGE_LIMITS, SIGNAGE_TRANSITIONS, SIGNAGE_WEEKDAYS, signageBandLabel, type SignageSettings, type SignageTransition,
+  ANNOUNCEMENT_BAND_COLORS, SIGNAGE_JINGLES, SIGNAGE_LIMITS, SIGNAGE_TEXT_PLACES, SIGNAGE_TRANSITIONS, SIGNAGE_WEEKDAYS, signageBandLabel, signageShape,
+  type SignageAsset, type SignageSettings, type SignageTextPlace, type SignageTransition,
 } from '@m2office/shared';
 import type { SignageService } from '../signage/service.js';
 import type { SignageInterrupts } from '../signage/interrupts.js';
@@ -37,6 +38,10 @@ export type SignageRequest =
   | { kind: 'template'; template: string }
   | { kind: 'remove'; screen: string }
   | { kind: 'add-file'; screens: string[]; bandStart?: string }
+  /** 呼び出しの背景にする・やめる（第31.19.2節）。`assetHint` が無く `off` でなければ、渡された画像 */
+  | { kind: 'call-back'; assetHint?: string; off?: boolean }
+  /** 呼び出しの背景（`assetHint` があればその素材）の、字の置き場所 */
+  | { kind: 'text-place'; assetHint?: string; place: SignageTextPlace }
   | { kind: 'band-add'; screens: string[]; start: string; end: string; days: number }
   | { kind: 'band-remove'; screens: string[]; start: string }
   | { kind: 'settings'; patch: Partial<Pick<SignageSettings, 'imageSeconds' | 'interruptSeconds' | 'color' | 'jingle' | 'chime'>> }
@@ -80,13 +85,24 @@ function colorOf(word: string): string | null {
   return named ? named.color : null;
 }
 
+/** 「〇〇を呼び出しの背景にして」。 */
+// @wordlist 定型（第49.4節）
+const CALL_BACK = /^(?:サイネージの)?(.+?)を(?:サイネージの)?(?:呼び出し|割り込み)の背景に(?:して|使って|変えて|設定して)/;
+/** 「呼び出しの字を左に出して」「焼き上がりの案内の字を上にして」。 */
+// @wordlist 定型（第49.4節）
+const TEXT_PLACE = /^(?:サイネージの)?(?:呼び出し(?:の背景)?|割り込み|(.+?)の案内)の(?:字|文字|番号)を(上|下|左|右|真ん中|中央)に/;
+/** 「焼き上がりの画像に、食パン 10 時と出して」「焼き上がりの画像に「食パン 10 時」を出して」。 */
+// @wordlist 定型（第49.4節）
+const ON_IMAGE = /^(?:サイネージの)?(.+?)の(?:画像|写真|案内)に[、,\s]*(?:[「『"](.+?)[」』"]|(.+?)(?=と(?:出して|表示して)|って(?:出して|表示して)))(?:と|って|を)?[^「『]*?(?:出して|表示して)/;
+
 /**
- * 画像を渡したときの、流れに足す依頼を見分ける（第31.11.2節）。
+ * 画像を渡したときの、流れに足す依頼と、呼び出しの背景にする依頼を見分ける（第31.11.2節・第31.19.2節）。
  *
- * @returns 流れに足す依頼でなければ `null`（ほかの業務への取次に回す）
+ * @returns サイネージへの依頼でなければ `null`（ほかの業務への取次に回す）
  */
-export function signageFileRequest(message: string): Extract<SignageRequest, { kind: 'add-file' }> | null {
+export function signageFileRequest(message: string): Extract<SignageRequest, { kind: 'add-file' | 'call-back' }> | null {
   const m = message.normalize('NFKC').replace(/\s+/g, '');
+  if (CALL_BACK.test(m)) return { kind: 'call-back' };
   if (!/(サイネージ|流れ|スケジュール|画面)/.test(m) || !/(足して|入れて|追加|流して|加えて)/.test(m)) return null;
   const band = new RegExp(`${TIME}(?:から|〜|~)(?:の)?(?:時間帯|流れ|スケジュール)`).exec(m);
   const start = band ? timeOf(band[1]!) : null;
@@ -160,6 +176,16 @@ export function signageRequest(message: string): SignageRequest | null {
   if (/(?:画像|写真)を?(?:ゆっくり)?(?:動かして|動きをつけて)|(?:画像|写真)の動きを?(?:つけて|入れて)/.test(m)) return { kind: 'look', screens: flowScreens(raw), kenBurns: true };
   const seconds = Number(/(\d{1,2})秒/.exec(m)?.[1]) || undefined;
   const chime = /音(なし|無し|を?鳴らさず|を?出さず)/.test(m) ? false : undefined;
+  // 呼び出しの背景と、字の置き場所（第31.19.2節。「呼び出しの背景を消して」を、割り込みを消す頼みと取り違えないよう先に見る）
+  if (/(呼び出し|割り込み)の背景(?:の?画像)?を?(?:やめて|外して|なしに|消して|なくして|元に戻して)/.test(m)) return { kind: 'call-back', off: true };
+  const back = CALL_BACK.exec(m);
+  // 「この画像を…」は、何を指すかを会話の中から読むので、推論に任せる
+  if (back) return /^(この|その|これ|それ|さっき|いま|今)/.test(back[1]!) ? null : { kind: 'call-back', assetHint: back[1]! };
+  const tp = TEXT_PLACE.exec(m);
+  if (tp) {
+    const place = (Object.keys(SIGNAGE_TEXT_PLACES) as SignageTextPlace[]).find((p) => SIGNAGE_TEXT_PLACES[p] === tp[2]) ?? 'center';
+    return { kind: 'text-place', ...(tp[1] ? { assetHint: tp[1] } : {}), place };
+  }
   // 割り込みを消す（「呼び出しを消して」「全部消して」）
   if (/(呼び出し|割り込み|案内|サイネージ|画面の表示).*(消して|止めて|取り消して|下げて)|^(全部|すべて)消して/.test(m)) {
     return { kind: 'clear', all: /(全部|すべて|全て)/.test(m), screens: screensIn(raw) };
@@ -180,6 +206,9 @@ export function signageRequest(message: string): SignageRequest | null {
     const j = SIGNAGE_JINGLES.find((x) => x.label === jg[2] || x.id === jg[2]);
     if (j) return { kind: 'asset-jingle', assetHint: jg[1]!, jingle: j.id };
   }
+  // 画像の上に文をのせて出す（第31.19.2節）。合う素材が無ければ、ふつうの会話に回す
+  const on = ON_IMAGE.exec(raw);
+  if (on) return { kind: 'show', assetHint: on[1]!, text: (on[2] ?? on[3]!).trim(), screens: [], seconds, chime };
   const screens = screensIn(raw);
   // 呼び出しの文そのもの（「12番の方、第2診療室へお入りください。」）は、その文をそのまま出す（すべての画面。第31.11.1節）
   if (!QUOTED.test(raw) && CALL_SENTENCE.test(m)) {
@@ -208,6 +237,11 @@ export function signageRequest(message: string): SignageRequest | null {
 }
 
 const norm = (s: string) => s.normalize('NFKC').toLowerCase().replace(/\s+/g, '');
+/** 名前の合う素材（ぴったりを先に、無ければ片方がもう片方を含むもの）。 */
+const findByName = (assets: SignageAsset[], hint: string): SignageAsset | undefined => {
+  const h = norm(hint);
+  return assets.find((a) => norm(a.name) === h) ?? assets.find((a) => norm(a.name).includes(h) || h.includes(norm(a.name)));
+};
 
 /**
  * 割り込みを出す・消す前に、本人に確かめる文（会社の自動化ポリシーで社内への書き込みを確かめる会社。第31.11.1節・第31.17節 #8）。
@@ -218,7 +252,7 @@ export function signageConfirmText(req: SignageRequest): string | null {
   if (req.kind !== 'show' && req.kind !== 'clear') return null;
   const where = req.screens.length ? `${req.screens.join('と')}の画面` : 'すべての画面';
   if (req.kind === 'clear') return `${req.all || req.screens.length ? `${where}の割り込み` : 'いま表示しているメッセージ'}を消します。よろしいですか？（はい／いいえ）`;
-  const what = req.assetHint ? `「${req.assetHint}」` : req.number ? `${req.number}番の呼び出し${req.place ? `（${req.place}）` : ''}` : `「${req.text ?? ''}」`;
+  const what = req.assetHint ? `「${req.assetHint}」${req.text ? `の画像に「${req.text}」` : ''}` : req.number ? `${req.number}番の呼び出し${req.place ? `（${req.place}）` : ''}` : `「${req.text ?? ''}」`;
   return `${where}に${what}を表示します。よろしいですか？（はい／いいえ）`;
 }
 
@@ -250,37 +284,67 @@ export async function answerSignage(deps: SignageSecretaryDeps, tenantId: string
     if (screens.length === 1) return screens[0]!;
     return screens.length ? `どの画面かを教えてください（画面: ${allNames()}）。「入口の画面のスケジュールに追加して」のように言えます。` : '登録した画面はまだありません。';
   };
-  if (req.kind === 'add-file') {
-    if (!fileId) return 'サイネージのスケジュールに追加する画像を、秘書の欄のクリップで渡してください（JPEG か PNG）。';
-    const target = oneScreen(req.screens);
-    if (typeof target === 'string') return target;
-    const f = deps.file ? await deps.file(tenantId, userId, fileId).catch(() => null) : null;
+  /** 渡された画像を素材に登録する。できなければ、本人に返す文。 */
+  const addFile = async (): Promise<SignageAsset | string> => {
+    const f = deps.file && fileId ? await deps.file(tenantId, userId, fileId).catch(() => null) : null;
     if (!f) return '渡されたファイルが見つかりませんでした。';
-    if (!thumbnailMime(f.bytes)) return 'サイネージのスケジュールに追加できるのは、JPEG か PNG の画像です。動画や PowerPoint は、サイネージの画面から追加してください。';
+    const mime = thumbnailMime(f.bytes);
+    if (!mime) return 'サイネージに入れられるのは、JPEG か PNG の画像です。動画や PowerPoint は、サイネージの画面から追加してください。';
     if (f.bytes.length > SIGNAGE_LIMITS.imageBytes) return '画像が大きすぎます（5 MB まで）。サイネージの画面から足すと、縮めてから入れます。';
-    const flow = await service.flow(tenantId, target.id);
-    if (!flow) return `「${target.name}」の画面が見つかりません。`;
-    const band = req.bandStart ? flow.bands.find((b) => b.start === req.bandStart) ?? null : null;
-    if (req.bandStart && !band) return `「${target.name}」に ${req.bandStart} から始まる時間帯がありません（${flow.bands.map(signageBandLabel).join('・') || '時間帯なし'}）。`;
     const dir = await mkdtemp(join(tmpdir(), 'm2o-sec-'));
     try {
       const path = join(dir, 'image');
       await writeFile(path, f.bytes);
-      const mime = thumbnailMime(f.bytes)!;
       const added = await service.addAsset(tenantId, userId, {
         path, bytes: f.bytes.length, sha256: createHash('sha256').update(f.bytes).digest('hex'), mime, name: f.name.replace(/\.[a-z0-9]+$/i, '').slice(0, 60) || '画像', thumbnail: thumbnailPng(f.bytes),
       });
-      if ('error' in added) return `足せませんでした（${added.error}）。`;
-      for (let i = 0; i < 2; i += 1) {
-        const cur = await service.flow(tenantId, target.id, band?.id ?? null);
-        if (!cur) break;
-        const r = await service.replaceFlow(tenantId, userId, target.id, [...cur.entries, { assetId: added.asset.id, seconds: null }], cur.version, band?.id ?? null);
-        if (!('error' in r)) return `「${target.name}」の${band ? `時間帯（${signageBandLabel(band)}）の` : 'いつもの'}スケジュールの最後に「${added.asset.name}」を追加しました。`;
-      }
-      return `素材には入れましたが、スケジュールに追加できませんでした。サイネージの画面から追加してください。`;
+      return 'error' in added ? `足せませんでした（${added.error}）。` : added.asset;
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
+  };
+  if (req.kind === 'call-back') {
+    if (!admin) return '呼び出しの背景を変えられるのは管理者です。管理者に頼んでください。';
+    const all = await service.deps.store.listAssets(tenantId);
+    if (req.off) {
+      const now = all.filter((a) => a.isCallBack);
+      for (const a of now) await service.setInterruptAsset(tenantId, userId, a.id, { isCallBack: false });
+      return now.length ? '呼び出しの背景の画像をやめました。これからは背景色で出します。' : '呼び出しの背景の画像は使っていません。';
+    }
+    const a = req.assetHint ? findByName(all.filter((x) => x.kind === 'image'), req.assetHint) : await addFile();
+    if (!a || typeof a === 'string') return a ?? null;
+    const r = await service.setInterruptAsset(tenantId, userId, a.id, { isCallBack: true });
+    if ('error' in r) return `呼び出しの背景にできませんでした（${r.error}）。`;
+    const shape = signageShape(a.width, a.height) === 'landscape' ? '横' : '縦';
+    return `「${a.name}」を、${shape}の画面の呼び出しの背景にしました。字は${SIGNAGE_TEXT_PLACES[r.asset.textPlace ?? 'bottom']}に出します。`;
+  }
+  if (req.kind === 'text-place') {
+    if (!req.assetHint && !admin) return '呼び出しの背景の、字の置き場所を変えられるのは管理者です。管理者に頼んでください。';
+    const all = await service.deps.store.listAssets(tenantId);
+    const hit = req.assetHint ? findByName(all.filter((a) => a.isInterrupt && a.kind === 'image'), req.assetHint) : undefined;
+    const target = req.assetHint ? (hit ? [hit] : []) : all.filter((a) => a.isCallBack);
+    if (!target.length) return req.assetHint ? null : '呼び出しの背景の画像は、まだ決まっていません。サイネージの素材で「呼び出しの背景に使う」に印を付けてください。';
+    const done: string[] = [];
+    for (const a of target) if (!('error' in await service.setInterruptAsset(tenantId, userId, a.id, { textPlace: req.place }))) done.push(a.name);
+    return done.length ? `${done.map((n) => `「${n}」`).join('と')}の字を、${SIGNAGE_TEXT_PLACES[req.place]}に出すようにしました。` : '縦の画像では、字を左や右には置けません。上・下・中央から選んでください。';
+  }
+  if (req.kind === 'add-file') {
+    if (!fileId) return 'サイネージのスケジュールに追加する画像を、秘書の欄のクリップで渡してください（JPEG か PNG）。';
+    const target = oneScreen(req.screens);
+    if (typeof target === 'string') return target;
+    const flow = await service.flow(tenantId, target.id);
+    if (!flow) return `「${target.name}」の画面が見つかりません。`;
+    const band = req.bandStart ? flow.bands.find((b) => b.start === req.bandStart) ?? null : null;
+    if (req.bandStart && !band) return `「${target.name}」に ${req.bandStart} から始まる時間帯がありません（${flow.bands.map(signageBandLabel).join('・') || '時間帯なし'}）。`;
+    const asset = await addFile();
+    if (typeof asset === 'string') return asset;
+    for (let i = 0; i < 2; i += 1) {
+      const cur = await service.flow(tenantId, target.id, band?.id ?? null);
+      if (!cur) break;
+      const r = await service.replaceFlow(tenantId, userId, target.id, [...cur.entries, { assetId: asset.id, seconds: null }], cur.version, band?.id ?? null);
+      if (!('error' in r)) return `「${target.name}」の${band ? `時間帯（${signageBandLabel(band)}）の` : 'いつもの'}スケジュールの最後に「${asset.name}」を追加しました。`;
+    }
+    return '素材には入れましたが、スケジュールに追加できませんでした。サイネージの画面から追加してください。';
   }
   if (req.kind === 'band-add') {
     const target = oneScreen(req.screens);
@@ -362,10 +426,7 @@ export async function answerSignage(deps: SignageSecretaryDeps, tenantId: string
     return `「${s.name}」の画面を切断しました。30 日のうちに同じ端末で登録し直せば、名前とスケジュールのまま戻ります。`;
   }
   const assets = (await service.deps.store.listAssets(tenantId)).filter((a) => a.isInterrupt);
-  const findAsset = (hint: string) => {
-    const h = norm(hint);
-    return assets.find((a) => norm(a.name) === h) ?? assets.find((a) => norm(a.name).includes(h) || h.includes(norm(a.name)));
-  };
+  const findAsset = (hint: string) => findByName(assets, hint);
   if (req.kind === 'asset-jingle') {
     const a = findAsset(req.assetHint);
     if (!a) return null;
@@ -383,6 +444,7 @@ export async function answerSignage(deps: SignageSecretaryDeps, tenantId: string
   if (req.assetHint) {
     const a = findAsset(req.assetHint);
     if (!a) return null;
+    if (req.text && a.kind !== 'image') return `「${a.name}」は画像ではないので、メッセージをのせられません。`;
     assetId = a.id;
     label = a.name;
   }
@@ -393,6 +455,7 @@ export async function answerSignage(deps: SignageSecretaryDeps, tenantId: string
   if ('error' in r) return `表示できませんでした（${r.error}）。`;
   const names = (ids: string[]) => ids.map((id) => screens.find((s) => s.id === id)?.name).filter(Boolean).join('と');
   if (!r.screens.length) return `同じメッセージを${names(r.merged)}に表示しています。`;
-  const shown = assetId ? `「${label}」` : `『${(await interrupts.recent(tenantId)).find((i) => i.id === r.id)?.text ?? ''}』`;
+  const said = (await interrupts.recent(tenantId)).find((i) => i.id === r.id)?.text;
+  const shown = `${assetId ? `「${label}」` : ''}${assetId && said ? 'の画像に' : ''}${said ? `『${said}』` : ''}`;
   return `${names(r.screens)}に${shown}を表示しました。`;
 }

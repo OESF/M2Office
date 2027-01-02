@@ -120,18 +120,20 @@ export function signageRoute(deps: AppDeps) {
     return 'error' in r ? c.json(r, r.error === '素材が見つかりません' ? 404 : 400) : c.json(r);
   });
 
-  /** 素材の名前を直す（`name`）・割り込みの素材にする（`isInterrupt`）・その音（`jingle`）。 */
+  /** 素材の名前を直す（`name`）・割り込みの素材にする（`isInterrupt`）・その音（`jingle`）・字の置き場所（`textPlace`）・呼び出しの背景（`isCallBack`）。呼び出しの背景と、その字の置き場所は管理者だけ。 */
   app.patch('/assets/:id', async (c) => {
     const { tenant, user } = c.get('ctx');
-    const b = await c.req.json<{ name?: unknown; isInterrupt?: unknown; jingle?: unknown }>().catch(() => ({} as { name?: unknown; isInterrupt?: unknown; jingle?: unknown }));
+    const b = await c.req.json<Record<string, unknown>>().catch(() => ({} as Record<string, unknown>));
+    const ofBack = b['isCallBack'] !== undefined || (b['textPlace'] !== undefined && (await service.deps.store.getAsset(tenant.id, c.req.param('id')))?.isCallBack);
+    if (ofBack && !user.roles.includes('admin')) return c.json({ error: '呼び出しの背景を変えられるのは管理者です' }, 403);
     let out: unknown = null;
-    if (b.name !== undefined) {
-      const r = await service.renameAsset(tenant.id, user.id, c.req.param('id'), b.name);
+    if (b['name'] !== undefined) {
+      const r = await service.renameAsset(tenant.id, user.id, c.req.param('id'), b['name']);
       if ('error' in r) return c.json(r, r.error === '素材が見つかりません' ? 404 : 400);
       out = r;
     }
-    if (b.isInterrupt !== undefined || b.jingle !== undefined) {
-      const r = await service.setInterruptAsset(tenant.id, user.id, c.req.param('id'), { isInterrupt: b.isInterrupt, jingle: b.jingle });
+    if (['isInterrupt', 'jingle', 'textPlace', 'isCallBack'].some((k) => b[k] !== undefined)) {
+      const r = await service.setInterruptAsset(tenant.id, user.id, c.req.param('id'), { isInterrupt: b['isInterrupt'], jingle: b['jingle'], textPlace: b['textPlace'], isCallBack: b['isCallBack'] });
       if ('error' in r) return c.json(r, r.error === '素材が見つかりません' ? 404 : 400);
       out = r;
     }

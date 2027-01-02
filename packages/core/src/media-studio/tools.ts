@@ -225,13 +225,13 @@ export const mediaSignage: Tool = {
   activityLabel: 'サイネージに送っています',
   helpText: '作った画像と動画を、サイネージの画面に送ります',
   description: '作った画像か動画をサイネージに送る。作っている途中の動画と、画面の向きのものがまだ無い動画は、できあがったら送るように覚える（later が true）。**人が「サイネージに出して」と言ったときだけ呼ぶ**。物は workId か query で指す。どちらも無ければ、頼んだ本人がいちばん新しく直した物。'
-    + 'screen は画面の名前の言葉（言われなければ空。すべての画面に送る）。action は send（スケジュールの最後に足す）か register（素材に登録するだけ）。'
+    + 'screen は画面の名前の言葉（言われなければ空。すべての画面に送る）。action は send（スケジュールの最後に足す）・register（素材に登録するだけ）・call_back（番号や案内を呼び出すときの背景の画像にする）。'
     + 'replace は no のときだけ、前に送ったものを残して足す（ふつうは前の版と入れ替える）。screen が分からなければ、送らずに screens（画面の名前）を返す',
   args: {
     properties: {
       ...TARGET_ARGS('送る物'),
       screen: { type: 'string', description: '画面の名前の言葉（言われたときだけ）' },
-      action: { type: 'string', enum: ['send', 'register'], description: 'send か register' },
+      action: { type: 'string', enum: ['send', 'register', 'call_back'], description: 'send か register か call_back' },
       replace: { type: 'string', enum: ['yes', 'no'], description: '前に送ったものと入れ替えるか' },
     },
   },
@@ -257,15 +257,16 @@ export const mediaSignage: Tool = {
     const base = { workId: t.work.id, path: mediaWorkPath(t.work.id), title: t.work.title };
     const all = await service.screens(who(ctx));
     if (!all) return failed('サイネージは使えません（会社で切っているか、利用範囲の外です）', base);
-    const register = str(args['action']) === 'register';
+    const back = str(args['action']) === 'call_back';
+    const register = back || str(args['action']) === 'register';
     const q = words(args['screen']);
     const targets = register ? [] : all.filter((s) => q.every((x) => s.name.normalize('NFKC').includes(x)));
     if (q.length && !register && !targets.length) return failed(`「${q.join(' ')}」という画面は見つかりません`, { ...base, screens: all.map((s) => s.name) });
-    const r = await service.send(who(ctx), t.work.id, { screenIds: targets.map((s) => s.id), replace: str(args['replace']) !== 'no' });
+    const r = await service.send(who(ctx), t.work.id, { screenIds: targets.map((s) => s.id), replace: str(args['replace']) !== 'no', callBack: back });
     if ('error' in r) return failed(r.error, base);
     return {
       available: true, ...base, sent: r.screens, count: r.screens.length, later: r.later === true, problems: r.problems,
-      ...(!targets.length ? { note: register || all.length ? '素材に登録しました' : '画面がまだ無いので、素材に登録しました' } : {}),
+      ...(!targets.length ? { note: back ? '呼び出しの背景にしました' : register || all.length ? '素材に登録しました' : '画面がまだ無いので、素材に登録しました' } : {}),
     };
   },
 };

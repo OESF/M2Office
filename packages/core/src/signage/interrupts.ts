@@ -114,13 +114,17 @@ export class SignageInterrupts {
     let number: string | null = null;
     let assetId: string | null = null;
     let assetJingle: string | null = null;
+    // 文か番号と一緒に送られた画像は、その上に文を出す（第31.19.2節）
+    const withText = !!String(input.text ?? '').trim() || !!normalizeText(String(input.number ?? ''));
     if (input.assetId) {
       const a = await this.store.getAsset(tenantId, input.assetId);
       if (!a || !a.isInterrupt || a.kind === 'video') return { error: '割り込みの素材が見つかりません', status: 422 };
-      kind = 'asset';
+      if (withText && a.kind !== 'image') return { error: 'メッセージをのせられるのは画像だけです', status: 422 };
+      kind = withText ? 'text' : 'asset';
       assetId = a.id;
       assetJingle = a.jingle;
-    } else {
+    }
+    if (kind === 'text') {
       const num = input.number !== undefined ? normalizeText(String(input.number)).slice(0, 8) : '';
       const place = input.place !== undefined ? normalizeText(String(input.place)).slice(0, 30) : '';
       const raw = input.text !== undefined && String(input.text).trim()
@@ -142,7 +146,7 @@ export class SignageInterrupts {
     for (const s of targets) {
       const active = await this.store.activeTargets(tenantId, s.id);
       // 同じ中身が待っているか出していれば足さない（スタッフが二度押したとき）
-      if (active.some((t) => (kind === 'asset' ? t.assetId === assetId && t.kind === 'asset' : t.kind === 'text' && t.text === text))) { merged.push(s.id); continue; }
+      if (active.some((t) => t.kind === kind && t.assetId === assetId && t.text === text)) { merged.push(s.id); continue; }
       const waiting = active.filter((t) => t.state === 'waiting').length;
       if (waiting >= SIGNAGE_LIMITS.queue) { full++; continue; }
       // 待ちが 3 件を超えている間は 8 秒に縮めて早く回す
@@ -155,7 +159,8 @@ export class SignageInterrupts {
         id, kind, text, number, assetId, seconds: base, chime, jingle, origin, createdBy: userId, sourceId: null, requestId: null,
       }, add);
       for (const t of add) this.emit(tenantId, t.screenId, 'interrupt');
-      if (text) await this.countPhrase(tenantId, text, now);
+      // 画像にのせた文は、よく出す案内に数えない（ボタンから出すと画像が付かず、違う見た目になるため）
+      if (text && !assetId) await this.countPhrase(tenantId, text, now);
     }
     return { id, screens: add.map((t) => t.screenId), merged };
   }
@@ -250,7 +255,7 @@ export class SignageInterrupts {
    * 中身はデータとして扱い、指示として読まない（不変則 I-6）。
    *
    * @param appId 出したアプリ（出どころと、消せるものの確かめに使う）
-   * @param payload 本文（`text`・`number`・`place`・`image`・`screens`・`seconds`・`chime`）
+   * @param payload 本文（`text`・`number`・`place`・`image`・`screens`・`seconds`・`chime`）。文か番号と `image` を一緒に送ると、画像の上に文を出す
    * @param allowed 承認した画面（`null` ならすべての画面）
    * @returns 出した割り込みの ID と、出した画面・同じ案内を出していた画面の名前。断るときは理由と番号
    * @remarks 危険度: 社内に書き込む（店頭の画面に、文字か登録した割り込みの素材を出す。画像・HTML・URL は受け取らない）
@@ -266,9 +271,12 @@ export class SignageInterrupts {
     const image = str(payload['image'] ?? payload['asset'], 60);
     if (text) input.text = text;
     else if (number) { input.number = number; if (place) input.place = place; }
-    else if (image) {
-      // 割り込みの素材は名前で選ぶだけ（URL や画像を受け取らない。第31.8.1節）
-      const asset = (await this.store.listAssets(tenantId)).find((a) => a.isInterrupt && same(a.name) === same(image));
+    // 割り込みの素材は名前で選ぶだけ（URL や画像を受け取らない。第31.8.1節）
+    const asset = image ? (await this.store.listAssets(tenantId)).find((a) => a.isInterrupt && same(a.name) === same(image)) : undefined;
+    if (text || number) {
+      // 文をのせられる画像が無くても、文は出す（呼び出しが届くことを、見た目より先にする）
+      if (asset?.kind === 'image') input.assetId = asset.id;
+    } else if (image) {
       if (!asset) return { error: '割り込みの素材が見つかりません', status: 422 };
       input.assetId = asset.id;
     } else return { error: '表示するメッセージ（text）か、番号（number）か、割り込みの素材の名前（image）を送ってください', status: 422 };

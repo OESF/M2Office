@@ -34,6 +34,8 @@ export function SignageMessageSender({ screens, defaults, onSent }: {
   const [text, setText] = useState('');
   const [numberFor, setNumberFor] = useState<SignagePhrase | null>(null);
   const [num, setNum] = useState('');
+  /** 打ったメッセージをのせる画像（空なら、会社の呼び出しの背景か背景色。第31.19.2節） */
+  const [onImage, setOnImage] = useState('');
   const [seconds, setSeconds] = useState<number | null>(null);
   const [chime, setChime] = useState(true);
   /** 操作の結果の知らせ（失敗は未接続と同じオレンジ系で出す）。 */
@@ -71,6 +73,7 @@ export function SignageMessageSender({ screens, defaults, onSent }: {
       const r = await api.signage.sendInterrupt({ ...input, ...(chosen ? { screens: chosen } : {}), ...(seconds ? { seconds } : {}), ...(!chime ? { chime: false } : {}) });
       setMessage(r.screens.length ? '表示しました' : '同じメッセージを表示しています');
       setText('');
+      setOnImage('');
       setNumberFor(null);
       setNum('');
       onSent();
@@ -83,6 +86,7 @@ export function SignageMessageSender({ screens, defaults, onSent }: {
   const holdStart = (p: SignagePhrase) => { press.current = window.setTimeout(() => { press.current = null; void api.signage.hidePhrase(p.id).then(loadButtons); }, 700); };
   const holdEnd = () => { if (press.current) { clearTimeout(press.current); press.current = null; return true; } return false; };
 
+  const images = assets.filter((a) => a.kind === 'image');
   const orderedAssets = [...assets].sort((a, b) => (useCount[b.id] ?? 0) - (useCount[a.id] ?? 0)).slice(0, 8);
   return (
     <>
@@ -115,9 +119,17 @@ export function SignageMessageSender({ screens, defaults, onSent }: {
       )}
       <div className="m-sig-compose">
         <textarea rows={2} maxLength={SIGNAGE_LIMITS.textChars} value={text} onChange={(e) => setText(e.target.value)} placeholder="メッセージ" aria-label="メッセージ" />
-        <button className="btn" disabled={!text.trim()} onClick={() => void send({ text })}>表示</button>
+        <button className="btn" disabled={!text.trim()} onClick={() => void send({ text, ...(onImage ? { assetId: onImage } : {}) })}>表示</button>
       </div>
       <div className="m-sig-options small">
+        {images.length > 0 && (
+          <label>のせる画像
+            <select value={onImage} onChange={(e) => setOnImage(e.target.value)}>
+              <option value="">デフォルト</option>
+              {images.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+            </select>
+          </label>
+        )}
         <label>表示時間
           <select value={seconds ?? ''} onChange={(e) => setSeconds(e.target.value ? Number(e.target.value) : null)}>
             <option value="">{defaults ? `デフォルト（${defaults.seconds}秒）` : 'デフォルト'}</option>
