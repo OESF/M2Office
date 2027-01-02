@@ -34,6 +34,7 @@ git clone --branch <リリースのタグ> https://github.com/OESF/M2Office.git 
 | `Caddyfile.template` | 入口。会社のサブドメイン（On-Demand TLS。払い出した名前だけ証明書を取る）・運営の画面（WireGuard の網からだけ）・申し込みの画面・紹介のページ（静的なファイルだけ。公開前の確認のあいだは BASIC 認証）と Google からの戻り。会社・体験版・申し込みの画面には、検索に出さない見出しを付ける |
 | `cloudflare-front.caddy` | Cloudflare を前に置いたときに、Cloudflare 以外からの通信を断る段 |
 | `m2office.env.template` | 環境変数（`/etc/m2office/m2office.env`。root と `m2office` だけが読める） |
+| `postgres/m2office-memory.conf` | PostgreSQL のメモリの割り当て（4 GB のサーバーの値）。初めてのときだけ入れ、手で直した値は残す |
 | `systemd/*.service` | API・ワーカー・運営の API。メモリの上限と守りの設定つき |
 | `crowdsec/acquis-m2office.yaml` | CrowdSec に Caddy のアクセスのログを読ませる設定 |
 | `geo/m2office-geo-update.sh` | 国で通信を止める（既定は中国・ロシア・北朝鮮）。地域インターネットレジストリの一覧から nftables の表 `m2office_geo` を作り、入ってくる通信と出ていく通信を断る。`setup.sh` が `/usr/local/sbin/m2office-geo-update` に入れる |

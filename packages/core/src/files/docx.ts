@@ -6,6 +6,7 @@
  */
 
 import { Document, HeadingLevel, Packer, Paragraph, TextRun } from 'docx';
+import { stripHtmlTags } from '../competitors/html.js';
 
 /** 文書の 1 ブロック。見出しか段落。 */
 export type DocBlock = { heading: string; level?: 1 | 2 | 3 } | { text: string };
@@ -54,11 +55,8 @@ export async function extractDocxText(bytes: Uint8Array): Promise<string> {
   const zip = await JSZip.loadAsync(bytes);
   const xml = await zip.file('word/document.xml')?.async('string');
   if (!xml) return '';
-  return xml
-    .replace(/<w:tab\b[^>]*\/?>/g, '\t')
-    .replace(/<w:br\b[^>]*\/?>/g, '\n')
-    .replace(/<\/w:p>/g, '\n')
-    .replace(/<[^>]+>/g, '')
+  // 札の前に、置き換える文字を足してから、札をまとめて落とす（外から届いた文書も読むので、正規表現で閉じを探さない）
+  return stripHtmlTags(xml.replace(/<w:tab\b/g, '\t$&').replace(/<w:br\b|<\/w:p>/g, '\n$&'), '')
     // XML の実体参照を戻す。`&amp;` は最後に戻す（二重に戻さないため）
     .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'")
     .replace(/&amp;/g, '&')

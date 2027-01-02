@@ -707,6 +707,13 @@ pre.body { white-space: pre-wrap; background: var(--subtle-bg); border: 1px soli
 .table th, .table td { padding: calc(8px * var(--space-scale)) calc(10px * var(--space-scale)); border-bottom: 1px solid var(--line); text-align: left; }
 .table th { font-size: calc(12px * var(--font-scale)); color: var(--muted); font-weight: 600; background: var(--subtle-bg); }
 .table .num { text-align: right; font-variant-numeric: tabular-nums; }
+/* 列の種類ごとの幅。何も決めないと、折り返せない英数字の列が幅を取り、どこでも折り返せる日本語の列が 1 文字の幅まで縮む。
+   col-fit: 日時・名前・操作など、1 行で見せる短い値。col-text: 日本語の短い文（折り返してよいが、縮みすぎない）。col-id: 番号（長いものは途中で折り返す）。
+   col-rest: 長さの読めない値（残りの幅を使い、英数字も途中で折り返す） */
+.table .col-fit { width: 1%; white-space: nowrap; }
+.table .col-text { min-width: 14em; }
+.table .col-id { min-width: 11em; overflow-wrap: anywhere; }
+.table .col-rest { min-width: 18em; overflow-wrap: anywhere; }
 .canvas:has(.table) { overflow-x: auto; }
 
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 calc(16px * var(--space-scale)); }

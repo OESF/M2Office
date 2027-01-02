@@ -41,8 +41,10 @@ const DROPPED = /<(script|style|noscript|svg|template|iframe)\b/gi;
  *
  * @remarks 外のサイトの HTML（2 MB まで）を読むので、正規表現の `[\s\S]*?` で閉じを探さない。閉じの無いものが長く続くと、
  * 時間が長さの 2 乗で伸びるため（CodeQL の js/polynomial-redos。仕様書 第10.9.9節）。`indexOf` で前から 1 回なめる。閉じが無ければ終わりまで除く
+ *
+ * @param dropped 中身ごと除く要素（名前を 1 つ目の組に入れた、`gi` の正規表現）。図の中の文字も読みたいときなどに変える
  */
-export function stripHidden(html: string): string {
+export function stripHidden(html: string, dropped = DROPPED): string {
   const lower = html.toLowerCase();
   const out: string[] = [];
   let pos = 0;
@@ -51,7 +53,7 @@ export function stripHidden(html: string): string {
   let tag: RegExpExecArray | null = null; let tagFrom = -1;
   while (pos < html.length) {
     if (commentFrom < 0 || (comment >= 0 && comment < pos)) { comment = lower.indexOf('<!--', pos); commentFrom = pos; }
-    if (tagFrom < 0 || (tag && tag.index < pos)) { DROPPED.lastIndex = pos; tag = DROPPED.exec(lower); tagFrom = pos; }
+    if (tagFrom < 0 || (tag && tag.index < pos)) { dropped.lastIndex = pos; tag = dropped.exec(lower); tagFrom = pos; }
     const next = tag && (comment < 0 || tag.index < comment) ? { at: tag.index, end: `</${tag[1]}` } : comment >= 0 ? { at: comment, end: '-->' } : null;
     if (!next) break;
     out.push(html.slice(pos, next.at), ' ');
@@ -103,8 +105,12 @@ function scanTags(html: string): Tag[] {
   return out;
 }
 
-/** タグを除く（`indexOf` で 1 回なめる。閉じの無い `<` からは文字のまま残す）。 */
-function stripTags(s: string): string {
+/**
+ * タグを除く（`indexOf` で 1 回なめる。閉じの無い `<` からは文字のまま残す）。
+ *
+ * @param put タグの代わりに置く文字
+ */
+export function stripHtmlTags(s: string, put = ' '): string {
   const out: string[] = [];
   let pos = 0;
   let gt = -1;
@@ -113,14 +119,35 @@ function stripTags(s: string): string {
     if (lt < 0) break;
     if (gt <= lt) gt = s.indexOf('>', lt + 1);
     if (gt < 0) break;
-    out.push(s.slice(pos, lt), ' ');
+    out.push(s.slice(pos, lt), put);
     pos = gt + 1;
   }
   out.push(s.slice(pos));
   return out.join('');
 }
 
-const clean = (s: string) => decodeEntities(stripTags(s)).replace(/\s+/g, ' ').trim();
+/** ページが読み込む CSS の場所（`<link rel="stylesheet">` の `href`。書かれたまま）と、`<style>` の中身。 */
+export function pageStyles(html: string): { hrefs: string[]; css: string[] } {
+  const hrefs: string[] = [];
+  const css: string[] = [];
+  const lower = html.toLowerCase();
+  let skip = 0;
+  for (const t of scanTags(html)) {
+    if (t.close || t.start < skip) continue;
+    if (t.name === 'link' && attr(t.attrs, 'rel')?.toLowerCase() === 'stylesheet') {
+      const href = attr(t.attrs, 'href');
+      if (href) hrefs.push(href);
+    } else if (t.name === 'style') {
+      const end = lower.indexOf('</style', t.end);
+      if (end < 0) break;
+      css.push(html.slice(t.end, end));
+      skip = end;
+    }
+  }
+  return { hrefs, css };
+}
+
+const clean = (s: string) => decodeEntities(stripHtmlTags(s)).replace(/\s+/g, ' ').trim();
 
 /** タグの属性の値（引用符で囲んだものだけ）。 */
 const attr = (attrs: string, name: string) => new RegExp(`\\b${name}\\s*=\\s*["']([^"']*)["']`, 'i').exec(attrs)?.[1];

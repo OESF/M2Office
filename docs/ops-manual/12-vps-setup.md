@@ -31,11 +31,11 @@ ssh-keygen -t ed25519 -C "<自分の名前>-m2office-vps"
 | 仮稼働（見本のデータで通しの確かめ） | このスペックで動かす。録音の文字起こし・PDF の組み立て・動画の書き出しが重なったときの山を測る |
 | 本番（顧客を入れる） | 同じスペックで入れる。仮稼働で測った山が、下の「プランを上げる目安」を超えないことを確かめてから入れる |
 
-M2Office を入れるときの、メモリの割り当ての目安です（セットアップの手順で設定します）。
+M2Office を入れるときの、メモリの割り当ての目安です（セットアップの命令 `setup.sh` が設定します）。
 
 | もの | 割り当て |
 |---|---|
-| PostgreSQL | 約 1.2 GB（`shared_buffers` 768 MB・`effective_cache_size` 2 GB・`work_mem` 8 MB・`maintenance_work_mem` 128 MB・`max_connections` 120） |
+| PostgreSQL | 約 1.2 GB（`shared_buffers` 768 MB・`effective_cache_size` 2 GB・`work_mem` 8 MB・`maintenance_work_mem` 128 MB） |
 | API | 768 MB |
 | ワーカー | 1 GB（重い処理は 1 つずつ） |
 | 運営の API | 256 MB |
@@ -44,6 +44,24 @@ M2Office を入れるときの、メモリの割り当ての目安です（セ�
 | スワップ | 4 GB（この章の手順 6 で置く） |
 
 API・ワーカーなどの値は Node.js が使える上限で、いつも使い切るわけではありません。合わせると 4 GB をわずかに超えますが、そのぶんはスワップで一時の山を越えます。
+
+**PostgreSQL の割り当てを確かめる・直す**
+
+`setup.sh` は、初めてのときだけ割り当てを入れ、PostgreSQL を 1 度起動し直します（数秒止まります）。2 回目からは、いまの値を残します。入っているかは、次で確かめます。`768MB` と出れば入っています。
+
+```bash
+cd / && sudo -u postgres psql -tAc 'show shared_buffers'
+```
+
+プランを上げたら、値を直します。メモリ 8 GB なら、`shared_buffers` を 2 GB、`effective_cache_size` を 4 GB、`maintenance_work_mem` を 256 MB にします。利用の少ない夜に行います。
+
+```bash
+sudo nano /etc/postgresql/17/main/conf.d/m2office-memory.conf
+sudo systemctl restart postgresql
+systemctl is-active postgresql m2office-api m2office-worker m2office-ops m2office-signup
+```
+
+PostgreSQL が起動しないときは、このファイルを `sudo rm` で消して起動し直すと、初期値に戻ります。
 
 ディスク 150 GB は、始めは十分です。サイネージの素材は 1 社 2 GB まで使え、販売の書類と取り込んだ注文書は 10 年残すため、会社が増えたら見直します。**ディスクが 70%、メモリの平均が 75% を超える、またはスワップを毎日使うようになったら、運営に知らせてプランを上げます（次はメモリ 8 GB）。**
 

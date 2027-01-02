@@ -12,7 +12,8 @@ services:
       POSTGRES_PASSWORD: m2office
       POSTGRES_DB: m2office
     ports:
-      - "${DB_PORT:-3105}:5432"
+      # この機械の中からだけつなげる（合言葉が見本のままなので、同じネットワークのほかの機械には開かない）
+      - "127.0.0.1:${DB_PORT:-3105}:5432"
     volumes:
       - m2office-db-data:/var/lib/postgresql/data
     healthcheck:

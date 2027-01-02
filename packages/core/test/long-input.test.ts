@@ -10,6 +10,9 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import JSZip from 'jszip';
 import { SECRETARY_COMMAND_CHARS, SECRETARY_MESSAGE_MAX, SECRETARY_MESSAGE_TOO_LONG } from '@m2office/shared';
 import { MockWorkspaceConnector, OFFICIAL_AGENTS, Secretary, UnconfiguredLlmProvider, commandText, jsonPart, type Repository } from '../src/index.js';
 import { signageRequest } from '../src/secretary/signage.js';
@@ -21,7 +24,9 @@ import { parseTagRequest } from '../src/print-designs/service.js';
 import { weekdayChecks } from '../src/print-designs/checks.js';
 import { splitUnit } from '../src/inventory/service.js';
 import { readHtml, stripHidden } from '../src/competitors/html.js';
-import { externalRefs } from '../src/signage/service.js';
+import { externalRefs, visibleText } from '../src/signage/service.js';
+import { readSiteSignals } from '../src/design/site-signals.js';
+import { extractDocxText } from '../src/files/docx.js';
 import { guessInquiry } from '../src/inquiries/extract.js';
 import { afterLabel, parseHeader, parseSpeech, splitReport } from '../src/decisions/format.js';
 import { libraryOkfTag } from '../src/library/okf.js';
@@ -209,3 +214,36 @@ test('推論の答えから JSON を取り出す処理と、差出人の <> を�
   assert.deepEqual(parseInbound('前置き {"items": [{"i": 0, "group": "reply", "summary": "回答"}]} 後ろ', 1)[0]?.group, 'reply');
 });
 
+test('外のページ・サイネージの HTML・Word の文書は、閉じの無い形が長く続いてもすぐ終わる', async () => {
+  const at = performance.now();
+  for (const part of ['<link', '<style>', '<style', '<', 'rgb(', '-', '--color', '--color-', '<link rel="']) {
+    const page = part.repeat(Math.floor(600_000 / part.length));
+    const server = createServer((_req, res) => { res.end(`<style>${page}</style>${page}`); });
+    await new Promise<void>((go) => { server.listen(0, '127.0.0.1', go); });
+    try { assert.ok(await readSiteSignals(`http://127.0.0.1:${(server.address() as AddressInfo).port}/`)); } finally { server.close(); }
+  }
+  for (const part of ['<script', '<style>', '<a', '<']) visibleText(part.repeat(200_000));
+  for (const part of ['<', '<w:tab', '<w:br ']) {
+    const zip = new JSZip();
+    zip.file('word/document.xml', part.repeat(200_000));
+    await extractDocxText(await zip.generateAsync({ type: 'uint8array' }));
+  }
+  assert.ok(performance.now() - at < 10_000, `${Math.round(performance.now() - at)} ミリ秒`);
+});
+
+test('見た目の手がかりと、HTML の見える文は、これまでどおり読める', async () => {
+  const site: Record<string, string> = {
+    '/': '<LINK REL="stylesheet" href="/wp-content/themes/sample/style.css?a=1&amp;b=2"><link rel="icon" href="/x.css"><style media="all">:root { --vk-color-primary: #0a7; --gap: 4px } a > b { color: rgb(1, 2, 3) }</style>',
+    '/wp-content/themes/sample/style.css': 'body { font-family : "Noto Sans JP", sans-serif; color: #112233 }',
+  };
+  const server = createServer((req, res) => { const body = site[req.url!.split('?')[0]!]; res.statusCode = body ? 200 : 404; res.end(body); });
+  await new Promise<void>((go) => { server.listen(0, '127.0.0.1', go); });
+  try {
+    const s = (await readSiteSignals(`http://127.0.0.1:${(server.address() as AddressInfo).port}/`))!;
+    assert.deepEqual(s.variables, [{ name: '--vk-color-primary', value: '#0a7' }]);
+    assert.deepEqual(s.fonts, ['Noto Sans JP']);
+    assert.deepEqual(s.colors.map((c) => c.hex.toLowerCase()).sort(), ['#00aa77', '#010203', '#112233']);
+    assert.equal(s.theme, 'sample');
+  } finally { server.close(); }
+  assert.equal(visibleText('<style>p{}</style><p>本日&nbsp;休診</p><svg><text>10 時から</text></svg><script>x()</script >'), '本日 休診 10 時から');
+});

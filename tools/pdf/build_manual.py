@@ -251,11 +251,20 @@ def fix_links(line):
 def render(md_path, html_path, pages_path=None):
     """Markdown を印刷用 HTML にし、PDF に書き出す。"""
     subprocess.run([sys.executable, os.path.join(os.path.dirname(__file__), 'build.py'), md_path, html_path] + ([pages_path] if pages_path else []), check=True)
-    subprocess.run([
+    args = [
         CHROME, '--headless=new', '--disable-gpu', '--no-sandbox', '--no-pdf-header-footer',
         '--run-all-compositor-stages-before-draw', '--virtual-time-budget=25000', *(['--disable-pdf-tagging'] if MANUAL.get('embed') else []),
         f'--print-to-pdf={OUT}', f'file://{html_path}',
-    ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    ]
+    # ふだんは 1 分もかからない。機械が重いときに Chrome がまれに固まって返らないので、止めて 1 度だけやり直す
+    for last in (False, True):
+        try:
+            subprocess.run(args, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=180)
+            return
+        except subprocess.TimeoutExpired:
+            if last:
+                raise
+            print('Chrome が 3 分たっても終わらないので、やり直します')
 
 
 def heading_pages(html_path):

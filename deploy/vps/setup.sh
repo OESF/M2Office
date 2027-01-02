@@ -46,6 +46,8 @@ OLD_GCS_KEY="$ETC_DIR/backup/gcs-key.json"
 BACKUP_ENV="$ETC_DIR/backup.env"
 PGBR_CONF=/etc/pgbackrest/pgbackrest.conf
 PG_ARCHIVE_CONF="/etc/postgresql/17/main/conf.d/m2office-archive.conf"
+# PostgreSQL のメモリの割り当て（第20.4.6節「資源の配分」）
+PG_MEMORY_CONF="/etc/postgresql/17/main/conf.d/m2office-memory.conf"
 
 say() { printf '\n\033[1m%s\033[0m\n' "$*"; }
 info() { printf '  %s\n' "$*"; }
@@ -358,6 +360,24 @@ fi
 # 拡張は管理者の権限で入れる（移行の「create extension if not exists」は入っていれば何もしない）
 pg -d m2office -c 'create extension if not exists vector' -c 'create extension if not exists btree_gist'
 info 'データベース m2office（127.0.0.1 だけ）'
+# メモリの割り当て。入れるのは初めてのときだけで、運営が手で直した値は残す。メモリが小さいサーバーでは、初期値のまま使う
+mem_mb=$(awk '/^MemTotal:/ { print int($2 / 1024) }' /proc/meminfo)
+if sudo test -f "$PG_MEMORY_CONF"; then
+  info "データベースのメモリの割り当て: いまの設定のまま（${PG_MEMORY_CONF}）"
+elif [ "$mem_mb" -lt 3500 ]; then
+  info "データベースのメモリの割り当て: 初期値のまま（サーバーのメモリが ${mem_mb} MB のため）"
+else
+  sudo install -m 644 -o postgres -g postgres "$SCRIPT_DIR/postgres/m2office-memory.conf" "$PG_MEMORY_CONF"
+  info 'PostgreSQL を起動し直します（メモリの割り当てを入れるため。数秒止まります）'
+  sudo systemctl restart postgresql || true
+  for _ in $(seq 1 30); do (cd / && sudo -u postgres pg_isready -q) && break; sleep 1; done
+  if ! (cd / && sudo -u postgres pg_isready -q); then
+    sudo rm -f "$PG_MEMORY_CONF"
+    sudo systemctl restart postgresql
+    die 'メモリの割り当てを入れると PostgreSQL が起動しないため、外して戻しました。理由は /var/log/postgresql を見てください'
+  fi
+  info "データベースのメモリの割り当てを入れました（shared_buffers $(pg -c 'show shared_buffers')）"
+fi
 
 # ---- 8. 組み立てと移行 ----
 say '本番の組み立てを作ります（数分かかります）'

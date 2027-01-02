@@ -44,6 +44,18 @@ test('スクリプトの文法', () => {
   execFileSync('bash', ['-n', setup]);
 });
 
+test('PostgreSQL のメモリの割り当ては初めてだけ入れ、手で直した値は残し、起動しなければ外す', () => {
+  const body = readFileSync(setup, 'utf8');
+  const at = body.indexOf('if sudo test -f "$PG_MEMORY_CONF"; then');
+  const block = body.slice(at, body.indexOf('# ---- 8.', at));
+  assert.ok(at > 0 && block.indexOf('いまの設定のまま') < block.indexOf('sudo install'));
+  assert.match(block, /sudo rm -f "\$PG_MEMORY_CONF"\n\s+sudo systemctl restart postgresql/);
+  // 4 GB のサーバーの値は、仕様書と同じ
+  const conf = readFileSync(join(root, 'deploy/vps/postgres/m2office-memory.conf'), 'utf8');
+  const values = Object.fromEntries([...conf.matchAll(/^(\w+) = (\w+)$/gm)].map((m) => [m[1], m[2]]));
+  assert.deepEqual(values, { shared_buffers: '768MB', effective_cache_size: '2GB', work_mem: '8MB', maintenance_work_mem: '128MB' });
+});
+
 test('運営者に許すドメイン: 空白を除いて小文字にそろえ、1 つ以上を求め、1 つずつ形を確かめる', () => {
   const body = readFileSync(setup, 'utf8');
   const at = body.indexOf('OPS_GOOGLE_DOMAIN=$(printf');

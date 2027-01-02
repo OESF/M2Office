@@ -5,6 +5,7 @@
  * 指示として読まない（不変則 I-6）。値の形（色・書体の名前）だけを取り出して推論に渡す。
  */
 
+import { pageStyles } from '../competitors/html.js';
 import { outboundFetch } from '../net/outbound.js';
 import { toHex } from './tokens.js';
 
@@ -25,11 +26,26 @@ export interface SiteDesignSignals {
   themeJson: boolean | null;
 }
 
+/** 中身を、上限まで読んでやめる（大きなページを丸ごとメモリに載せない）。 */
+async function readText(res: Response): Promise<string> {
+  const reader = res.body?.getReader();
+  if (!reader) return '';
+  const decoder = new TextDecoder();
+  let text = '';
+  while (text.length < MAX_BYTES) {
+    const { done, value } = await reader.read();
+    if (done) return text + decoder.decode();
+    text += decoder.decode(value, { stream: true });
+  }
+  await reader.cancel().catch(() => undefined);
+  return text.slice(0, MAX_BYTES);
+}
+
 async function get(url: string): Promise<string | null> {
   try {
     const res = await outboundFetch(url, { signal: AbortSignal.timeout(TIMEOUT_MS) });
     if (!res.ok) return null;
-    return (await res.text()).slice(0, MAX_BYTES);
+    return await readText(res);
   } catch {
     return null;
   }
@@ -47,30 +63,30 @@ export async function readSiteSignals(siteUrl: string): Promise<SiteDesignSignal
   const html = await get(base.toString());
   if (html === null) return null;
   const host = base.hostname.replace(/^www\./, '');
-  const sheets = [...html.matchAll(/<link[^>]+rel=["']stylesheet["'][^>]*>/gi)]
-    .map((m) => /href=["']([^"']+)["']/.exec(m[0])?.[1])
-    .filter((h): h is string => !!h)
+  const styles = pageStyles(html);
+  const sheets = styles.hrefs
     .map((h) => { try { return new URL(h.replace(/&amp;/g, '&'), base); } catch { return null; } })
     .filter((u): u is URL => !!u && u.hostname.replace(/^www\./, '') === host)
     // テーマの CSS を先に読む（プラグインの CSS より見た目を決めている）
     .sort((a, b) => Number(b.pathname.includes('/themes/')) - Number(a.pathname.includes('/themes/')));
-  const css = [html.match(/<style[^>]*>[\s\S]*?<\/style>/gi)?.join('\n') ?? ''];
+  const css = [...styles.css];
   for (const u of [...new Map(sheets.map((u) => [u.pathname, u])).values()].slice(0, 3)) {
     const t = await get(u.toString());
     if (t) css.push(t);
   }
   const all = css.join('\n');
+  // 読むのは外のサイトの CSS なので、正規表現の繰り返しには長さの上限を付ける（閉じの無い形が続いても、時間が長さに比例する）
   const counts = new Map<string, number>();
-  for (const m of all.matchAll(/#[0-9a-f]{6}\b|#[0-9a-f]{3}\b|rgba?\([^)]*\)/gi)) {
+  for (const m of all.matchAll(/#[0-9a-f]{6}\b|#[0-9a-f]{3}\b|rgba?\([^)]{0,80}\)/gi)) {
     const hex = toHex(m[0]);
     if (hex) counts.set(hex, (counts.get(hex) ?? 0) + 1);
   }
   const variables = new Map<string, string>();
-  for (const m of all.matchAll(/(--[a-z0-9-]*(?:color|primary|accent|font)[a-z0-9-]*)\s*:\s*([^;}]{1,80})/gi)) {
-    if (!variables.has(m[1]!)) variables.set(m[1]!, m[2]!.trim());
+  for (const m of all.matchAll(/(?<![a-z0-9-])(--[a-z0-9-]{1,80})\s{0,5}:\s{0,5}([^;}]{1,80})/gi)) {
+    if (/color|primary|accent|font/i.test(m[1]!) && !variables.has(m[1]!)) variables.set(m[1]!, m[2]!.trim());
   }
   const fonts = new Map<string, number>();
-  for (const m of all.matchAll(/font-family\s*:\s*([^;}]{1,200})/gi)) {
+  for (const m of all.matchAll(/font-family\s{0,5}:\s{0,5}([^;}]{1,200})/gi)) {
     const first = m[1]!.split(',')[0]!.replace(/["']/g, '').trim();
     if (first && !/^(inherit|initial|var\()/i.test(first)) fonts.set(first, (fonts.get(first) ?? 0) + 1);
   }

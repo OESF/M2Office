@@ -246,7 +246,7 @@ docs/            開発規約・リリース規定・設計判断記録
 | `API_PORT` | 3101 | API |
 | `M2O_LISTEN_HOST` | 127.0.0.1 | API と運営の API が待ち受けるアドレス。どの配備の形でもサーバーの中だけにし、外からは Caddy が受ける（仕様書 第20.4.6節）。ほかのサーバーから直接受けるときだけ変える |
 | `WORKER_PORT` | 3102 | ワーカー（health 用。現時点では未使用） |
-| `DB_PORT` | 3105 | PostgreSQL |
+| `DB_PORT` | 3105 | PostgreSQL（同じ機械の中からだけつなげる） |
 | `DATABASE_URL` | — | アプリの接続先。**`m2office_app` ロール**（所有者でなく RLS を迂回できない） |
 | `MIGRATION_DATABASE_URL` | — | スキーマ変更と初期データの投入に使う所有者のロール |
 | `FILE_STORAGE_DIR` | `.data/files` | ファイルの置き場（開発用） |

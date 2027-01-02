@@ -600,8 +600,8 @@ function Audit() {
           <tbody>
             {rows.map((a) => (
               <tr key={a.id}>
-                <td>{when(a.occurredAt)}</td><td>{a.operatorEmail ?? a.operatorId}</td><td>{ACTION_LABEL[a.action] ?? a.action}</td>
-                <td>{a.targetId}</td><td className="small muted">{Object.entries(a.detail).map(([k, v]) => `${k}: ${String(v)}`).join('、')}</td>
+                <td className="col-fit">{when(a.occurredAt)}</td><td className="col-fit">{a.operatorEmail ?? a.operatorId}</td><td className="col-fit">{ACTION_LABEL[a.action] ?? a.action}</td>
+                <td className="col-id">{a.targetId}</td><td className="small muted col-rest">{Object.entries(a.detail).map(([k, v]) => `${k}: ${String(v)}`).join('、')}</td>
               </tr>
             ))}
           </tbody>
@@ -645,7 +645,7 @@ function LearningShared() {
               const total = Object.values(w.byKind).reduce((a, b) => a + b, 0);
               return (
                 <tr key={`${w.tenantId}${w.person}${w.week}`}>
-                  <td>{w.tenantId}</td><td>{w.person}</td><td>{w.week}</td>
+                  <td className="col-fit">{w.tenantId}</td><td className="col-fit">{w.person}</td><td className="col-fit">{w.week}</td>
                   <td className="num">{total}</td><td className="num">{w.requests}</td>
                   <td className="num">{w.requests > 0 ? Math.round((total / w.requests) * 1000) / 10 : '—'}</td>
                   <td className="small muted">{Object.entries(w.byKind).map(([k, n]) => `${CORRECTION_LABEL[k] ?? k} ${n}`).join('・')}</td>
@@ -693,8 +693,8 @@ function ToolGaps() {
           <tbody>
             {shown.map((r) => (
               <tr key={`${r.kind} ${r.tool}`}>
-                <td><code>{r.tool}</code></td><td>{GAP_LABEL[r.kind] ?? r.kind}</td>
-                <td className="num">{r.count}</td><td className="num">{r.tenants}</td><td>{r.lastDay}</td>
+                <td className="col-rest"><code>{r.tool}</code></td><td className="col-fit">{GAP_LABEL[r.kind] ?? r.kind}</td>
+                <td className="num">{r.count}</td><td className="num">{r.tenants}</td><td className="col-fit">{r.lastDay}</td>
               </tr>
             ))}
           </tbody>
@@ -867,7 +867,7 @@ function TenantDetail({ id, me, onBack, onChanged }: { id: string; me: OpsMe; on
               <div className="table-scroll"><table className="table">
                 <thead><tr><th>接続先（24 時間）</th><th className="num">成功</th><th className="num">失敗</th><th className="num">平均の速さ</th><th>最後の失敗</th></tr></thead>
                 <tbody>{d.health.targets.map((t) => (
-                  <tr key={t.target}><td>{t.target}</td><td className="num">{t.ok}</td><td className="num">{t.fail}</td><td className="num">{t.avgMs === null ? '—' : `${t.avgMs} ms`}</td><td>{t.lastError ?? '—'}</td></tr>
+                  <tr key={t.target}><td className="col-fit">{t.target}</td><td className="num">{t.ok}</td><td className="num">{t.fail}</td><td className="num">{t.avgMs === null ? '—' : `${t.avgMs} ms`}</td><td className="col-rest">{t.lastError ?? '—'}</td></tr>
                 ))}</tbody>
               </table></div>
             )}
@@ -877,22 +877,22 @@ function TenantDetail({ id, me, onBack, onChanged }: { id: string; me: OpsMe; on
             <table className="table">
               <thead><tr><th>氏名</th><th>権限</th><th>状態</th><th>最後に使った</th></tr></thead>
               <tbody>{d.seats.map((s, i) => (
-                <tr key={i}><td>{s.displayName}</td><td>{s.roles.join('・')}</td><td>{s.status === 'active' ? '利用中' : '停止'}</td><td>{when(s.lastUsedAt)}</td></tr>
+                <tr key={i}><td>{s.displayName}</td><td>{s.roles.join('・')}</td><td className="col-fit">{s.status === 'active' ? '利用中' : '停止'}</td><td className="col-fit">{when(s.lastUsedAt)}</td></tr>
               ))}</tbody>
             </table>
           </div>
           <div className="card">
             <h3>履歴</h3>
-            <table className="table">
+            <div className="table-scroll"><table className="table">
               <thead><tr><th>日時</th><th>操作</th><th>内容</th></tr></thead>
               <tbody>
                 {[...d.history.map((h) => ({ at: h.occurredAt, what: ACTION_LABEL[h.action] ?? h.action, detail: h.detail })),
                   ...(data?.opsHistory ?? []).filter((a) => a.action !== 'tenant.view').map((a) => ({ at: a.occurredAt, what: `${ACTION_LABEL[a.action] ?? a.action}（${a.operatorEmail ?? a.operatorId}）`, detail: a.detail }))]
                   .sort((a, b) => (a.at < b.at ? 1 : -1))
                   // 申請の番号は内部の印なので出さない
-                  .map((h, i) => <tr key={i}><td>{when(h.at)}</td><td>{h.what}</td><td className="small muted">{Object.entries(h.detail).filter(([k]) => k !== 'request').map(([k, v]) => `${k}: ${String(v)}`).join('、')}</td></tr>)}
+                  .map((h, i) => <tr key={i}><td className="col-fit">{when(h.at)}</td><td className="col-text">{h.what}</td><td className="small muted col-rest">{Object.entries(h.detail).filter(([k]) => k !== 'request').map(([k, v]) => `${k}: ${String(v)}`).join('、')}</td></tr>)}
               </tbody>
-            </table>
+            </table></div>
           </div>
         </>
       )}
@@ -969,7 +969,7 @@ function Server({ onOpenPage }: { onOpenPage: (page: OpsPage) => void }) {
               <h3>ワーカー</h3>
               <div className="table-scroll"><table className="table">
                 <thead><tr><th>名前</th><th>最終応答</th><th>版</th></tr></thead>
-                <tbody>{liveWorkers.map((w) => <tr key={w.id}><td>{w.id}</td><td>{when(w.at)}</td><td>{w.version ?? '—'}</td></tr>)}</tbody>
+                <tbody>{liveWorkers.map((w) => <tr key={w.id}><td className="col-rest">{w.id}</td><td className="col-fit">{when(w.at)}</td><td className="col-fit">{w.version ?? '—'}</td></tr>)}</tbody>
               </table></div>
             </>
           )}
@@ -1596,11 +1596,11 @@ function RequestTable({ me, rows, solo, onChanged, onNotice, showTenant = false 
         <thead><tr><th>申請した日時</th>{showTenant && <th>会社</th>}<th>操作</th><th>理由</th><th>状態</th><th /></tr></thead>
         <tbody>{rows.map((r) => (
           <tr key={r.id}>
-            <td>{when(r.requestedAt)}</td>
-            {showTenant && <td>{r.tenantName ?? r.tenantId}</td>}
-            <td>{KIND_LABEL[r.kind]}</td>
-            <td>{REASONS[r.kind][r.reasonCode] ?? r.reasonCode}<div className="small muted">{r.reason}</div></td>
-            <td>{STATE_LABEL[r.state]}{r.state === 'scheduled' && r.effectiveAt ? `（${when(r.effectiveAt)} に止める）` : ''}
+            <td className="col-fit">{when(r.requestedAt)}</td>
+            {showTenant && <td className="col-text">{r.tenantName ?? r.tenantId}</td>}
+            <td className="col-fit">{KIND_LABEL[r.kind]}</td>
+            <td className="col-rest">{REASONS[r.kind][r.reasonCode] ?? r.reasonCode}<div className="small muted">{r.reason}</div></td>
+            <td className="col-text">{STATE_LABEL[r.state]}{r.state === 'scheduled' && r.effectiveAt ? `（${when(r.effectiveAt)} に止める）` : ''}
               {r.decidedSoloNote && <div className="small muted">1 人で承認: {r.decidedSoloNote}</div>}
               {r.kind === 'lock' && r.state === 'done' && <div className="small">{r.confirmedAt ? `確認済み ${when(r.confirmedAt)}${r.confirmedSoloNote ? '（1 人で）' : ''}` : <span className="badge warn">確認待ち</span>}</div>}
               {r.confirmedSoloNote && <div className="small muted">{r.confirmedSoloNote}</div>}</td>
@@ -1674,8 +1674,8 @@ function ProxyControl({ tenant, me }: { tenant: TenantDetailView['tenant']; me: 
           <thead><tr><th>申請した日時</th><th>運営者</th><th>範囲</th><th>状態</th><th className="num">閲覧</th><th /></tr></thead>
           <tbody>{rows.map((g) => (
             <tr key={g.id}>
-              <td>{when(g.requestedAt)}</td><td>{g.operatorLabel}</td><td>{g.scope === 'runs' ? '業務の結果まで' : '管理者ページ'}</td>
-              <td>{PROXY_STATE[g.state]}{g.state === 'approved' && g.expiresAt ? `（${when(g.expiresAt)} まで）` : ''}</td>
+              <td className="col-fit">{when(g.requestedAt)}</td><td className="col-fit">{g.operatorLabel}</td><td className="col-fit">{g.scope === 'runs' ? '業務の結果まで' : '管理者ページ'}</td>
+              <td className="col-text">{PROXY_STATE[g.state]}{g.state === 'approved' && g.expiresAt ? `（${when(g.expiresAt)} まで）` : ''}</td>
               <td className="num">{g.views}</td>
               <td>
                 {g.state === 'approved' && g.operatorId === me.operator.id && <><button className="btn small" onClick={() => open(g)}>会社の画面を開く</button>{' '}</>}
@@ -1771,7 +1771,7 @@ function MyPasskeys() {
         <table className="table">
           <thead><tr><th>呼び名</th><th>登録した日時</th><th>最後に使った</th><th /></tr></thead>
           <tbody>{rows.map((k) => (
-            <tr key={k.id}><td>{k.name}</td><td>{when(k.createdAt)}</td><td>{when(k.lastUsedAt)}</td>
+            <tr key={k.id}><td className="col-rest">{k.name}</td><td className="col-fit">{when(k.createdAt)}</td><td className="col-fit">{when(k.lastUsedAt)}</td>
               <td>{rows.length > 1 && <button className="btn danger small" onClick={() => { if (confirm(`パスキー「${k.name}」を削除しますか？`)) void opsApi.deleteMyPasskey(k.id).then(load).catch((e) => setError(errText(e, '削除できませんでした'))); }}>削除</button>}</td></tr>
           ))}</tbody>
         </table>
