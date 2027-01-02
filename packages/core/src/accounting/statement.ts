@@ -150,8 +150,11 @@ export function balanceGaps(rows: { date: string; amount: number; balance: numbe
   return out;
 }
 
+// @wordlist 形を読む（第49.4節）
 const CORPORATE = /(株式会社|有限会社|合同会社|合資会社|合名会社|一般社団法人|一般財団法人|公益社団法人|公益財団法人|医療法人社団|医療法人|特定非営利活動法人|社会福祉法人|学校法人|カブシキガイシャ|ユウゲンガイシャ|ゴウドウガイシャ)/g;
+// @wordlist 形を読む（第49.4節）
 const MARKS = /(^(カ|ユ|ド|イ|シヤ|シャ|ザイ)\)|[(](カ|ユ|ド|イ|シヤ|シャ|ザイ|株|有|同)[)]?|(カ|ユ|ド)\)$)/g;
+// @wordlist 形を読む（第49.4節）
 const VERBS = /^(振込入金|振込|振替入金|振替|口座振替|口振|自動引落|引落|フリコミ|フリカエ|コウザフリカエ|DF|デビット|VISA|PE|EB|IB)+/;
 
 /**

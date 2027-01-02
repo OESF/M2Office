@@ -14,7 +14,8 @@
  *   npm run eval:contract-review                                  # 見本の数と見込みの費用を表示するだけ
  *   GEMINI_API_KEY=… npm run eval:contract-review -- --yes        # 回して、docs/evals/contract-review/results/<日付>.md に残す
  *   GEMINI_API_KEY=… npm run eval:contract-review -- --yes --only 紛れ込んだ
- *   （--only のときは、結果を `results/<日付>.part.md` と `.part.answers.json` に残す。その日の全件の結果を上書きしない）
+ *   GEMINI_API_KEY=… npm run eval:contract-review -- --yes --fresh   # 直しに使っていない新しい見本（fresh）だけ
+ *   （--only と --fresh のときは、結果を `results/<日付>.part.md` と `.part.answers.json` に残す。その日の全件の結果を上書きしない）
  *   GEMINI_API_KEY=… npm run eval:contract-review -- --yes --rejudge docs/evals/contract-review/results/<日付>.answers.json
  *                                                                 # 前に残した答えを、業務を回し直さずに判定し直す
  *   GEMINI_API_KEY=… npm run eval:contract-review -- --yes --flawed
@@ -60,7 +61,8 @@ const rejudge = arg('--rejudge');
 const flawed = argv.includes('--flawed');
 const flawedDir = join(root, 'docs/evals/contract-review/flawed');
 const evals = JSON.parse(readFileSync(join(root, 'extensions/contract-review/evals/contract-review.json'), 'utf8'));
-const cases = evals.cases.filter((c) => c.checks && (!only || c.name.includes(only)));
+const onlyFresh = argv.includes('--fresh');
+const cases = evals.cases.filter((c) => c.checks && (!only || c.name.includes(only)) && (!onlyFresh || c.fresh));
 const models = defaultGeminiModels();
 
 const flawedFiles = flawed ? readdirSync(flawedDir).filter((f) => f.endsWith('.md')).sort() : [];
@@ -268,8 +270,8 @@ for (const c of cases) {
 
 const dir = join(root, 'docs/evals/contract-review/results');
 mkdirSync(dir, { recursive: true });
-// --only で一部だけ回したときは、その日の全件の結果を上書きしないよう、別の名前に残す
-const stem = only ? `${day}.part` : day;
+// --only か --fresh で一部だけ回したときは、その日の全件の結果を上書きしないよう、別の名前に残す
+const stem = only || onlyFresh ? `${day}.part` : day;
 const answersFile = join(dir, `${stem}.answers.json`);
 if (!rejudge) writeFileSync(answersFile, `${JSON.stringify(answers, null, 2)}\n`);
 

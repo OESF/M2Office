@@ -94,12 +94,12 @@ function site() {
 }
 
 /** 頼みの種類ごとに、決めた答えを返す AI。 */
-function fake(a: { kind: string; outside?: string; work?: object; read?: object; /** 決め直しの頼みへの答え */ again?: object }) {
+function fake(a: { kind: string; outside?: string; ask?: string; work?: object; read?: object; /** 決め直しの頼みへの答え */ again?: object }) {
   const prompts: string[] = [];
   const llm = { name: 'fake', complete: async (r: { messages: { content: string }[] }) => {
     const t = r.messages[0]!.content;
     prompts.push(t);
-    return { text: JSON.stringify(/の質問を分けて/.test(t) ? { kind: a.kind, outside: a.outside ?? null } : /^個人事業をしている人の税の質問から/.test(t) ? a.work : /^個人の所得税の質問に/.test(t) ? { pages: ['1120'] } : /^質問と同じ/.test(t) || !/^あなたは/.test(t) ? { cases: [] } : a.again && t.includes('前の答えでは、分からない条件がある') ? a.again : a.read) };
+    return { text: JSON.stringify(/の質問を分けて/.test(t) ? { kind: a.kind, outside: a.outside ?? null, ask: a.ask } : /^個人事業をしている人の税の質問から/.test(t) ? a.work : /^個人の所得税の質問に/.test(t) ? { pages: ['1120'] } : /^質問と同じ/.test(t) || !/^あなたは/.test(t) ? { cases: [] } : a.again && t.includes('前の答えでは、分からない条件がある') ? a.again : a.read) };
   } } as unknown as LlmProvider;
   return { llm, prompts };
 }
@@ -127,12 +127,45 @@ test('暮らしの質問では、決まりを聞いているだけなら聞き�
   const c = await shop({ kind: 'personal', read: READ });
   await c.ask(owner, { question: '離れて暮らす母の扶養の控除は受けられる？' });
   const asked = c.prompts.find((p) => /^あなたは/.test(p))!;
-  assert.match(asked, /聞き返さずに答える/);
+  assert.match(asked, /聞き返さずに、場合ごとの結論を/);
   assert.match(asked, /給与だけなら年 1,360,000 円まで、公的年金だけなら 65 歳以上は年 1,720,000 円まで/);
   const b = await shop({ kind: 'tax', work: { ...PC, topic: 'rule', pages: ['1120'] }, read: READ });
   await b.ask(acc);
-  assert.doesNotMatch(b.prompts.find((p) => /^あなたは/.test(p))!, /聞き返さずに答える|年分の決まり/);
-  assert.match(c.prompts.find((p) => /の質問を分けて/.test(p))!, /払った税や保険料が経費になるか、は tax/);
+  assert.doesNotMatch(b.prompts.find((p) => /^あなたは/.test(p))!, /聞き返さずに、場合ごと|年分の決まり/);
+});
+
+test('地方税・社会保険・争いの話に見える質問は、題だけで断らず、国税庁のページを先に探す。答えが無ければ窓口を返す', async () => {
+  const work = { ...PC, topic: 'rule', pages: ['1120'] };
+  const q = { question: '見本の質問' };
+  const found = await shop({ kind: 'outside', outside: 'local', work, read: READ });
+  const r = await found.ask(acc, q);
+  assert.deepEqual([r.answer.state, r.answer.sources[0]?.url], ['answer', MEDICAL], 'ページに答えがあれば、それで答える');
+  const none = { answered: false, conclusion: '', cases: [], asks: [], quotes: [] };
+  for (const [outside, where] of [['local', /市区町村と都道府県の窓口/], ['labor', /人事・給与/], ['dispute', /見込みは言えません/]] as const) {
+    const c = await shop({ kind: 'outside', outside, work, read: none });
+    const a = await c.ask(acc, q);
+    assert.equal(a.answer.state, 'outside', outside);
+    assert.match(a.answer.conclusion, where);
+    assert.ok(c.prompts.some((p) => /^あなたは/.test(p)), 'ページを読んでから返す');
+  }
+  const asked = await shop({ kind: 'outside', outside: 'local', work, read: { ...READ, cases: [{ text: 'x', holds: 'unknown', treat: 'ask', matters: true }], asks: [{ label: 'どちらですか', choices: [] }] } });
+  assert.equal((await asked.ask(acc, q)).answer.state, 'outside', '対象か分からないことのために、聞き返さない');
+  const mine = await shop({ kind: 'outside', outside: 'local', work, read: none });
+  const m = ok(await mine.s.service.tax.askPersonal(owner, q)).tax;
+  assert.deepEqual([m.answer.state, m.id], ['outside', ''], '事業主の質問は残さない');
+  const over = await shop({ kind: 'outside', outside: 'overseas', work, read: READ });
+  assert.equal((await over.ask(acc, q)).answer.state, 'outside');
+  assert.ok(!over.prompts.some((p) => /^あなたは/.test(p)), '海外の話は、ページを探さない');
+  // 何の税かと、何を聞いているかを分ける。経費になるかの質問は、どの題でも先に探す
+  for (const outside of ['estate', 'overseas'] as const) {
+    const cost = await shop({ kind: 'outside', outside, ask: 'cost', work, read: READ });
+    assert.equal((await cost.ask(acc, q)).answer.state, 'answer', outside);
+  }
+  const more = await shop({ kind: 'outside', outside: 'estate', ask: 'cost', work, read: { ...READ, cases: [{ text: 'x', holds: 'unknown', treat: 'ask', matters: true }], asks: [{ label: 'どちらですか', choices: [] }] } });
+  assert.equal((await more.ask(acc, q)).answer.state, 'ask', '経費になるかの質問は対象の中なので、足りない事実を聞く');
+  const house = await shop({ kind: 'outside', outside: 'estate', ask: 'cost', work, read: none });
+  const h = await house.ask(acc, q);
+  assert.deepEqual([h.answer.state, h.id], ['outside', ''], '相続や財産の質問は、答えが無くても残さない');
 });
 
 test('分からない条件があるのに聞く質問が無いときは、1 度だけ決め直させる。それでも決まらなければ、言い切らない', async () => {

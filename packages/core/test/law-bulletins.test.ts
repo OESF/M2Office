@@ -137,7 +137,7 @@ test('読み直し: 表紙だけで作った変更と下書きを、付いてい
   const quote = 'Prize money paid on or after 2027-01-01 follows the new formula.';
   let verdict = 'relevant';
   let changes: unknown[] = [{ what: '懸賞金の計算が変わる', quote, stage: 'promulgated', from: '2027-01-01', kind: 'build', areas: ['payroll'] }];
-  const answer = (q: LlmRequest) => { const s = String(q.messages[0]!.content); return s.includes('"changes"') ? { changes } : s.includes('verdict') ? { ...RELEVANT, verdict, quote } : { ...ANSWER, basis: quote, title: '懸賞金の計算', what: '2027 年 1 月 1 日から変わります。', todo: '' }; };
+  const answer = (q: LlmRequest) => { const s = String(q.messages[0]!.content); return s.includes('"changes"') ? { changes } : s.includes('verdict') ? { ...RELEVANT, who: 'limited', verdict, quote } : { ...ANSWER, basis: quote, title: '懸賞金の計算', what: '2027 年 1 月 1 日から変わります。', todo: '' }; };
   const make = async (edited = false) => {
     const o = operator(answer, site);
     await o.store.addChange(change('a', { kind: 'build', url: COVER_URL, quote: HOLLOW, from: '2026-12-11', to: null, taxRows: [] }));

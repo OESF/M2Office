@@ -18,6 +18,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tsImport } from 'tsx/esm/api';
+import { freshLine } from './fresh-line.mjs';
 
 const ROUNDS = 2;
 /** 同時に解く問いの数（推論の窓口に一度に集めない）。 */
@@ -33,7 +34,8 @@ const {
 
 const appId = (process.env.ESTAT_APP_ID ?? '').trim();
 if (!appId) { console.error('ESTAT_APP_ID がありません（.env に入れてください）'); process.exit(1); }
-const { cases } = JSON.parse(readFileSync(join(dir, 'cases.json'), 'utf8'));
+const onlyFresh = argv.includes('--fresh');
+const cases = JSON.parse(readFileSync(join(dir, 'cases.json'), 'utf8')).cases.filter((c) => !onlyFresh || c.fresh);
 
 /** 送った番号を見張る口。分類に無いものを送っていたら `strange` に残す。 */
 const real = new HttpEstat(appId);
@@ -150,13 +152,14 @@ const day = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo' }).format(
 const text = (d) => (d.got ? [...d.got.picks.map((p) => `${byId.get(p.source).label}（${p.items.map(plainName).join('・')}${p.areas.length > 1 ? `・${plainName(p.areas[0])}` : ''}${p.wide ? '・広いくくり' : ''}）`), ...(d.got.missing.length ? [`分からないもの: ${d.got.missing.join('・')}`] : [])].join('、') || '選ばない' : '');
 const summary = `正解 ${done.length - wrong.length}/${done.length}・分類に無いものを送った ${strange.length}（値を引いた ${sent} 回）・${pass ? '合格' : '不合格'}`;
 const order = [...done].sort((a, b) => a.round - b.round || cases.indexOf(a.c) - cases.indexOf(b.c));
+const fresh = freshLine(done, (d) => d.c.fresh, (d) => d.diffs.length === 0, (d) => d.c.name);
 const lines = [
-  `# 国の統計を選ぶ評価（${day}）`, '', `${summary}（目安は、9 割以上の正解と、分類に無いものを送った数が 0）`, '',
+  `# 国の統計を選ぶ評価（${day}）`, '', ...(onlyFresh ? ['直しに使っていない新しい問いだけの結果', ''] : []), `${summary}（目安は、9 割以上の正解と、分類に無いものを送った数が 0）`, '', fresh, '',
   `かかった時間 ${Math.round((Date.now() - started) / 1000)} 秒${refused ? `・窓口に断られて頼み直した ${refused} 回` : ''}`, '',
   '## 違ったもの', '', ...(wrong.length ? ['| 問 | 回 | 違う点 | 選んだもの |', '|---|---|---|---|', ...order.filter((d) => d.diffs.length).map((d) => `| ${cell(d.c.name)} | ${d.round} | ${cell(d.diffs.join('、'))} | ${cell(text(d))} |`)] : ['なし']), '',
   '## すべて', '', '| 問 | 回 | 選んだもの |', '|---|---|---|', ...order.map((d) => `| ${cell(d.c.name)} | ${d.round} | ${cell(text(d))} |`), '',
 ];
-console.log(summary);
+console.log(`${summary}\n${fresh}`);
 for (const d of order.filter((x) => x.diffs.length)) console.log(`  × ${d.c.name}（${d.round} 回目）: ${d.diffs.join('、')}`);
 mkdirSync(join(dir, 'results'), { recursive: true });
 // 同じ日の結果があれば番号を付ける。有無を先に確かめず、書けなかったら（もうある）次の番号で書く（CodeQL js/file-system-race）

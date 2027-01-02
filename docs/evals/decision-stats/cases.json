@@ -40,6 +40,11 @@
   {"name": "役員の選任", "region": "山口県下関市", "question": "長く勤める部長を取締役にするか", "topic": "20 年勤めている部長を取締役にするか迷っています。ほかの社員の目も気になります", "expect": {"none": true}},
   {"name": "業種の分からないお題", "region": "", "question": "商品の値段を上げるか", "topic": "値上げしたほうがいい？", "expect": {"none": true}},
   {"name": "取引先の一本化", "region": "静岡県磐田市", "question": "部品の仕入れ先を 3 社から 1 社にまとめるか", "topic": "部品の仕入れ先を 3 社から 1 社にまとめると 8% 安くなると言われました。まとめるべき？", "expect": {"never": ["household", "offices", "wages", "prices"]}},
-  {"name": "統計に無い需要", "region": "沖縄県那覇市", "question": "ペットと泊まれる部屋を作るか", "topic": "小さなホテルです。ペットと一緒に泊まれる部屋を 2 室作るか迷っています。どのくらい望む人がいるのか", "expect": {"never": ["wages"], "missing": true}}
+  {"name": "統計に無い需要", "region": "沖縄県那覇市", "question": "ペットと泊まれる部屋を作るか", "topic": "小さなホテルです。ペットと一緒に泊まれる部屋を 2 室作るか迷っています。どのくらい望む人がいるのか", "expect": {"never": ["wages"], "missing": true}},
+  {"name": "ワイシャツの料金", "fresh": true, "region": "静岡県浜松市", "question": "ワイシャツの料金を 1 割上げるか", "topic": "クリーニング店です。包装の袋もハンガーも上がったので、ワイシャツの料金を 1 割上げようか考えています", "expect": {"must": [{"stat": "prices", "item": "洗濯|クリーニング"}]}},
+  {"name": "保育士の増員", "fresh": true, "region": "埼玉県川越市", "question": "保育士を 1 人増やすか", "topic": "小さな保育園です。休みを取りやすくするために、保育士をもう 1 人雇おうかと思っています", "expect": {"must": [{"stat": "wages", "item": "保育士"}], "never": ["prices"]}},
+  {"name": "ヘルパーの時給", "fresh": true, "region": "岡山県倉敷市", "question": "訪問のヘルパーの給料を上げるか", "topic": "訪問の介護をしています。ヘルパーが続けて 2 人やめたので、給料を上げるべきか悩んでいます", "expect": {"must": [{"stat": "wages", "item": "介護"}], "never": ["prices", "household"]}},
+  {"name": "席を決めない事務所", "fresh": true, "region": "大阪府吹田市", "question": "事務所の席を決めないことにするか", "topic": "事務所の机を、決まった席から自由に選ぶ形に変えるか迷っています", "expect": {"none": true}},
+  {"name": "週報のしかた", "fresh": true, "region": "福島県郡山市", "question": "週報をやめて、口頭の報告だけにするか", "topic": "社員に毎週書いてもらっている週報をやめて、口頭の報告だけにしたい", "expect": {"none": true}}
  ]
 }

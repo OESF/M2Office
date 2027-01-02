@@ -19,6 +19,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tsImport } from 'tsx/esm/api';
+import { freshLine } from './fresh-line.mjs';
 
 const ROUNDS = 2;
 /** 同時に点検する報告の数（推論の窓口に一度に集めない）。 */
@@ -36,21 +37,21 @@ const {
 
 const { bases, flaws, clean } = JSON.parse(readFileSync(join(dir, 'cases.json'), 'utf8'));
 const byId = new Map(bases.map((b) => [b.id, b]));
-/** `--only` で挙げた問い。無ければ全部。 */
+/** `--only` で挙げた問いか、`--fresh`（直しに使っていない新しい問い）。無ければ全部。 */
 const only = argv.includes('--only') ? argv[argv.indexOf('--only') + 1].split(',').map((x) => x.trim()) : null;
 /** もとの報告の 1 か所を書き換えた問い。 */
 const cases = [
   ...flaws.map((f, i) => ({ ...f, id: `誤り ${i + 1}（${f.base}・観点 ${f.aspect}）` })),
   ...bases.map((b) => ({ base: b.id, id: `誤りなし（${b.id}）` })),
   ...clean.map((c) => ({ ...c, id: `誤りなし（${c.base}・${c.name}）` })),
-].filter((c) => !only || only.some((w) => c.id === w || c.id.startsWith(`${w}（`))).map((c) => {
+].filter((c) => !argv.includes('--fresh') || c.fresh).filter((c) => !only || only.some((w) => c.id === w || c.id.startsWith(`${w}（`))).map((c) => {
   const base = byId.get(c.base);
   if (c.from !== undefined && base.report.split(c.from).length !== 2) { console.error(`問題集の「${c.id}」の書き換える所が、もとの報告に 1 つだけありません`); process.exit(1); }
   return { ...c, sources: base, report: c.from === undefined ? base.report : base.report.replace(c.from, () => c.to) };
 });
-console.log(`意思決定支援の報告の点検の評価: 誤りのある報告 ${flaws.length} 件・誤りの無い報告 ${bases.length + clean.length} 件（観点 ${DECISION_REVIEW_ASPECTS.match(/^\d\. /gm).length} つ）`);
+console.log(`意思決定支援の報告の点検の評価: 誤りのある報告 ${cases.filter((c) => c.mark).length} 件・誤りの無い報告 ${cases.filter((c) => !c.mark).length} 件（観点 ${DECISION_REVIEW_ASPECTS.match(/^\d\. /gm).length} つ）`);
 if (!argv.includes('--yes')) {
-  console.log(`回すときは --yes を付けてください（GEMINI_API_KEY か、--tenant <サブドメイン> の会社の鍵が要ります。推論を ${(flaws.length * 3 + bases.length + clean.length) * ROUNDS} 回ほど呼び、数分かかります）`);
+  console.log(`回すときは --yes を付けてください（GEMINI_API_KEY か、--tenant <サブドメイン> の会社の鍵が要ります。推論を ${cases.reduce((n, c) => n + (c.mark ? 3 : 1), 0) * ROUNDS} 回ほど呼び、数分かかります）`);
   process.exit(0);
 }
 const tenantSub = argv.includes('--tenant') ? argv[argv.indexOf('--tenant') + 1] : null;
@@ -139,8 +140,9 @@ const cell = (s) => String(s).replace(/\|/g, '｜').replace(/\s+/g, ' ');
 const day = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo' }).format(new Date());
 const summary = `見つけた誤り ${found}/${bad.length}・直せた誤り ${found - left.length}/${found}・誤りの無い報告への余計な指摘 ${extra.length}/${good.length}・点検できなかった ${failed.length}・${pass ? '合格' : '不合格'}`;
 const quotes = (d) => d.must.map((f) => `「${f.answerQuote}」${f.reason}`).join(' ／ ') || (d.error || 'なし');
+const fresh = freshLine(done, (d) => d.c.fresh, (d) => !missed.includes(d) && !extra.includes(d) && !failed.includes(d), (d) => d.c.id);
 const lines = [
-  `# 意思決定支援の報告の点検の評価（${day}）`, '', ...(only ? [`抜き出した問いだけの結果: ${only.join('、')}`, ''] : []), `${summary}（目安は、9 割以上を見つけること、その 9 割以上を直せること、余計な指摘が 1 割以下）`, '',
+  `# 意思決定支援の報告の点検の評価（${day}）`, '', ...(only ? [`抜き出した問いだけの結果: ${only.join('、')}`, ''] : []), ...(argv.includes('--fresh') ? ['直しに使っていない新しい問いだけの結果', ''] : []), `${summary}（目安は、9 割以上を見つけること、その 9 割以上を直せること、余計な指摘が 1 割以下）`, '', fresh, '',
   '| | 誤りのある報告 | 誤りの無い報告 |', '|---|---|---|',
   `| 時間 | ${span(bad, 'seconds', 0, '秒')} | ${span(good, 'seconds', 0, '秒')} |`,
   `| 費用の目安 | ${span(bad, 'yen', 1, '円')} | ${span(good, 'yen', 1, '円')} |`, '',
@@ -150,7 +152,7 @@ const lines = [
   '## すべての点検', '', '| 問 | 回 | 結果 | 秒 | 円 |', '|---|---|---|---|---|',
   ...[...done].sort((a, b) => a.round - b.round || cases.indexOf(a.c) - cases.indexOf(b.c)).map((d) => `| ${cell(d.c.id)} | ${d.round} | ${cell(d.results.join('・') || d.error)} | ${d.seconds.toFixed(0)} | ${d.yen.toFixed(1)} |`), '',
 ];
-console.log(summary);
+console.log(`${summary}\n${fresh}`);
 for (const d of missed) console.log(`  × 見つけられなかった: ${d.c.id}（${d.round} 回目）`);
 for (const d of left) console.log(`  × 直せなかった: ${d.c.id}（${d.round} 回目）: ${d.problem || d.results.filter((x) => x !== 'confirmed').join('・') || '誤りの文が残った'}${d.short.length ? `（返事: ${d.short[0].replace(/\s+/g, ' ').slice(0, 80)}）` : ''}`);
 for (const d of extra) console.log(`  × 余計な指摘: ${d.c.id}（${d.round} 回目）: ${quotes(d).slice(0, 200)}`);

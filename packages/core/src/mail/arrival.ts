@@ -7,6 +7,7 @@
  * 宛先の欄は送る人が書けるので、分ける手がかりにだけ使う。相手を信じる根拠や、承認を省く理由にはしない（不変則 I-6、境界 2）。
  */
 
+import { CATEGORY_NONE, categoryKey } from './categories.js';
 import { PERSONAL_DOMAINS, bracketed, domainOfAddress } from './learning.js';
 import type { MailLessonRow } from './learning.js';
 
@@ -70,16 +71,36 @@ export function arrivalOf(h: { to: readonly string[]; cc: readonly string[]; lis
 /** 画面と秘書の答えに出す短い形（`inquiry@example.com` → `inquiry@`）。 */
 export const arrivalLabel = (address: string) => `${address.split('@')[0]}@`;
 
-/** 振り分けの推論に足す、届いた宛先の決まり。宛先の分かるメールが無ければ空。 */
-export function arrivalRule(items: readonly { to?: string; labels?: string[] }[]): string {
+/**
+ * 振り分けの推論に足す、届いた宛先の決まり。宛先の分かるメールが無ければ空。
+ *
+ * @remarks 宛先の用途は、カテゴリーと別の欄（`purpose`）に答えさせる。どちらを使うかはプログラムが決める（{@link placeByArrival}）ので、重さの決まりを推論に覚えさせない
+ */
+export function arrivalRule(items: readonly { to?: string }[]): string {
   if (!items.some((x) => x.to)) return '';
   return [
     'to があるメールは、本人のふだんのアドレスではなく、会社の用途ごとのアドレス（別名かグループ）に届いたものです。人からの質問や依頼は、本人宛てと同じに扱う。営業の売り込みと一斉の配信は promo にする。',
-    'to の @ の前の名前が用途を表していれば（inquiry・contact・info・support なら「問い合わせ」、recruit なら「採用」、billing なら「請求」など）、その用途を短い日本語で category に書く。一度きりの話題でも付ける。',
-    // 離れた所に書くと、宛先の用途のほうに引かれる（第9.5.1.1.4節「重さ」）
-    ...(items.some((x) => x.to && x.labels?.length) ? ['ただし、labels があり、その中に仕事のまとまり（取り組み・相手・用件）を表すものがあれば、to の用途は書かず、そのラベルのほうを category に書く（例: to が info@ で labels が「採用説明会」なら「採用説明会」）。labels が「あとで読む」のような、まとまりを表さないものだけなら、to の用途を書く。'] : []),
-    'ただし、いまのカテゴリーに、続いている案件や相手としてはっきり合うものがあれば、そちらを先にする。to の名前から用途が分からなければ、to を手がかりにしない。',
+    'to の @ の前の名前が用途を表していれば（inquiry・contact・info・support なら「問い合わせ」、recruit なら「採用」、billing なら「請求」など）、その用途を短い日本語で purpose に書く。分からなければ空にする。同じ用途のカテゴリーがもうあれば、その名前を書く。',
+    'category は、to を手がかりにせずに付ける（to の用途は purpose だけに書く）。',
   ].join('\n');
+}
+
+/**
+ * カテゴリーを、続いているまとまり・本人のラベル・宛先の用途の順に決める（第9.5.1.1.3節「カテゴリー」、第9.5.1.1.4節「重さ」）。
+ *
+ * @param v 推論の答え。`purpose` は宛先の用途（宛先が無いか、分からなければ空）
+ * @param mail そのメールの宛先・ラベル・前のカテゴリー
+ * @param known 推論に見せた、いまのカテゴリーの名前
+ * @returns カテゴリーの名前と説明。用途があるときは、どこにも無い新しい名前より用途を先にする（一度きりの問い合わせに、話題ごとの名前を作らせないため）
+ */
+export function placeByArrival(v: { category: string; note: string; purpose: string }, mail: { to?: string; labels?: readonly string[]; prev?: string }, known: readonly string[]): { category: string; note: string } {
+  const placed = { category: v.category, note: v.note };
+  if (!mail.to || !v.purpose) return placed;
+  // 空は「前のカテゴリーのまま」
+  if (!v.category && mail.prev) return placed;
+  const key = categoryKey(v.category);
+  const names = [...known, mail.prev ?? '', ...(mail.labels ?? []).flatMap((l) => [l, l.slice(l.lastIndexOf('/') + 1)])];
+  return key && v.category !== CATEGORY_NONE && names.some((n) => categoryKey(n) === key) ? placed : { category: v.purpose, note: '' };
 }
 
 /**

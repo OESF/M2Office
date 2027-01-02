@@ -76,18 +76,18 @@ test('仕分けの守り: AI が「関わらない」としても、言い切れ
 
 test('見立て: 根拠が元の文に無ければ外し、分けて読んだ 1 つでも関わるなら関わるとする。読めない答えは例外', async () => {
   const text = `国立の研究所の名前を改める。${'あ'.repeat(200)}`;
-  const ok = await judgeLawText(fake(() => ({ verdict: 'unrelated', why: 'x', quote: '国立の 研究所の名前', areas: ['payroll', '無い'] })).llm, change(), text);
+  const ok = await judgeLawText(fake(() => ({ who: 'office', verdict: 'unrelated', why: 'x', quote: '国立の 研究所の名前', areas: ['payroll', '無い'] })).llm, change(), text);
   assert.deepEqual([ok.quote, ok.areas, ok.readAll], ['国立の 研究所の名前', ['payroll'], true]);
-  assert.equal((await judgeLawText(fake(() => ({ verdict: 'unrelated', quote: '書いていない根拠' })).llm, change(), text)).quote, '');
+  assert.equal((await judgeLawText(fake(() => ({ who: 'office', verdict: 'unrelated', quote: '書いていない根拠' })).llm, change(), text)).quote, '');
   await assert.rejects(judgeLawText(fake(() => ({ verdict: 'たぶん' })).llm, change(), text), /読めません/);
-  assert.equal((await judgeLawText(fake(() => ({ verdict: 'unrelated', quote: '国立の研究所' })).llm, change(), text, false)).readAll, false);
-  const long = await judgeLawText(fake((q) => ({ verdict: String(q.messages[1]!.content).includes('税率を改める') ? 'relevant' : 'unrelated', quote: '' })).llm, change(), `${'あ。'.repeat(LAW_TRIAGE_CHARS / 2 - 100)}税率を改める。`);
+  assert.equal((await judgeLawText(fake(() => ({ who: 'office', verdict: 'unrelated', quote: '国立の研究所' })).llm, change(), text, false)).readAll, false);
+  const long = await judgeLawText(fake((q) => ({ who: 'nobody', verdict: String(q.messages[1]!.content).includes('税率を改める') ? 'relevant' : 'unrelated', quote: '' })).llm, change(), `${'あ。'.repeat(LAW_TRIAGE_CHARS / 2 - 100)}税率を改める。`);
   assert.equal(long.verdict, 'relevant');
-  assert.equal((await judgeLawText(fake(() => ({ verdict: 'unrelated', quote: '' })).llm, change(), 'あ。'.repeat(LAW_TRIAGE_CHARS))).readAll, false);
+  assert.equal((await judgeLawText(fake(() => ({ who: 'office', verdict: 'unrelated', quote: '' })).llm, change(), 'あ。'.repeat(LAW_TRIAGE_CHARS))).readAll, false);
 });
 
 test('「関わらない」は、2 回とも同じ答えで、会社の計算の言葉が無いときだけ。違えば「迷う」にして片付けない', async () => {
-  const answers = (...v: string[]) => { let n = 0; return fake(() => ({ verdict: v[n++] ?? 'unrelated', why: 'わけ', quote: '国立の研究所' })); };
+  const answers = (...v: string[]) => { let n = 0; return fake(() => ({ who: 'nobody', verdict: v[n++] ?? 'unrelated', why: 'わけ', quote: '国立の研究所' })); };
   const same = answers('unrelated', 'unrelated');
   assert.equal((await judgeLawText(same.llm, change(), '国立の研究所の名前を改める')).verdict, 'unrelated');
   assert.equal(same.seen.length, 2);
@@ -99,6 +99,20 @@ test('「関わらない」は、2 回とも同じ答えで、会社の計算の
   const held = await judgeLawText(words.llm, change(), '国立の研究所。貸 倒れとして損金の額に算入する');
   assert.deepEqual([held.verdict, words.seen.length, triageOf(change(), held, [], 0).clear], ['unsure', 1, false]);
   assert.match(held.why, /「貸倒」があります/);
+});
+
+test('変わるのが誰かで確かめる: ふつうの会社のすることが変わるなら「関わる」、誰か分からなければ「迷う」にする', async () => {
+  const by = async (who: unknown, verdict = 'unrelated') => {
+    const f = fake(() => ({ who, verdict, why: '手続きの決まりの整備', quote: '国立の研究所' }));
+    const v = await judgeLawText(f.llm, change(), '国立の研究所の名前を改める');
+    return [v.verdict, triageOf(change(), v, [], 0).clear, v.why] as const;
+  };
+  const ours = await by('company');
+  assert.deepEqual(ours.slice(0, 2), ['relevant', false]);
+  assert.match(ours[2], /ふつうの会社のすることが変わる改正です.*手続きの決まりの整備/);
+  for (const who of [undefined, '', '会社']) assert.deepEqual((await by(who)).slice(0, 2), ['unsure', false]);
+  for (const who of ['limited', 'office', 'person', 'nobody']) assert.deepEqual(await by(who), ['unrelated', true, '手続きの決まりの整備']);
+  assert.deepEqual(await by('office', 'relevant'), ['relevant', false, '手続きの決まりの整備'], '関わるとした答えは、下げない');
 });
 
 test('文の中の指示: 文はデータとして印で囲んで渡し、指示の側に混ぜない', async () => {
@@ -168,7 +182,7 @@ function watcher(pages: MockSite, ai: (q: LlmRequest) => unknown, over: Partial<
   return { store, seen, fetcher, watch };
 }
 const LAW_PAGES: MockSite = { [API]: revs(['A2', 'X'], ['A1', 'OLD']), [lawTextUrl('A2')]: { body: law(article('16', '国立の新しい研究所')) }, [lawTextUrl('A1')]: { body: law(article('16', '国立の古い研究所')) } };
-const UNRELATED = { verdict: 'unrelated', why: '研究所の名前だけの置き換え', quote: '国立の新しい研究所', areas: [] };
+const UNRELATED = { who: 'office', verdict: 'unrelated', why: '研究所の名前だけの置き換え', quote: '国立の新しい研究所', areas: [] };
 
 test('見回り: 法令の改正を、変わった条だけ読ませて仕分け、関わらないものを片付ける。止めていれば印だけを付ける', async () => {
   assert.equal(LAW_TRIAGE_AUTO, true);
@@ -209,12 +223,12 @@ test('PDF: 文字にして読み、変更に分ける。文字の無いページ
     return w.store.rows;
   };
   const isTriage = (q: LlmRequest) => String(q.messages[0]!.content).includes('verdict');
-  const none = (q: LlmRequest) => (isTriage(q) ? { verdict: 'unrelated', why: 'x', quote: 'The rate becomes 1 percent', areas: [] } : { changes: [] });
+  const none = (q: LlmRequest) => (isTriage(q) ? { who: 'office', verdict: 'unrelated', why: 'x', quote: 'The rate becomes 1 percent', areas: [] } : { changes: [] });
   assert.deepEqual((await run(false, none)).map((r) => r.status), ['auto']);
   const partial = await run(true, none);
   assert.deepEqual([partial[0]!.status, partial[0]!.triage!.hold], ['open', '全部は読めませんでした']);
   // 一部しか読めなかったものは、変更が取れても元の行を片付けない
-  const half = await run(true, (q) => (isTriage(q) ? { verdict: 'unrelated', why: 'x', quote: 'The rate becomes 1 percent' } : { changes: [{ what: '税率が 1% になる', quote: 'The rate becomes 1 percent', kind: 'numbers', areas: [], taxRows: [] }] }));
+  const half = await run(true, (q) => (isTriage(q) ? { who: 'office', verdict: 'unrelated', why: 'x', quote: 'The rate becomes 1 percent' } : { changes: [{ what: '税率が 1% になる', quote: 'The rate becomes 1 percent', kind: 'numbers', areas: [], taxRows: [] }] }));
   assert.deepEqual(half.map((r) => r.status), ['open', 'open']);
   const split = await run(false, (q) => (isTriage(q) ? { verdict: 'unsure' } : { changes: [{ what: '税率が 1% になる', quote: 'The rate becomes 1 percent', kind: 'numbers', from: '2027-04-01', areas: [], taxRows: [] }] }));
   assert.deepEqual([split[0]!.status, split[0]!.statusNote, split[1]!.kind], ['auto', '中を読み、変更 1 件に分けました', 'numbers']);
@@ -226,7 +240,7 @@ test('見回りで開いた PDF に文字の無いページがあれば、変更
   const w = watcher({
     [NEWS]: { body: '<html><body><h1>トピックス一覧</h1><p>お知らせの並びです</p><dl><dt>令和8年12月18日</dt><dd><a href="/a.pdf">様式の変更のお知らせ</a></dd></dl></body></html>' },
     'https://www.nta.go.jp/a.pdf': { body: '', contentType: 'application/pdf', bytes: await d.save() },
-  }, (q) => (q.tier === 'fast' ? { pick: [1, 2, 3] } : String(q.messages[0]!.content).includes('verdict') ? { verdict: 'unrelated', why: 'x', quote: 'office hours' } : { changes: [] }), { sources: [{ id: 'nta', mode: 'page', field: '国税', label: '国税庁', url: NEWS }], autoClear: true });
+  }, (q) => (q.tier === 'fast' ? { pick: [1, 2, 3] } : String(q.messages[0]!.content).includes('verdict') ? { who: 'office', verdict: 'unrelated', why: 'x', quote: 'office hours' } : { changes: [] }), { sources: [{ id: 'nta', mode: 'page', field: '国税', label: '国税庁', url: NEWS }], autoClear: true });
   await w.watch.run('manual', '');
   const c = w.store.rows.find((r) => r.url.endsWith('.pdf'))!;
   assert.deepEqual([c.kind, c.status, c.triage!.clear], ['unread', 'open', false]);

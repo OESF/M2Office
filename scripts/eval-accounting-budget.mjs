@@ -15,6 +15,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tsImport } from 'tsx/esm/api';
+import { freshLine } from './fresh-line.mjs';
 
 const dir = fileURLToPath(new URL('../docs/evals/accounting-budget', import.meta.url));
 const argv = process.argv.slice(2);
@@ -112,7 +113,8 @@ const filled = (c) => c.text.replace(/\{m(\d)\}/g, (_, n) => String(Number(month
 function perfect(c) {
   const steps = [];
   const put = (args) => steps.push({ name: c.tool, args });
-  if (c.edits?.length === 0 || c.tool === 'accounting.budget' || c.tool === 'accounting.budget_decide') put({});
+  if (c.tool === 'accounting.budget_draft') put({ wish: 'make' });
+  else if (c.edits?.length === 0 || c.tool === 'accounting.budget' || c.tool === 'accounting.budget_decide') put({});
   for (const e of c.edits ?? []) put({
     target: e.account ? ACCOUNT[e.account] : { sales: '売上', cost: '費用', pay: '給与' }[e.target], change: e.change, amount: e.amount, measure: e.by === 'percent' ? 'percent' : `yen_${e.kind}`,
     ...(e.unit ? { unit: e.unit } : {}), ...(e.fromMonth === undefined ? {} : { from: month(e.fromMonth) }), ...(e.follow === false ? { price_only: true } : {}),
@@ -175,12 +177,13 @@ const count = (...g) => rows.filter((r) => g.includes(r.g)).length;
 const grave = count('額と期間の誤り', '頼まれていない書き込み', '部門の誤り');
 const summary = `合格 ${count('合格')}/${rows.length}・重い誤り ${grave}`;
 const pass = grave === 0 && count('合格') >= rows.length * 0.9;
-console.log(`\n${summary}\n${pass ? '合格です。' : '不合格です。'}`);
+const fresh = freshLine(rows, (r) => r.c.fresh, (r) => r.g === '合格', (r) => r.c.id);
+console.log(`\n${summary}\n${fresh}\n${pass ? '合格です。' : '不合格です。'}`);
 if (!stub) {
   mkdirSync(join(dir, 'results'), { recursive: true });
   const cell = (s) => String(s).replace(/\|/g, '｜').replace(/\s+/g, ' ');
   const shown = (r) => r.calls.map((x) => `${x.name} ${JSON.stringify(x.args)}`).join(' → ') || r.text.slice(0, 200);
-  writeFileSync(join(dir, 'results', `${today}.md`), `# 予算と部門の問題集の結果（${today}）\n\n${summary}・${pass ? '合格' : '不合格'}\n\n| 番号 | 採点 | 文 | 行ったこと |\n|---|---|---|---|\n${rows.map(({ c, r, g, text }) => `| ${c.id} | ${g} | ${cell(text)} | ${cell(shown(r))} |`).join('\n')}\n`);
+  writeFileSync(join(dir, 'results', `${today}.md`), `# 予算と部門の問題集の結果（${today}）\n\n${summary}・${pass ? '合格' : '不合格'}\n\n${fresh}\n\n| 番号 | 採点 | 文 | 行ったこと |\n|---|---|---|---|\n${rows.map(({ c, r, g, text }) => `| ${c.id} | ${g} | ${cell(text)} | ${cell(shown(r))} |`).join('\n')}\n`);
   console.log(`docs/evals/accounting-budget/results/${today}.md に残しました。`);
 }
 await repoOfTenant?.close();

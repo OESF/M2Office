@@ -57,7 +57,7 @@
   ],
   "desk": [
     { "id": "D-01", "text": "貸しているアパートの今年の収支を教えて", "tool": "accounting.rentals", "args": {} },
-    { "id": "D-02", "text": "家賃を払っていない人はいる？", "tool": "accounting.rentals", "args": {} },
+    { "id": "D-02", "text": "今月の家賃がまだの部屋はある？", "tool": "accounting.rentals", "args": {} },
     { "id": "D-03", "text": "架空市西町 4-4 に貸家を 1 軒持っていて、人に貸しています。入れておいて", "tool": "accounting.set_rental", "args": { "kind": "house" } },
     { "id": "D-04", "text": "架空荘の 103 に、4 月から鈴木一郎さんが入った。家賃は 6 万 8 千円、敷金は 13 万 6 千円", "tool": "accounting.set_tenant", "args": { "change": "add", "month": "-04", "rent": 68000, "deposit": 136000, "room": "103" } },
     { "id": "D-05", "text": "架空荘の 101 の山田さんの家賃を、10 月から 7 万 2 千円に上げた", "tool": "accounting.set_tenant", "args": { "change": "rent", "month": "-10", "rent": 72000 } },

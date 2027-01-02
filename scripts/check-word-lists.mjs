@@ -1,5 +1,5 @@
 /**
- * @file 秘書・記憶・業務のコードにある言葉の一覧（正規表現）を数え、増やさないよう見張る。`npm test` から呼ばれる（仕様書 第49.9節、ADR-0150）。
+ * @file 秘書・記憶・業務・メール・会計・制度の見張りのコードにある言葉の一覧（正規表現）を数え、増やさないよう見張る。`npm test` から呼ばれる（仕様書 第49.9節、ADR-0150）。
  *
  * 言葉の一覧で頼みの意味を決めると、外れた言い方・当たりすぎた言い方が見つかるたびに一覧が増え、特殊化していく。
  * 残してよいのは、外れても当たりすぎても害の無い 3 種類だけ（第49.4節）で、宣言のすぐ上に印を付ける。
@@ -16,7 +16,7 @@
  * 3. 知らない印は失敗にする
  *
  * 一覧を外して数が減ったら、`node scripts/check-word-lists.mjs --update` で台帳を下げる（下げた数を変更の履歴に書く。第49.9節）。
- * 台帳を上げてはならない。
+ * 台帳を上げてはならない。見張るフォルダーを足すときだけ、そこにもとからある、印を付けられない一覧の数から始める。
  */
 
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -24,7 +24,7 @@ import { join, relative } from 'node:path';
 
 const root = join(import.meta.dirname, '..');
 const baselinePath = join(root, 'scripts', 'word-lists-baseline.json');
-const DIRS = ['packages/core/src/secretary', 'packages/core/src/memory', 'packages/core/src/engine'];
+const DIRS = ['secretary', 'memory', 'engine', 'mail', 'accounting', 'accounting/returns', 'law-watch'].map((d) => `packages/core/src/${d}`);
 const KINDS = new Set(['形を読む', '安全の側', '定型']);
 const DECL = /^(export )?const ([A-Za-z_0-9]+) = \//;
 const TAG = /@wordlist\s+(\S+?)(?:（|$|\s)/;

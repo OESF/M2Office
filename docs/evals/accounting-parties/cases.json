@@ -80,7 +80,7 @@
   },
   {
    "id": "D-07",
-   "text": "まだ払っていないお客様はいる？",
+   "text": "支払いの日を過ぎても、入金の無いところを教えて",
    "tool": "accounting.late",
    "args": {}
   },
@@ -92,7 +92,7 @@
   },
   {
    "id": "D-09",
-   "text": "売掛金は、どこにいくら残っている？",
+   "text": "売掛金の残りを、相手ごとに見せて",
    "tool": "accounting.breakdown",
    "args": {
     "account": [

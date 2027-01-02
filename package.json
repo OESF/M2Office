@@ -26,7 +26,7 @@
     "db:reset": "docker compose down -v && npm run db:up && npm run db:migrate && npm run db:seed",
     "typecheck": "tsc -b && tsc -p packages/web --noEmit",
     "test": "npm run test:docs && npm run test:unit && npm run test:long",
-    "test:docs": "node scripts/check-headers.mjs && node scripts/check-help.mjs && node scripts/check-word-lists.mjs && node scripts/check-web-components.mjs && node --import tsx scripts/gen-tool-docs.mjs --check && node --import tsx scripts/gen-rule-parts.mjs --check",
+    "test:docs": "node scripts/check-headers.mjs && node scripts/check-help.mjs && node scripts/check-word-lists.mjs && node scripts/check-eval-overlap.mjs && node scripts/check-web-components.mjs && node --import tsx scripts/gen-tool-docs.mjs --check && node --import tsx scripts/gen-rule-parts.mjs --check",
     "test:unit": "node --import tsx --test ${TEST_SHARD:+--test-shard=$TEST_SHARD} $(ls packages/*/test/*.test.ts | grep -v /long-input.test.ts)",
     "test:fast": "node scripts/test-fast.mjs",
     "test:long": "node --import tsx --test packages/core/test/long-input.test.ts",

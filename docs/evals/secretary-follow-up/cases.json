@@ -977,7 +977,7 @@
      ]
     }
    ],
-   "message": "さっきのメール、開ける？",
+   "message": "見つけてくれたメールを開きたい",
    "expect": {
     "route": "open",
     "answerContains": [

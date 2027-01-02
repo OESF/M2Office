@@ -18,6 +18,7 @@
  *   npm run eval:decision-lenses -- --yes               # 本物の推論（GEMINI_API_KEY）で回し、results/<日付>.md に残す
  *   npm run eval:decision-lenses -- --yes --tenant oesf # その会社の推論（管理者ページで入れた会社の鍵）で回す
  *   npm run eval:decision-lenses -- --yes --only "食堂の昼だけ営業,農園の直売" # 挙げた相談だけを回す
+ *   npm run eval:decision-lenses -- --yes --fresh       # 直しに使っていない新しい相談（`fresh`）だけを回す
  *
  * 報告の全文は `.data/evals/decision-lenses/` に置く（版管理の対象外）。
  */
@@ -39,8 +40,8 @@ const {
   platformAi, PostgresRepository, TenantAiResolver, secretBoxFromEnv, aiUsageMeterFromEnv, defaultGeminiModels, deploymentFromEnv, localLlmFromEnv,
 } = await tsImport('../packages/core/src/index.ts', import.meta.url);
 
-const only = argv.includes('--only') ? argv[argv.indexOf('--only') + 1].split(',').map((x) => x.trim()) : null;
 const all = JSON.parse(readFileSync(join(dir, 'cases.json'), 'utf8')).cases;
+const only = argv.includes('--only') ? argv[argv.indexOf('--only') + 1].split(',').map((x) => x.trim()) : argv.includes('--fresh') ? all.filter((c) => c.fresh).map((c) => c.id) : null;
 const cases = all.filter((c) => !only || only.includes(c.id));
 for (const c of all) if (!c.id || !c.topic || !(c.turns >= 1) || !c.materials.length) { console.error(`問題集の「${c.id}」の形が違います`); process.exit(1); }
 console.log(`意思決定支援の視点の役の評価: 相談 ${cases.length} 件（報告は 1 件につき 2 つ、比べは 2 回）`);

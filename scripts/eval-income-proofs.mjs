@@ -18,6 +18,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PDFDocument, rgb } from 'pdf-lib';
 import { tsImport } from 'tsx/esm/api';
+import { freshLine } from './fresh-line.mjs';
 
 const argv = process.argv.slice(2);
 const arg = (k) => (argv.includes(k) ? argv[argv.indexOf(k) + 1] : null);
@@ -33,7 +34,7 @@ const salary = (name, pay, tax, social) => ['令和8年分　給与所得の源�
 const HOME = { type: 'housing_detail', name: OWNER, year: '令和8年分', movedIn: '令和6年5月20日', contractedOn: '令和5年11月3日', houseType: 'energy', deal: 'new', taxRate: '10', young: true, joint: false, extensionCost: null, house: { price: 21_500_000, subsidy: 500_000, net: 21_000_000, gift: null, area: '92.50', living: '92.50', share: null }, land: { price: 11_000_000, subsidy: null, net: 11_000_000, gift: null, area: '110.25', living: '110.25', share: null } };
 const LOAN = { type: 'housing_balance', name: OWNER, year: '令和8年', lender: '株式会社見本銀行', address: '架空県見本市本町2-1', scope: 'both', balance: '28,060,000', original: '30,000,000', borrowedOn: '令和6年5月15日', from: '令和6年6月', to: '令和41年5月', certifiedOn: '令和8年10月20日', joint: false };
 const gift = (to, credit, amount) => ({ type: 'gift', year: '令和8年', total: null, items: [{ to, address: '東京都架空区1-1', on: '令和8年6月1日', amount, kind: 'other', credit }] });
-/** 問題。`want` は、答えに入るはずの値（ほかの項目は、はじめのまま）。`read` は、正しく読んだときの AI の答え（`--stub` で使う） */
+/** 問題。`fresh` は、直しに使っていない新しい問い。`want` は、答えに入るはずの値（ほかの項目は、はじめのまま）。`read` は、正しく読んだときの AI の答え（`--stub` で使う） */
 const CASES = [
   { id: 'P-01', what: '給与の源泉徴収票（本人）', pages: [salary(OWNER, '1,248,000', '38,220', '0')], want: { slips: [{ payer: '見本商事株式会社', address: '架空県見本市本町4-5', pay: 1_248_000, tax: 38_220, social: 0 }] } },
   { id: 'P-02', what: '給与の源泉徴収票（配偶者）', pages: [salary('架空 春子', '980,000', '0', '0')], want: { spouse: { pay: 980_000 } } },
@@ -55,6 +56,9 @@ const CASES = [
   { id: 'P-18', what: '住宅ローン控除が引ききれなかった源泉徴収票', read: { type: 'salary', name: OWNER, year: '令和8年分', payer: '見本商事株式会社', address: '架空県見本市本町4-5', pay: 2_400_000, afterDeduction: null, tax: 0, social: 340_000, socialInner: 0, life: 0, earthquake: 0, housing: 24_000, housingFull: 196_000, housingOn: '6 年 5 月 20 日', housingKinds: ['住'] }, pages: [[...salary(OWNER, '2,400,000', '0', '340,000').filter((r) => r[0] !== '住宅借入金等特別控除の額'), ['住宅借入金等特別控除の額', '24,000 円'], ['住宅借入金等特別控除可能額', '196,000 円'], ['居住開始年月日（1回目）', '6 年 5 月 20 日'], ['住宅借入金等特別控除区分（1回目）', '住']]], want: { slips: [{ pay: 2_400_000, tax: 0, social: 340_000, housing: 196_000, housingOn: '2024-05-20' }] } },
   { id: 'P-19', what: '増改築の控除証明書（「当てはまるもの」で止める）', read: { ...HOME, house: null, land: null, deal: null, extensionCost: '8,200,000 円' }, pages: [['年末調整のための（特定増改築等）住宅借入金等特別控除証明書　令和8年分', ['氏名', OWNER], ['居住開始年月日', '令和6年9月1日'], ['家屋の取得対価の額', ''], ['土地等の取得対価の額', ''], ['増改築等の費用の額', '8,200,000 円'], ['増改築等をした部分の面積／居住用部分', '48.00 ㎡ ／ 48.00 ㎡'], ['連帯債務に係る負担割合', '100.00 %']]], want: { specials: ['housing'] } },
   { id: 'P-20', what: '2 つの住宅ローン控除が重なる源泉徴収票（「当てはまるもの」で止める）', read: { type: 'salary', name: OWNER, year: '令和8年分', payer: '見本商事株式会社', address: '架空県見本市本町4-5', pay: 5_200_000, afterDeduction: null, tax: 0, social: 740_000, socialInner: 0, life: 0, earthquake: 0, housing: 88_000, housingFull: null, housingOn: '4 年 3 月 10 日', housingKinds: ['住', '増'] }, pages: [[...salary(OWNER, '5,200,000', '0', '740,000').filter((r) => r[0] !== '住宅借入金等特別控除の額'), ['住宅借入金等特別控除の額', '88,000 円'], ['居住開始年月日（1回目）・控除区分', '4 年 3 月 10 日　住'], ['居住開始年月日（2回目）・控除区分', '7 年 8 月 1 日　増']]], want: { specials: ['housing'], slips: [{ pay: 5_200_000 }] } },
+  { id: 'P-21', fresh: true, what: '年の途中までの勤め先の源泉徴収票（合同会社）', read: { type: 'salary', name: OWNER, year: '令和8年分', payer: '合同会社見本デザイン', address: '架空県架空市南町7-8', pay: 612_000, afterDeduction: null, tax: 8_400, social: 91_200, socialInner: 0, life: 0, earthquake: 0, housing: 0, housingFull: null, housingOn: null, housingKinds: [] }, pages: [['令和8年分　給与所得の源泉徴収票', ['支払を受ける者　氏名', OWNER], ['種別', '給料・賞与'], ['支払金額', '612,000 円'], ['源泉徴収税額', '8,400 円'], ['社会保険料等の金額', '内 0 円　91,200 円'], ['生命保険料の控除額', ''], ['地震保険料の控除額', ''], ['中途就・退職', '退職　8 年 4 月 30 日'], ['支払者　住所（居所）又は所在地', '架空県架空市南町7-8'], ['支払者　氏名又は名称', '合同会社見本デザイン']]], want: { slips: [{ payer: '合同会社見本デザイン', address: '架空県架空市南町7-8', pay: 612_000, tax: 8_400, social: 91_200 }] } },
+  { id: 'P-22', fresh: true, what: '共済の介護医療の証明書', read: { type: 'life', year: '令和8年分', company: '見本共済生活協同組合連合会', items: [{ kind: 'care', certified: '18,000', rest: null, yearly: '24,000' }] }, pages: [['令和8年分　共済掛金払込証明書（生命保険料控除用）', ['ご契約者', OWNER], ['適用制度', '新制度'], ['区分', '介護医療保険料'], ['証明額（令和8年9月まで）', '18,000 円'], ['年末までの払込見込みを含む額', '24,000 円'], ['', '見本共済生活協同組合連合会']]], want: { life: [{ kind: 'care', company: '見本共済生活協同組合連合会', amount: 24_000 }] } },
+  { id: 'P-23', fresh: true, what: '国民健康保険の 1 年に納めた額のお知らせ', read: { type: 'social', year: '令和8年', label: '国民健康保険', certified: '318,400', rest: null, yearly: null }, pages: [['国民健康保険料　納付済額のお知らせ（確定申告用）', ['世帯主', OWNER], ['対象の期間', '令和8年1月1日から令和8年12月31日までに納めた額'], ['納付済額', '318,400 円'], ['', '架空県架空市　保険年金課']]], want: { social: [{ amount: 318_400 }] } },
 ].filter((c) => !arg('--only') || arg('--only').split(',').includes(c.id));
 
 /** 架空の書類を PDF にする。 */
@@ -127,4 +131,5 @@ const results = await Promise.all(run.map(async (c) => {
 for (const r of results) console.log(`${r.state === '合格' ? '○' : '×'} ${r.c.id} ${r.c.what}: ${r.state}　${r.why}`);
 const n = (s) => results.filter((r) => r.state === s).length;
 console.log(`合格 ${n('合格')}・読めない ${n('読めない')}・違う値 ${n('違う値')} → ${n('違う値') === 0 ? '合格' : '不合格（違う値を入れたものがある）'}`);
+console.log(freshLine(results, (r) => r.c.fresh, (r) => r.state === '合格', (r) => r.c.id));
 process.exit(n('違う値') === 0 ? 0 : 1);

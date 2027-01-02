@@ -1,1 +1,12 @@
-{}
+{
+  "packages/core/src/accounting/owner-company.ts": 1,
+  "packages/core/src/accounting/owner-outlook-service.ts": 2,
+  "packages/core/src/accounting/posting.ts": 3,
+  "packages/core/src/accounting/returns/common.ts": 1,
+  "packages/core/src/accounting/returns/corporate-overview.ts": 1,
+  "packages/core/src/accounting/returns/prior-scan.ts": 1,
+  "packages/core/src/accounting/returns/refund.ts": 3,
+  "packages/core/src/accounting/sole.ts": 1,
+  "packages/core/src/law-watch/sources.ts": 2,
+  "packages/core/src/mail/secretary.ts": 1
+}

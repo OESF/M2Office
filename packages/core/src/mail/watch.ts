@@ -436,7 +436,8 @@ export class MailWatch {
         else this.log.warn('メールのカテゴリーの候補を作れませんでした', { tenantId: o.tenantId, err });
       }
     }
-    const catRule = categoryRule(promptCategories(categories, now), lessons, await this.caseTitles(o));
+    const shownCategories = promptCategories(categories, now);
+    const catRule = categoryRule(shownCategories, lessons, await this.caseTitles(o));
     const nameOf = (id: string | null) => (id ? categories.find((c) => c.id === id)?.name ?? '' : '');
 
     // 1 通ずつ当たる傾向（推論に例として渡し、本人の直しは分け先をそのとおりにする）
@@ -446,7 +447,7 @@ export class MailWatch {
       if (usable && !aiLimited) {
         try {
           verdicts = (await classifyInbound(llm!, today, todo.map((x) => ({ ...this.inputOf(x.head), to: x.row.arrivedTo, labels: labelsOf(x.heads), prev: nameOf(x.row.categoryId) })),
-            [catRule, groupLessonRule(hits)].filter(Boolean).join('\n\n'))).verdicts;
+            [catRule, groupLessonRule(hits)].filter(Boolean).join('\n\n'), shownCategories.map((c) => c.name))).verdicts;
         } catch (err) {
           if (err instanceof AiLimitError) aiLimited = true;
           else this.log.warn('メールを振り分けられませんでした', { tenantId: o.tenantId, err });
@@ -468,7 +469,7 @@ export class MailWatch {
         const row: MailThreadRow = v
           ? { ...base, group: v.group, summary: v.summary, dueText: v.due, dueDate: v.dueDate,
             draftState: v.group === 'reply' ? 'pending' : 'none', draft: v.group === 'reply' ? base.draft : '',
-            categoryId: v.group === 'promo' || (byTo && !byTo.target) ? null
+            categoryId: (v.group === 'promo' && !v.category) || (byTo && !byTo.target) ? null
               : await this.placeCategory(o, categories, byTo?.target || v.category, v.note, base.categoryId, base.lastAt, !!base.arrivedTo) }
           : { ...base, group: 'read', summary: '', dueText: '', dueDate: null, draftState: 'none', draft: '' };
         await store.saveThread(o, row);
@@ -585,7 +586,8 @@ export class MailWatch {
         categories.push(row);
       }
     }
-    const { verdicts } = await classifyInbound(llm, mailDay(now), samples, categoryRule(promptCategories(categories, now), lessons, await this.caseTitles(o)));
+    const shown = promptCategories(categories, now);
+    const { verdicts } = await classifyInbound(llm, mailDay(now), samples, categoryRule(shown, lessons, await this.caseTitles(o)), shown.map((c) => c.name));
     for (let i = 0; i < open.length; i++) {
       const { category: name = '', note = '' } = verdicts[i] ?? {};
       if (!name || name === CATEGORY_NONE) continue;

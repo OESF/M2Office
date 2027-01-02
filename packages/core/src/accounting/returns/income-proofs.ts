@@ -69,6 +69,7 @@ export async function readProofs(llm: LlmProvider, bytes: Uint8Array, mimeType: 
 
 const yen = (n: number) => `${n.toLocaleString('ja-JP')} 円`;
 /** 都道府県から書いてあるか。 */
+// @wordlist 形を読む（第49.4節）
 const PREFECTURE = /^(北海道|東京都|京都府|大阪府|.{2,3}県)/;
 
 /**
@@ -85,8 +86,8 @@ function townOf(to: string, address: string): { to: string; address: string } {
 
 /** 額。読めなければ（マイナスも） `null`。 */
 export const money = (v: unknown): number | null => { const n = v === null || v === undefined ? null : parseAmount(v) ?? null; return n !== null && n >= 0 && n <= BK_LIMITS.amountMax ? n : null; };
-/** 書かれた言葉。個人番号と同じ 12 桁の数字は、答えに入れない（法人番号は 13 桁）。「株式会社」の「株」を、形の似た字に写した間違いは直す。 */
-export const words = (v: unknown, max: number): string => str(typeof v === 'string' ? v.replace(/(?<!\d)\d{4}[- ]?\d{4}[- ]?\d{4}(?!\d)/g, '').replace(/[梪枺柣栱洙抹珠殊袾]式会社/g, '株式会社') : '', max);
+/** 書かれた言葉。個人番号と同じ 12 桁の数字は、答えに入れない（法人番号は 13 桁）。「株式会社」の「株」を、写し間違えたか落としたものは直す（「式会社」の前に、ほかの字が来る会社の種類は無い）。 */
+export const words = (v: unknown, max: number): string => str(typeof v === 'string' ? v.replace(/(?<!\d)\d{4}[- ]?\d{4}[- ]?\d{4}(?!\d)/g, '').replace(/\p{Script=Han}?式会社/gu, '株式会社') : '', max);
 /** 額の無い区分か（横線・空欄・0 と書いてあり、ほかに額が無い）。どの項目も `null` のときは、読めなかった区分とみる。 */
 const noAmount = (d: Record<string, unknown>): boolean => {
   const v = [d['certified'], d['rest'], d['yearly']].filter((n) => n !== null && n !== undefined);

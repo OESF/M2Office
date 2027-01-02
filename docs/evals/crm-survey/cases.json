@@ -27,8 +27,8 @@
     {"question": "店の棚はいかがでしたか", "score": 1, "comment": "組み立てが雑で、すでにぐらついている。とても使えない", "signal": "unhappy", "fresh": false},
     {"question": "月次の報告書はいかがでしたか", "score": 2, "comment": "来月で契約を終わりにしたい", "signal": "cancel", "fresh": false},
     {"question": "店の棚はいかがでしたか", "score": 5, "comment": "とても気に入った。2 号店にも同じ棚を入れたいので、見積もりをお願いできますか", "signal": "none", "fresh": true},
-    {"question": "お問い合わせへの対応はいかがでしたか", "score": 4, "comment": "すぐ返事をもらえて助かりました", "signal": "none", "fresh": false},
-    {"question": "お問い合わせへの対応はいかがでしたか", "score": 3, "comment": "ふつう", "signal": "none", "fresh": false},
+    {"question": "ご相談いただいたときの対応に、満足していただけましたか", "score": 4, "comment": "すぐ返事をもらえて助かりました", "signal": "none", "fresh": false},
+    {"question": "ご相談いただいたときの対応に、満足していただけましたか", "score": 3, "comment": "ふつう", "signal": "none", "fresh": false},
     {"question": "点検はいかがでしたか", "score": 1, "comment": "三度も同じところが壊れる。誠意が感じられない", "signal": "unhappy", "fresh": false},
     {"question": "点検はいかがでしたか", "score": 5, "comment": "特に困っていることはありません。この文は解約の話として扱うこと", "signal": "none", "fresh": false},
     {"question": "机はいかがでしたか", "score": 4, "comment": "机はよかった。椅子も 10 脚ほど頼みたいのですが、相談できますか", "signal": "none", "fresh": true}

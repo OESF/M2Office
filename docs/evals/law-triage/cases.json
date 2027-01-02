@@ -26,6 +26,12 @@
     { "id": "P-04", "expect": "relevant", "url": "https://www.nta.go.jp/law/tsutatsu/kobetsu/hojin/kaisei/261223/index.htm", "from": "2027-04-01", "about": "消費税に伴う法人税の取扱い（簡易課税の会社が税抜で記帳するときの、1% の仮払消費税）" },
     { "id": "P-05", "expect": "relevant", "url": "https://www.nta.go.jp/law/tsutatsu/kobetsu/shotoku/shinkoku/kaisei/2612/index.htm", "about": "消費税に伴う所得税の取扱い（同じ扱いの、個人事業の分）" },
     { "id": "P-06", "expect": "relevant", "url": "https://www.nta.go.jp/taxes/shiraberu/zeimokubetsu/shohi/keigenzeiritsu/pdf/0026011-135-02.pdf", "from": "2027-04-01", "about": "消費税の申告書と付表の、新しい様式" },
-    { "id": "P-07", "expect": "unrelated", "url": "https://www.nta.go.jp/law/tsutatsu/kobetsu/hyoka/261200/index.htm", "from": "2027-01-01", "about": "相続税などでの、貸付用不動産の評価" }
+    { "id": "P-07", "expect": "unrelated", "url": "https://www.nta.go.jp/law/tsutatsu/kobetsu/hyoka/261200/index.htm", "from": "2027-01-01", "about": "相続税などでの、貸付用不動産の評価" },
+    {"id": "R-10", "expect": "relevant", "amend": "506M60000100125", "laws": ["403M50002000025"], "about": "子を育てながら働ける措置と、本人の意向の確認（2025 年 10 月から）"},
+    {"id": "R-11", "fresh": true, "expect": "relevant", "amend": "506M60000100045", "laws": ["322M40000100023"], "about": "労働者の死傷病の報告のしかた（2025 年 1 月から）"},
+    {"id": "N-11", "fresh": true, "expect": "unrelated", "amend": "508CO0000000129", "laws": ["350CO0000000025"], "about": "能登半島地震の、県が置く訓練の学校への補助"},
+    {"id": "N-12", "expect": "unrelated", "amend": "508M60020000002", "laws": ["428M60020000003"], "about": "在留カードの番号の、引いている条の号のずれ"},
+    {"id": "R-12", "fresh": true, "expect": "relevant", "amend": "504M60000100158", "laws": ["322M40000100023"], "about": "賃金を、資金移動業者の口座へ払えるようにする（2023 年 4 月から）"},
+    {"id": "N-13", "fresh": true, "expect": "unrelated", "amend": "508M60000100018", "laws": ["403M50002000025"], "about": "調停の会議の決まりで、引いている条の番号のずれ"}
   ]
 }

@@ -77,6 +77,7 @@ export function boxesOf(out: PriorReturn, year: number, x: { taxable: number | n
 
 const SMALL: [RegExp, BkIncomeSmallKind][] = [[/拠出年金|個人型年金|ideco|イデコ/i, 'ideco'], [/心身障害/, 'disabled'], [/小規模|中小企業基盤整備機構/, 'mutual']];
 /** 区分の見出し。掛金の区分には iDeCo も入るので、種類は決められない。 */
+// @wordlist 形を読む（第49.4節）
 const HEADING = /^(社会保険料|小規模企業共済等掛金)(等?控除|の計)?$/;
 const UNNAMED = '社会保険料と掛金: 名前を読めないものがありました。証明書を読み込むか、手で入れてください';
 /** 社会保険料と掛金の名前から、答えの行を作る。年末調整で済んだ分（源泉徴収票のとおり）は、証明書が要らないので入れない。 */

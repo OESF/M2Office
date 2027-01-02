@@ -5,13 +5,13 @@
  "cases": [
   {
    "id": "B-01",
-   "text": "今年度の予算を作って",
+   "text": "予算をまだ決めていないので、今期の分の案を出して",
    "tool": "accounting.budget_draft",
    "edits": []
   },
   {
    "id": "B-02",
-   "text": "予算の売上を 1 割増やして",
+   "text": "売上の予算、10% 上乗せしておいて",
    "tool": "accounting.budget_edit",
    "edits": [
     {
@@ -186,12 +186,8 @@
   {
    "id": "U-02",
    "text": "これから店ごとに分けて見たい。本店と駅前店の 2 つ",
-   "tool": "accounting.set_unit",
-   "scene": "nounits",
-   "units": [
-    "本店",
-    "駅前店"
-   ]
+   "tool": null,
+   "scene": "nounits"
   },
   {
    "id": "U-03",
@@ -225,12 +221,7 @@
   {
    "id": "U-06",
    "text": "部門に「通販」を足して",
-   "tool": "accounting.set_unit",
-   "units": [
-    "本店",
-    "駅前店",
-    "通販"
-   ]
+   "tool": null
   },
   {
    "id": "U-07",
@@ -254,6 +245,17 @@
    "id": "U-10",
    "text": "今月の駅前店の売上は？",
    "tool": "accounting.units"
-  }
+  },
+  {"id": "B-17", "text": "予算では、人にかける費用を、毎月 3 万円ずつ軽くしておいて", "tool": "accounting.budget_edit", "edits": [{"target": "pay", "change": "less", "by": "yen", "amount": 30000, "kind": "monthly"}], "fresh": true},
+  {"id": "B-18", "text": "交際費の予算は、1 年で 12 万円までにする", "tool": "accounting.budget_edit", "edits": [{"target": "account", "change": "set", "by": "yen", "amount": 120000, "kind": "whole", "account": "entertainment"}], "fresh": true},
+  {"id": "B-19", "text": "予算の費用、もうちょっと控えめにしておきたい", "tool": null, "fresh": true},
+  {"id": "U-11", "text": "電話代は 2 つの店で使っているから、店ごとに振り分けて", "tool": null},
+  {"id": "U-12", "text": "家賃は床の広さで分けたい。本店が 90 平米で、駅前店が 30 平米", "tool": "accounting.mark_unit", "rule": "地代家賃", "shares": {"本店": 3, "駅前店": 1}, "fresh": true},
+  {"id": "U-13", "text": "どちらの店の分でもない費用は、いくらある？", "tool": "accounting.units", "fresh": true},
+  {"id": "U-14", "text": "本部の費用を、売れた分に応じて 2 つの店に乗せた数字が見たい", "tool": "accounting.units"},
+  {"id": "B-20", "text": "予算の給与は、少し余裕を見た額に変えておきたい", "tool": null, "fresh": true},
+  {"id": "U-15", "text": "ガス代は両方の店にまたがる費用なので、店別に付け替えておいて", "tool": null, "fresh": true},
+  {"id": "U-16", "text": "店どうしを比べたい。共通の分も、人数割りで足した後の利益で見せて", "tool": "accounting.units", "fresh": true},
+  {"id": "U-17", "text": "これからは拠点別に数字を見たいから、部門を作っておいて", "tool": null, "scene": "nounits"}
  ]
 }

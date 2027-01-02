@@ -20,6 +20,7 @@ import type { AccountingStore } from './store.js';
 type Fail = { error: string };
 type Who = { tenantId: string; userId: string };
 const JST = 9 * 3_600_000;
+// @wordlist 形を読む（第49.4節）
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
 const monthText = (m: string): string => `${m.slice(0, 4)} 年 ${Number(m.slice(5))} 月`;
 const sums = ({ sales, variable, fixed, profit }: BkMoveSums): BkMoveSums => ({ sales, variable, fixed, profit });

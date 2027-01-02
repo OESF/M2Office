@@ -5,7 +5,7 @@
  "cases": [
   {
    "id": "K-01",
-   "text": "銀行に出す資料を作って",
+   "text": "来週、融資の相談で銀行へ行くので、持っていく書類を用意して",
    "tool": "accounting.bank_docs",
    "borrow": null,
    "known": true
@@ -91,7 +91,7 @@
   },
   {
    "id": "M-01",
-   "text": "値上げの案でいく。{m2}月から",
+   "text": "3 つのうち、値段を上げるほうに決めた。始めるのは {m2}月",
    "tool": "accounting.choose_move",
    "scene": "read",
    "move": "値上げをする",
@@ -116,7 +116,7 @@
   },
   {
    "id": "M-04",
-   "text": "値上げの効果は出た？",
+   "text": "値段を上げてから、もうけは実際にどう変わった？",
    "tool": "accounting.moves",
    "scene": "chosen"
   },

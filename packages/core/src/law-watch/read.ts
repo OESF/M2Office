@@ -96,6 +96,7 @@ export function hollowText(text: string): boolean {
 }
 
 /** 中身の分からない言い方（「要件が整備された」など）。 */
+// @wordlist 安全の側（第49.4節）
 export const VAGUE = /所要の整備|(整備|改正|明確化|明らかに)(され|が行われ)(た|ました|ます)(?!ため|こと)/;
 
 /**

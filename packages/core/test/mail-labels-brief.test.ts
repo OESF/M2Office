@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DEFAULT_TENANT_SETTINGS, DEFAULT_USER_SETTINGS } from '@m2office/shared';
 import {
-  MailLabels, MailWatch, MemoryMailStore, MockWorkspaceConnector, StubLlmProvider, arrivalRule, classifyInbound, classifySent, cleanCategoryName, collectLinks, groupMailBrief, labelRule, mailBrief, newCategory, proposeCategories, withoutLabelPath,
+  MailLabels, MailWatch, MemoryMailStore, MockWorkspaceConnector, StubLlmProvider, arrivalRule, classifyInbound, classifySent, cleanCategoryName, collectLinks, groupMailBrief, labelRule, mailBrief, newCategory, placeByArrival, proposeCategories, withoutLabelPath,
   type LlmProvider, type MailHead, type MailThreadRow, type Repository, type ToolContext,
 } from '../src/index.js';
 import { userLabels } from '../src/connectors/google/labels.js';
@@ -80,9 +80,26 @@ test('ラベル: 付いているメールだけに添えて推論に渡す。一
   assert.doesNotMatch(ng.asked, /本人が Gmail で付けたラベル/);
 });
 
-test('ラベル: 宛先とラベルが両方あるメールがあるときだけ、宛先の決まりの中にラベルを先にすることを書く', () => {
-  assert.match(arrivalRule([{ to: 'info@x.example', labels: ['展示会'] }]), /to の用途は書かず/);
-  assert.doesNotMatch(arrivalRule([{ to: 'info@x.example' }, { labels: ['展示会'] }]), /labels/);
+test('宛先の用途とカテゴリーの重さは、プログラムが決める（続いているまとまり・前のカテゴリー・本人のラベル・用途の順）', async () => {
+  assert.match(arrivalRule([{ to: 'info@x.example' }]), /purpose に書く/);
+  assert.equal(arrivalRule([{}]), '');
+  const at = { to: 'info@x.example' };
+  const place = (category: string, mail: Parameters<typeof placeByArrival>[1], known: string[] = [], purpose = '問い合わせ') => placeByArrival({ category, note: '説明', purpose }, mail, known).category;
+  assert.equal(place('', at), '問い合わせ', '続いているまとまりが無ければ、用途');
+  assert.equal(place('店の見学', at), '問い合わせ', '話題ごとの新しい名前より、用途を先にする');
+  assert.equal(place('新店舗', at, ['新店舗']), '新店舗', 'いまのカテゴリーが先');
+  assert.equal(place('展示会', { ...at, labels: ['展示会'] }), '展示会', '本人のラベルが先');
+  assert.equal(place('アルファ商事', { ...at, labels: ['取引先/アルファ商事'] }), 'アルファ商事');
+  assert.equal(place('', { ...at, prev: '新店舗' }), '', '空は、前のカテゴリーのまま');
+  assert.equal(place('-', { ...at, prev: '新店舗' }), '問い合わせ', '前のカテゴリーを外すなら、用途');
+  assert.equal(place('店の見学', {}), '店の見学', '宛先が無ければ変えない');
+  assert.equal(place('店の見学', at, [], ''), '店の見学', '用途が分からなければ変えない');
+  const says = { name: 'stub', complete: async () => ({ text: JSON.stringify({ items: [{ i: 0, group: 'reply', summary: '', category: '店の見学', purpose: '問い合わせ' }, { i: 1, group: 'promo', summary: '', category: '', purpose: '問い合わせ' }] }), tokensUsed: 0 }) } as unknown as LlmProvider;
+  const mail = { from: '客 <guest@x.example>', subject: '見学', head: '', ...at };
+  assert.deepEqual((await classifyInbound(says, '2027-01-05', [mail, mail])).verdicts.map((v) => v.category), ['問い合わせ', ''], '宣伝には付けない');
+  const notice = (category: string, known: string[]) => classifyInbound({ name: 'stub', complete: async () => ({ text: JSON.stringify({ items: [{ i: 0, group: 'promo', category, note: '説明', purpose: '問い合わせ' }] }), tokensUsed: 0 }) } as unknown as LlmProvider, '2027-01-05', [mail], '', known).then((r) => [r.verdicts[0]!.category, r.verdicts[0]!.note]);
+  assert.deepEqual(await notice('新店舗', ['新店舗']), ['新店舗', ''], 'お知らせも、もうあるカテゴリーに合えば付ける');
+  assert.deepEqual(await notice('冬の売り出し', ['新店舗']), ['', ''], 'お知らせのために、新しい名前は作らない');
 });
 
 test('ラベル: 推論が入れ子の名前をそのまま書いても、カテゴリーは終わりの名前だけにする', async () => {

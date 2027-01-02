@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DEFAULT_INCOME_ANSWERS, type BkIncomeAnswers, type BkIncomeRelative } from '@m2office/shared';
 import { incomeTaxRules } from '../src/accounting/law/income-tax-2026.js';
-import { applyProofs, paidOf, parseProofs, proofYear, readProofs, type ProofContext } from '../src/accounting/returns/income-proofs.js';
+import { applyProofs, paidOf, parseProofs, proofYear, readProofs, words, type ProofContext } from '../src/accounting/returns/income-proofs.js';
 import { employmentIncome } from '../src/hr/personal-deductions.js';
 import type { LlmProvider } from '../src/index.js';
 
@@ -18,6 +18,10 @@ const x: ProofContext = {
 const person = (p: Partial<BkIncomeRelative>): BkIncomeRelative => ({ name: '', relation: '', birthDate: null, pay: null, pension: 0, other: 0, disability: 'none', cohabiting: true, address: '', ...p });
 const read = (docs: Record<string, unknown>[], cur: Partial<BkIncomeAnswers> = {}, c: Partial<ProofContext> = {}) => applyProofs({ ...structuredClone(DEFAULT_INCOME_ANSWERS), ...cur }, { docs: docs.map((d) => ({ year: '令和8年分', ...d })), myNumber: false }, { ...x, ...c });
 const salary = { type: 'salary', name: '架空　太一', payer: '架空商事株式会社', address: '架空県架空市1-1', pay: '3,000,000', afterDeduction: null, tax: 60_000, social: 430_000, socialInner: 0, life: 40_000, earthquake: 0, housing: 0, nationalPension: 0 };
+
+test('会社の種類の写し間違い: 「式会社」の前の 1 字は、どの漢字でも「株」に直す。落としたものには足す', () => {
+  for (const [read, want] of [['架空梪式会社', '架空株式会社'], ['抹式会社架空', '株式会社架空'], ['カクウ式会社', 'カクウ株式会社'], ['架空株式会社', '架空株式会社'], ['架空有限会社', '架空有限会社']] as const) assert.equal(words(read, 30), want);
+});
 
 test('年分の言葉を年にする。「年度」は 1 月から 12 月の額ではないので分ける', () => {
   assert.deepEqual(['令和8年分', '令和８年', 'R8', '2026年分', '平成31年', '令和元年分', '令和8年度', '', null, '8年分', '12345'].map(proofYear), [2026, 2026, 2026, 2026, 2019, 2019, 'fiscal', null, null, null, null]);

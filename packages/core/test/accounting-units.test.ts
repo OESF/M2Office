@@ -130,12 +130,32 @@ test('決めるのは経理の担当だけ。見てよい人は損益だけ。�
   for (const name of ['', '共通', '本 店', 'あ'.repeat(21)]) assert.ok('error' in await s.service.units.save(acc, { name }), name);
   // 秘書の道具: もうある部門を足そうとしたら何も変えず、分け方の道具を教える
   const use = (name: string, args: object) => ACCOUNTING_TOOLS.find((t) => t.name === name)!.invoke(args as Record<string, unknown>, { ...acc, accounting: { service: s.service } } as never) as Promise<{ available: boolean; reason?: string; shares?: string }>;
+  // 新しい部門は足さず、画面の場所を返す。もうある部門には、所属を結べる
+  for (const names of [['駅南'], [main.name, '駅南']]) {
+    const added = await use('accounting.set_unit', { action: 'add', names }) as { available: boolean; reason?: string; path?: string };
+    assert.deepEqual([added.available, added.path], [false, '/accounting/settings']);
+    assert.match(added.reason!, /「設定」の「部門ごとに分ける」で足します。いまの部門: 本店。/);
+  }
+  assert.equal((await use('accounting.set_unit', { action: 'add', names: [main.name], departments: ['厨房'] })).available, true);
+  const kept = (await s.service.units.list(acc) as { units: { name: string; active: boolean; departments: string[] }[] }).units.filter((u) => u.active);
+  assert.deepEqual(kept.map((u) => [u.name, u.departments]), [[main.name, ['厨房']]]);
+  // 割り振っていないことは、数字と一緒に道具が渡す
+  const shown = await ACCOUNTING_TOOLS.find((t) => t.name === 'accounting.units')!.invoke({ to: '2026-11' }, { ...acc, accounting: { service: s.service } } as never) as { note?: string };
+  assert.match(shown.note!, /割り振っていません/);
   const again = await use('accounting.set_unit', { action: 'add', names: [main.name] });
   assert.equal(again.available, false);
   assert.match(again.reason!, /もう部門にあります.*accounting\.mark_unit/);
   assert.equal((await use('accounting.mark_unit', { what: '見本不動産', kind: 'party', shares: [{ unit: main.name, weight: 1 }] })).available, true);
   assert.equal((await use('accounting.mark_unit', { what: '地代家賃', kind: 'account', shares: [{ unit: main.name, weight: 1 }] })).available, true);
   assert.equal((await use('accounting.mark_unit', { what: '広告費', kind: 'account', shares: [{ unit: main.name, weight: 1 }] })).available, true);
+  // 2 つ以上に分けるのに割合が無ければ、均等とみなさず、聞き返させる
+  const sub = await unit(s, '支店');
+  for (const weight of [undefined, null, '']) {
+    const open = await use('accounting.mark_unit', { what: '地代家賃', kind: 'account', shares: [{ unit: main.name, weight }, { unit: sub.name, weight }] });
+    assert.equal(open.available, false);
+    assert.match(open.reason!, /聞き返してください/);
+  }
+  assert.equal((await use('accounting.mark_unit', { what: '地代家賃', kind: 'account', shares: [{ unit: main.name, weight: 1 }, { unit: sub.name, weight: 1 }] })).available, true);
   const r = await s.service.units.assign(acc, { party: 'どこか', shares: [{ unit: main.id, weight: 1 }] });
   assert.ok('candidates' in r && r.candidates.includes('見本不動産'));
   const q = await s.service.units.assign(acc, { account: '存在しない科目', shares: [{ unit: main.id, weight: 1 }] });

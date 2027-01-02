@@ -1088,6 +1088,8 @@ export const accountingLateMailSent: Tool = {
   },
 };
 
+/** 部門ごとの数字にいつも添える一言。割り振ってよいかを推論に決めさせず、数字と一緒に渡す。 */
+const UNITS_NOTE = '「共通」の費用は、どの部門にも割り振っていません。割り振った後の利益は、M2Office では出しません';
 const UNIT_COLUMN = rObj({ name: rStr('部門（「共通」は、どの部門にも分けていない分）', { label: true }), sales: rNum('売上'), costs: rNum('その部門だけの費用'), profit: rNum('部門の利益') }, '部門 1 つ');
 
 /**
@@ -1101,10 +1103,10 @@ export const accountingUnits: Tool = {
   activityLabel: '部門ごとの数字を調べています',
   helpText: '店や事業などの部門ごとに、売上・費用・利益を返します',
   description: '店・事業・拠点などの部門ごとの売上・費用・利益を返す。「本店と支店、どっちが儲かっている？」「駅前店の先月の利益は？」はこれ。units が空なら、この会社はまだ部門に分けていない（分けたいかを聞く。勝手に分けない）。'
-    + '**「共通」の費用はどの部門にも割り振っていないと必ず添え、割り振った数字を作らない。** 「共通の費用を売上の割合で割り振って」と言われたときも、断るだけにせずこれを呼び、割り振る前の部門ごとの利益を伝える。 給与が「共通」に入っているわけを聞かれたら、3 人に満たない部門の給与は個人の額が分かるので分けていないと伝え、額を推し量らない。loose は、部門がまだ決まっていない仕訳の数。account を渡すと、その科目の部門ごとの額が rows に付く',
+    + '部門ごとの数字を見たい頼みは、分け方の注文が付いていても、まずこれを呼ぶ。note があれば、そのまま添える。給与が「共通」に入っているわけを聞かれたら、3 人に満たない部門の給与は個人の額が分かるので分けていないと伝え、額を推し量らない。loose は、部門がまだ決まっていない仕訳の数。account を渡すと、その科目の部門ごとの額が rows に付く',
   args: { properties: { from: { type: 'string', description: '始まりの月（YYYY-MM）。省けば to と同じ' }, to: { type: 'string', description: '終わりの月（YYYY-MM）。省けば今月' }, account: { type: 'string', description: '科目の名前（1 つの科目を部門ごとに見るとき）' } } },
   returns: { properties: {
-    ...common('available', 'reason'), from: opt(rStr('始まりの月')), to: opt(rStr('終わりの月')), closed: opt({ type: 'boolean', description: '終わりの月まで締めたか' }), units: opt(rArr(UNIT_COLUMN, '部門ごと。最後が「共通」')),
+    ...common('available', 'reason'), from: opt(rStr('始まりの月')), to: opt(rStr('終わりの月')), closed: opt({ type: 'boolean', description: '終わりの月まで締めたか' }), note: opt(rStr('この数字の見方')), units: opt(rArr(UNIT_COLUMN, '部門ごと。最後が「共通」')),
     total: opt(UNIT_COLUMN), rows: opt(rArr(rObj({ account: rStr('科目'), unit: rStr('部門', { label: true }), amount: rNum('額') }, '科目と部門の額'), '科目の部門ごとの額')), loose: opt(rNum('部門が決まっていない仕訳の数')), path: opt(rStr('画面の場所')),
   } },
   async invoke(args, ctx) {
@@ -1118,13 +1120,13 @@ export const accountingUnits: Tool = {
     const words = str(args['account']);
     const rows = words ? accountsNear(v.rows, words).flatMap((x) => v.units.map((u, k) => ({ account: x.name, unit: u.name, amount: x.amounts[k]! }))) : undefined;
     return {
-      available: true, from: v.from, to: v.to, closed: v.closed, units: v.units.map((u, k) => ({ name: u.name, sales: v.sales[k]!, costs: v.costs[k]!, profit: v.profit[k]! })), total: { name: '会社', ...v.total }, ...(rows ? { rows } : {}), loose: v.loose, path: `${ACCOUNTING_PATH}/books`,
+      available: true, from: v.from, to: v.to, closed: v.closed, note: UNITS_NOTE, units: v.units.map((u, k) => ({ name: u.name, sales: v.sales[k]!, costs: v.costs[k]!, profit: v.profit[k]! })), total: { name: '会社', ...v.total }, ...(rows ? { rows } : {}), loose: v.loose, path: `${ACCOUNTING_PATH}/books`,
     };
   },
 };
 
 /**
- * 部門を足す・やめる（第58.31.6節）。経理の担当だけ。
+ * 部門をやめる・従業員の所属を部門に結ぶ（第58.31.6節）。経理の担当だけ。**新しい部門は足さない。** 足すのは画面で行う。
  *
  * @remarks 危険度 `write-internal`。仕訳の額と科目は変えない。やめても、付けた部門は前の月に残る
  */
@@ -1132,11 +1134,11 @@ export const accountingSetUnit: Tool = {
   name: 'accounting.set_unit',
   risk: 'write-internal',
   activityLabel: '部門を決めています',
-  helpText: '「本店と駅前店に分けて見たい」のように、数字を分ける部門を足すか、やめます（経理の担当だけ）',
-  description: '数字を分けて見る部門（店・事業・拠点など）を足すか、やめる。「店ごとに分けて見たい。本店と駅前店」は action: add、names: ["本店", "駅前店"]。名前が言われていなければ、推測せず聞き返す。1 つの費用や支払いを、いまの部門に分ける頼み（「水道光熱費を本店と支店で分けて」）には使わない（accounting.mark_unit。割合が言われていなければ聞き返す）。「厨房の所属は本店に入れて」は names: ["本店"]、departments: ["厨房"]。'
-    + '足すと、これまでの仕訳にも、担当した人の所属・口座・覚えから部門が付く（marked はその数）。付かなかったものは「共通」に残ると伝える',
+  helpText: '「通販はもう分けなくていい」のように部門をやめるか、従業員の所属を部門に結びます。部門を足すのは「設定」で行います（経理の担当だけ）',
+  description: '数字を分けて見る部門（店・事業・拠点など）をやめるか、いまある部門に従業員の所属を結ぶ。「厨房の所属は本店に入れて」は action: add、names: ["本店"]、departments: ["厨房"]。新しい部門を足すのは画面で行うので、足したい頼みで呼ぶと、画面の場所が返る。それを伝える。費用や支払いを、いまある部門に分けるのは accounting.mark_unit。'
+    + '所属を結ぶと、これまでの仕訳にも部門が付く（marked はその数）。付かなかったものは「共通」に残ると伝える',
   args: { properties: {
-    action: { type: 'string', enum: ['add', 'stop'], description: 'add: 足すか直す、stop: やめる' }, names: { type: 'array', items: { type: 'string', description: '部門の名前' }, description: '部門の名前（1 つ 20 字まで）' },
+    action: { type: 'string', enum: ['add', 'stop'], description: 'add: 足すか、所属を結ぶ、stop: やめる' }, names: { type: 'array', items: { type: 'string', description: '部門の名前' }, description: '部門の名前（1 つ 20 字まで）' },
     departments: { type: 'array', items: { type: 'string', description: '所属の名前' }, description: 'その部門とみなす、従業員の所属の名前（言われたときだけ。部門が 1 つのとき）' },
   }, required: ['action', 'names'] },
   returns: { properties: { ...common('available', 'reason'), units: opt(rArr(rStr('部門', { label: true }), 'いまの部門')), marked: opt(rNum('部門が付いた仕訳の数')), path: opt(rStr('画面の場所')) } },
@@ -1147,9 +1149,14 @@ export const accountingSetUnit: Tool = {
     if ('error' in cur) return { available: false, reason: cur.error };
     const names = (Array.isArray(args['names']) ? args['names'] : []).map(str).filter(Boolean).slice(0, 30);
     if (names.length === 0) return { available: false, reason: '部門の名前を聞いてください' };
+    const fresh = args['action'] === 'add' ? names.filter((n) => !cur.units.some((u) => u.active && norm(u.name) === norm(n))) : [];
+    if (fresh.length > 0) {
+      const now = cur.units.filter((u) => u.active).map((u) => u.name).join('、') || 'なし';
+      return { available: false, reason: `新しい部門は、「設定」の「部門ごとに分ける」で足します。いまの部門: ${now}。足す頼みなら、この場所を伝えてください。費用や支払いの分け方を決める頼みなら accounting.mark_unit を使ってください`, path: `${ACCOUNTING_PATH}/settings` };
+    }
     const departments = names.length === 1 && Array.isArray(args['departments']) ? args['departments'].map(str).filter(Boolean) : [];
     if (args['action'] === 'add' && departments.length === 0 && names.every((n) => cur.units.some((u) => u.active && norm(u.name) === norm(n)))) {
-      return { available: false, reason: `${names.map((n) => `「${n}」`).join('')}は、もう部門にあります。費用や支払いの分け方を決める頼みなら accounting.mark_unit で、割合が言われていなければ聞き返してください` };
+      return { available: false, reason: `${names.map((n) => `「${n}」`).join('')}は、もう部門にあります。費用や支払いの分け方を決める頼みなら accounting.mark_unit を使ってください` };
     }
     let marked = 0;
     for (const name of names) {
@@ -1160,8 +1167,8 @@ export const accountingSetUnit: Tool = {
         if ('error' in r) return { available: false, reason: r.error };
         continue;
       }
-      if (had && departments.length === 0) continue;
-      const r = await service.units.save(who(ctx), had ? { id: had.id, departments: [...had.departments, ...departments] } : { name, ...(departments.length > 0 ? { departments } : {}) });
+      if (!had || departments.length === 0) continue;
+      const r = await service.units.save(who(ctx), { id: had.id, departments: [...had.departments, ...departments] });
       if ('error' in r) return { available: false, reason: r.error };
       marked += r.marked;
     }
@@ -1181,10 +1188,10 @@ export const accountingMarkUnit: Tool = {
   activityLabel: '部門の分け方を決めています',
   helpText: '「家賃は本店 6・支店 4 で」のように、相手か科目の部門と割合を決めます。次からも同じ割合で分けます（経理の担当だけ）',
   description: '相手か科目の額を、どの部門に入れるかを決めて覚える。次からも同じ分け方になる。「家賃は本店 6・支店 4 で」は what: 地代家賃、kind: account、shares: [{unit: "本店", weight: 6}, {unit: "支店", weight: 4}]。「見本印刷の支払いは駅前店」は what: 見本印刷、kind: party、shares: [{unit: "駅前店", weight: 1}]。'
-    + 'weight は言われた数をそのまま渡し、計算しない。どの部門でもないものは unit を「共通」にする。割合が言われていなければ、推測せず聞き返す（「半分ずつ」は 1 と 1。1 つの部門だけなら 1）。candidates が返ったら、その中から選び直すか聞き返す',
+    + 'weight は言われた数をそのまま渡し、計算しない。どの部門でもないものは unit を「共通」にする。2 つ以上の部門に分けるのに割合を言われていなければ、推測せず weight を入れずに呼ぶ（聞き返すことが返る）。「半分ずつ」は 1 と 1。candidates が返ったら、その中から選び直すか聞き返す',
   args: { properties: {
     what: { type: 'string', description: '分けるもの。相手の名前か、科目の名前（地代家賃・広告宣伝費など）' }, kind: { type: 'string', enum: ['party', 'account'], description: 'what が何の名前か。party: 相手、account: 科目（家賃・広告費のように用途を言われたとき）' },
-    shares: { type: 'array', items: { type: 'object', description: '{"unit": 部門の名前（どの部門でもなければ「共通」）, "weight": 割合の数（言われたまま）}' }, description: '部門と割合' },
+    shares: { type: 'array', items: { type: 'object', description: '{"unit": 部門の名前（どの部門でもなければ「共通」）, "weight": 割合の数（言われたまま。言われていなければ入れない）}' }, description: '部門と割合' },
   }, required: ['what', 'kind', 'shares'] },
   returns: { properties: { ...common('available', 'reason', 'candidates'), what: opt(rStr('決めた相手か科目', { external: true })), shares: opt(rStr('分け方')), marked: opt(rNum('部門が新しく付いた仕訳の数')), path: opt(rStr('画面の場所')) } },
   async invoke(args, ctx) {
@@ -1199,6 +1206,10 @@ export const accountingMarkUnit: Tool = {
       const unit = name === BK_COMMON_NAME ? '' : active.find((u) => norm(u.name) === name)?.id;
       if (unit === undefined) return { available: false, reason: active.length > 0 ? `「${str(x?.unit)}」という部門はありません。いまの部門: ${active.map((u) => u.name).join('、')}。足すなら accounting.set_unit` : '部門がまだありません。どう分けるかを聞き、accounting.set_unit で足してください' };
       shares.push({ unit, weight: x?.weight });
+    }
+    // 割合を推し量って決めない。言われたかどうかを推論の見分けに頼らず、無いまま渡されたら聞き返させる
+    if (shares.length > 1 && shares.some((s) => s.weight === undefined || s.weight === null || s.weight === '')) {
+      return { available: false, reason: 'どの割合で分けるかが、まだ決まっていません。いくつ対いくつで分けるかを聞き返してください' };
     }
     const r = await service.units.assign(who(ctx), { [args['kind'] === 'party' ? 'party' : 'account']: args['what'], shares });
     if ('error' in r) return 'candidates' in r ? { available: false, reason: `${r.error}。candidates に同じものがあれば、その名前で呼び直してください`, candidates: r.candidates.map((label) => ({ id: label, label })) } : { available: false, reason: r.error };
@@ -1440,11 +1451,13 @@ export const accountingBudgetDraft: Tool = {
   activityLabel: '予算の下書きを作っています',
   helpText: '前の年度の実績と予定から、年度の予算の下書きを作ります',
   description: '前の年度の実績と会社の予定から、年度の予算の下書きを作る。「今年度の予算を作って」はこれ。どう変えるかまで言われていれば、これではなく accounting.budget_edit（下書きが無ければ一緒に作る）',
-  args: { properties: { year: yearArg } },
+  args: { properties: { wish: { type: 'string', enum: ['make', 'change'], description: '頼まれたこと。make: 予算を作る、change: 予算を増やす・減らす・直す' }, year: yearArg }, required: ['wish'] },
   returns: { properties: BUDGET_DRAFT_RETURNS },
   async invoke(args, ctx) {
     const service = ctx.accounting?.service;
     if (!service) return UNAVAILABLE;
+    // 変える頼みでは、下書きは budget_edit が作る。どれだけ変えるかが無いまま、下書きだけを残さない
+    if (args['wish'] === 'change') return { available: false, reason: '予算を変える頼みは accounting.budget_edit で行います（下書きも一緒にできます）。どれだけ変えるかを言われていなければ、聞き返してください' };
     const r = await service.budget.draft(who(ctx), str(args['year']) || undefined);
     return 'error' in r ? { available: false, reason: r.error } : budgetOut(r.budget);
   },

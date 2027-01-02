@@ -99,10 +99,14 @@ export function taxOf(v: unknown, section: BkSection | null): BkTaxDefault | nul
   return /課税|課売|課仕|課対|10%/.test(s) ? 'standard' : null;
 }
 
+// @wordlist 形を読む（第49.4節）
 const TOTAL = /(合計|小計|総利益|総損失|総損益|営業利益|営業損益|経常利益|経常損益|純利益|純損失|純損益|税引前)/;
+// @wordlist 形を読む（第49.4節）
 const PSEUDO = /^(資金|非資金)?(諸口|複合)$|^(不明|未確定)勘定$/;
+// @wordlist 形を読む（第49.4節）
 const HEADING = /^[[【<〈《].*[\]】>〉》]$/;
 /** かっこの無い見出しの行（科目の名前と間違えないよう、決まった言葉だけ） */
+// @wordlist 形を読む（第49.4節）
 const PLAIN_HEADING = /^(流動資産|当座資産|棚卸資産|固定資産|有形固定資産|無形固定資産|投資その他の資産|繰延資産|流動負債|固定負債|純資産|資本|株主資本|売上|売上高|売上原価|製造原価|販売費及び一般管理費|販売管理費|販管費|営業外収益|営業外費用|特別利益|特別損失)(の部)?$/;
 const cost = (s: BkSection): boolean => s === 'cogs' || s === 'sga';
 
@@ -173,6 +177,7 @@ export interface KinGuess { section: BkSection | null; kin: string | null; same:
 
 /** プログラムが決まった ID で仕訳を入れる標準の科目。使わなくすると、仕訳の行き先が無くなる。 */
 const POSTED: readonly string[] = [...CLOSING_ACCOUNTS, 'travel', 'fee', 'capital'];
+// @wordlist 形を読む（第49.4節）
 const DEPOSIT = /(普通|当座|定期|通知|積立|外貨|貯蓄|納税準備)預金|定期積金|貯金/;
 
 /** 使わなくできない科目か。 */

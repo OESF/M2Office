@@ -13,12 +13,14 @@
  *   npm run eval:law-triage -- --sources             # 変わった条を取り出せるかだけを確かめる（推論は使わない）
  *   npm run eval:law-triage -- --yes --tenant <会社>  # その会社の推論で回し、docs/evals/law-triage/results/<日付>.md に残す
  *   npm run eval:law-triage -- --yes --tenant <会社> --only R-01,N-04   # 一部だけ（結果のファイルは書かない）
+ *   npm run eval:law-triage -- --stub --only R-10,N-11    # 決まった答えで、採点の終わりまで動くかだけを確かめる（推論は使わず、結果は残さない）
  */
 
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tsImport } from 'tsx/esm/api';
+import { freshLine } from './fresh-line.mjs';
 
 const dir = fileURLToPath(new URL('../docs/evals/law-triage', import.meta.url));
 const argv = process.argv.slice(2);
@@ -32,13 +34,15 @@ const count = (k) => cases.filter((c) => c.expect === k).length;
 console.log(`仕分けの問題集: 関わるもの ${count('relevant')} 件と、関わらないもの ${count('unrelated')} 件`);
 const checkOnly = argv.includes('--sources');
 const sub = arg('--tenant');
-if (!checkOnly && (!argv.includes('--yes') || !sub)) {
+const stub = argv.includes('--stub');
+if (!checkOnly && !stub && (!argv.includes('--yes') || !sub)) {
   console.log('回すときは --yes --tenant <サブドメイン> を付けてください（1 件で推論を 2〜12 回呼びます）。');
   process.exit(0);
 }
 
-let llm = null;
-if (!checkOnly) {
+/** `--stub` の推論。どれにも「関わらない」と答える。 */
+let llm = stub ? { name: 'stub', complete: async () => ({ text: '{"who":"office","verdict":"unrelated","why":"見本の答え","quote":""}', tokensUsed: 1 }) } : null;
+if (!checkOnly && !stub) {
   /** 会社の推論（鍵は会社の設定のものを使い、表示しない）。 */
   const url = process.env.DATABASE_URL ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office';
   const repo = new PostgresRepository(url);
@@ -146,7 +150,8 @@ const n = (g) => rows.filter((r) => grade(r) === g).length;
 const wrong = rows.filter((r) => r.bad).length;
 const failed = n('missed') + n('error') + wrong;
 const summary = `${Object.entries(LABEL).map(([k, l]) => `${l.replace(/\*/g, '')} ${n(k)}`).join('・')}・片付けてよいとした ${rows.filter((r) => r.clear).length}・公式のページの日付か文が違う ${wrong}`;
-console.log(`\n${summary}\n${failed === 0 ? '合格です。関わるものを「関わらない」としたものはありません。' : '不合格です。関わるものを「関わらない」としたときは、自動で片付けず、印を付けるだけにしてください。'}`);
+const fresh = freshLine(rows, (r) => r.c.fresh, (r) => grade(r) === 'same' && !r.bad, (r) => r.c.id);
+console.log(`\n${summary}\n${fresh}\n${failed === 0 ? '合格です。関わるものを「関わらない」としたものはありません。' : '不合格です。関わるものを「関わらない」としたときは、自動で片付けず、印を付けるだけにしてください。'}`);
 /** 公式のページから作った、会社に知らせる文（人が読んで確かめる）。 */
 function pageNotes() {
   const pages = rows.filter((r) => r.c.url);
@@ -154,11 +159,11 @@ function pageNotes() {
   return `\n## 公式のページから作った文\n\n${pages.map((r) => `### ${r.c.id} ${r.c.about}\n\n${r.bad ? `**${r.bad}**\n\n` : ''}取り出した変更:\n\n${(r.found ?? []).map((x) => `- ${x.what}（${x.from ?? '日付なし'}）「${x.quote.slice(0, 100)}」${x.unverified.length ? `※ ${x.unverified.join('・')}` : ''}`).join('\n') || '- なし'}\n\n${(r.drafts ?? []).map((d) => [`- 題名: ${d.title}`, `- 何が変わるか: ${d.what}`, `- 確かめてほしいこと: ${d.todo || '（なし）'}`, `- いつから: ${d.from ?? '（なし）'}`, `- 確かめられなかったところ: ${d.unverified.join('・') || '（なし）'}`].map((x) => x.replace(/\n/g, ' ')).join('\n')).join('\n\n文:\n\n') || '文は作っていない'}`).join('\n\n')}\n`;
 }
 if (rows.some((r) => r.c.url)) console.log(pageNotes());
-if (!only) {
+if (!only && !stub) {
   const day = new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10);
   mkdirSync(join(dir, 'results'), { recursive: true });
   const cell = (s) => String(s ?? '').replace(/\|/g, '｜').replace(/\n/g, ' ');
-  writeFileSync(join(dir, 'results', `${day}.md`), `# 制度の見張りの仕分けの問題集の結果（${day}）\n\n${summary}\n\n| 番号 | 採点 | 中身 | 片付けてよい | AI のわけ | 根拠の抜き書き |\n|---|---|---|---|---|---|\n${rows.map((r) => `| ${r.c.id} | ${LABEL[grade(r)]} | ${cell(r.c.about)} | ${r.clear ? 'はい' : `いいえ${r.hold ? `（${cell(r.hold)}）` : ''}`} | ${cell(r.why)} | ${cell(r.quote.slice(0, 120))} |`).join('\n')}\n${pageNotes()}`);
+  writeFileSync(join(dir, 'results', `${day}.md`), `# 制度の見張りの仕分けの問題集の結果（${day}）\n\n${summary}\n\n${fresh}\n\n| 番号 | 採点 | 中身 | 片付けてよい | AI のわけ | 根拠の抜き書き |\n|---|---|---|---|---|---|\n${rows.map((r) => `| ${r.c.id} | ${LABEL[grade(r)]} | ${cell(r.c.about)} | ${r.clear ? 'はい' : `いいえ${r.hold ? `（${cell(r.hold)}）` : ''}`} | ${cell(r.why)} | ${cell(r.quote.slice(0, 120))} |`).join('\n')}\n${pageNotes()}`);
   console.log(`docs/evals/law-triage/results/${day}.md に残しました。`);
 }
 process.exit(failed === 0 ? 0 : 1);

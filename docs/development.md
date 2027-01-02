@@ -134,17 +134,17 @@ SMOKE_EXTERNAL=1 npm run smoke   # 外部の MCP サーバ（DeepWiki）への�
 npm run eval:contract-review     # 契約書チェックの評価（本物の推論。--yes で回す。費用がかかる。意味の点は別の AI の判定の役が GEMINI_API_KEY で判定し、--rejudge で答えを判定し直せる。仕様書 第28.15節・第55.7節）
 npm run eval:knowledge-search    # 知識の意味の検索の評価（本物の埋め込み。--yes で回す。仕様書 第11.7.6.5節）
 npm run eval:accounting-bank     # 銀行に出す資料と打ち手の頼み 20 問（本物の推論。--yes --tenant <会社> で回す。--stub なら仕組みだけ。仕様書 第58.31.18節）
-npm run eval:accounting-budget   # 予算と部門の頼み 26 問（本物の推論。--yes --tenant <会社> で回す。--stub なら仕組みだけ。仕様書 第58.31.17節）
+npm run eval:accounting-budget   # 予算と部門の頼み 37 問（本物の推論。--yes --tenant <会社> で回す。--stub なら仕組みだけ。仕様書 第58.31.17節）
 npm run eval:accounting-cash     # お金の予定の「もしも」の読み取り 25 問（本物の推論。--yes --tenant <会社> で回す。仕様書 第58.31.12節）
 npm run eval:accounting-parties  # 相手ごとの会計の頼みと、入金をたずねるメール 21 問（本物の推論。--yes --tenant <会社> で回す。--stub なら仕組みだけ。仕様書 第58.31.16節）
-npm run eval:tax-questions       # 税の質問の 40 問と、聞くべき 6 問と、断る 10 問（本物の推論。--yes --tenant <会社> で回す。--only S-01,H-04 で一部だけ。--sources は正解のもとのページを読めるかだけを見る。仕様書 第58.22.8節）
-npm run eval:law-triage          # 制度の見張りの仕分けの 26 件（法令の改正 19・公式のページ 7。本物の推論。--yes --tenant <会社> で回す。--only R-01,N-04 で一部だけ。--sources は、e-Gov から変わった条を取り出せるかだけを見る。仕様書 第59.12.10節・第59.12.13節）
-npm run eval:owner-taxes       # 個人事業の税の質問 31 問と、国民健康保険の通知書の読み取り 4 件（本物の推論。通知書は 2 回ずつ。--yes --tenant <会社> で回す。--only Q-01,N-02 で一部だけ。--stub で仕組みだけを確かめる。仕様書 第61.22.7節）
+npm run eval:tax-questions       # 税の質問の 44 問と、聞くべき 6 問と、断る 12 問（本物の推論。--yes --tenant <会社> で回す。--only S-01,H-04 で一部だけ。--sources は正解のもとのページを読めるかだけを見る。仕様書 第58.22.8節）
+npm run eval:law-triage          # 制度の見張りの仕分けの 32 件（法令の改正 25・公式のページ 7。本物の推論。--yes --tenant <会社> で回す。--only R-01,N-04 で一部だけ。--sources は、e-Gov から変わった条を取り出せるかだけを見る。仕様書 第59.12.10節・第59.12.13節）
+npm run eval:owner-taxes       # 個人事業の税の質問 43 問と、国民健康保険の通知書の読み取り 4 件（本物の推論。通知書は 2 回ずつ。--yes --tenant <会社> で回す。--only Q-01,N-02 で一部だけ。--stub で仕組みだけを確かめる。仕様書 第61.22.7節）
 npm run eval:inventory-events  # 会社の行事の読み取り 17 問と、行事に関わる品目の選び方 17 問（本物の推論で 2 回ずつ。--yes --tenant <会社> で回す。--only R-01,I-02 で一部だけ。--stub で仕組みだけを確かめる。仕様書 第29.25.4節）
 npm run eval:prior-return       # 前の年の申告書と決算書の読み取りの 9 件（本物の推論で 2 回ずつ。架空の PDF を作って読ませる。--yes --tenant <会社> で回す。--stub で仕組みだけを確かめる）
 npm run eval:accounting-rentals  # 不動産の分の見分け 30・契約書の読み取り 5・秘書の道具の選び方 12（本物の推論で 2 回ずつ。--yes --tenant <会社> で回す。--stub で仕組みだけを確かめる）
-npm run eval:income-proofs       # 確定申告の書類の読み取りの 11 件（本物の推論。架空の PDF を作って読ませる。--yes --tenant <会社> で回す。--pdf <フォルダー> で書類だけ書き出す）
-npm run eval:mail-categories     # メールのカテゴリーと案件の、人の取り違えと、直しの頼みの 18 問（本物の推論。架空のメール。--yes --tenant <会社> で回す。仕様書 第9.5.1.1.1節）
+npm run eval:income-proofs       # 確定申告の書類の読み取りの 23 件（本物の推論。架空の PDF を作って読ませる。--yes --tenant <会社> で回す。--pdf <フォルダー> で書類だけ書き出す）
+npm run eval:mail-categories     # メールのカテゴリーと案件の、人の取り違えと、直しの頼みの 36 問（本物の推論。架空のメール。--yes --tenant <会社> で回す。--stub で仕組みだけを確かめる。仕様書 第9.5.1.1.1節）
 ```
 
 通しの確認では、とくに**承認ゲートで中断し、承認後に別のワーカーが

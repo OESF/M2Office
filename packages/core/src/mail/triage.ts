@@ -9,9 +9,9 @@
 import { material } from '../llm/material.js';
 import { MAIL_LIMITS } from '@m2office/shared';
 import type { LlmProvider } from '../llm/provider.js';
-import { arrivalRule } from './arrival.js';
+import { arrivalRule, placeByArrival } from './arrival.js';
 import { labelRule } from './labels.js';
-import { CATEGORY_NONE, categoryOf, cleanCategoryNote, withoutLabelPath } from './categories.js';
+import { CATEGORY_NONE, categoryKey, categoryOf, cleanCategoryNote, withoutLabelPath } from './categories.js';
 import { jsonPart } from '../llm/json.js';
 
 /** 届いたメールの振り分け。 */
@@ -26,6 +26,8 @@ export interface InboundVerdict {
   category: string;
   /** カテゴリーの説明（だれとの・何のまとまりか）。新しい名前か、説明の無いカテゴリーのときだけ。 */
   note: string;
+  /** 届いた宛先の用途（「問い合わせ」など。宛先が無いか、分からなければ空。第9.5.1.1.3節）。 */
+  purpose: string;
 }
 
 /** 推論に渡す 1 通。 */
@@ -63,7 +65,7 @@ export function inboundRule(today: string): string {
     'date はメールが届いた日。「明日」「今週中」などの期限は、今日ではなく date を基準に読む。何か月も前に届いたメールは、いまから返事や対応を求めているものではないので、reply と action にしない。',
     `reply と action には、何を求められているかを ${MAIL_LIMITS.summaryChars} 字以内の summary で書く。`,
     '本文に期限が書かれていれば、その言い方を due に、日付が決まるなら dueDate に YYYY-MM-DD で書く。書かれていない期限は作らない（空にする）。',
-    '次の形の JSON だけを返す: {"items": [{"i": 番号, "group": "reply|action|read|promo", "summary": "", "due": "", "dueDate": "", "category": "", "note": ""}]}',
+    '次の形の JSON だけを返す: {"items": [{"i": 番号, "group": "reply|action|read|promo", "summary": "", "due": "", "dueDate": "", "category": "", "note": "", "purpose": ""}]}',
     GUARD,
   ].join('\n');
 }
@@ -97,7 +99,7 @@ const placedOf = (x: Record<string, unknown>) => ({
 
 /** 推論の答えを、1 通ずつの振り分けに直す。読めない行は「目を通すだけ」にする（推測で「返事が要る」にしない）。 */
 export function parseInbound(text: string, count: number): InboundVerdict[] {
-  const out: InboundVerdict[] = Array.from({ length: count }, () => ({ group: 'read', summary: '', due: '', dueDate: null, category: '', note: '' }));
+  const out: InboundVerdict[] = Array.from({ length: count }, () => ({ group: 'read', summary: '', due: '', dueDate: null, category: '', note: '', purpose: '' }));
   for (const x of itemsOf(text)) {
     const i = Number(x['i']);
     if (!Number.isInteger(i) || i < 0 || i >= count) continue;
@@ -110,8 +112,7 @@ export function parseInbound(text: string, count: number): InboundVerdict[] {
       summary: group === 'reply' || group === 'action' ? str(x['summary'], MAIL_LIMITS.summaryChars) : '',
       due: str(x['due'], 30),
       dueDate: /^\d{4}-\d{2}-\d{2}$/.test(dueDate) && Number.isFinite(Date.parse(dueDate)) ? dueDate : null,
-      // 宣伝・お知らせには付けない（第9.5.1.1.1節）
-      ...(group === 'promo' ? { category: '', note: '' } : placedOf(x)),
+      ...placedOf(x), purpose: categoryOf(x['purpose']),
     };
   }
   return out;
@@ -131,11 +132,23 @@ export function parseSent(text: string, count: number): { waiting: boolean; cate
 const payload = (items: TriageInput[]) => JSON.stringify(items.map((m, i) => ({ i, from: m.from, ...(m.to ? { to: m.to } : {}), ...(m.labels?.length ? { labels: m.labels } : {}), subject: m.subject, head: m.head.slice(0, 200), ...(dateOf(m.at) ? { date: dateOf(m.at) } : {}), ...(m.prev ? { prev: m.prev } : {}) })));
 
 /**
+ * 宣伝・お知らせのカテゴリー。**もうあるカテゴリーに合うときだけ付け、新しい名前は作らない**（第9.5.1.1.1節）。
+ *
+ * @remarks 続いている取引先からの休みの知らせなどを、その取引先のまとまりで見られるようにする。付けるかどうかを推論に見分けさせない
+ */
+function placeNotice(v: { category: string }, known: readonly string[]): { category: string; note: string; purpose: string } {
+  const key = categoryKey(v.category);
+  return { category: key ? known.find((n) => categoryKey(n) === key) ?? '' : '', note: '', purpose: '' };
+}
+
+/**
  * 届いたメールを振り分ける。20 通ずつ推論に渡す。
  *
+ * @param categories カテゴリーの決まり（{@link categoryRule}）
+ * @param known その決まりに並べた、いまのカテゴリーの名前（宛先の用途と、どちらを使うかを決めるため）
  * @returns 振り分けと、使ったトークンの数
  */
-export async function classifyInbound(llm: LlmProvider, today: string, items: TriageInput[], categories = ''): Promise<{ verdicts: InboundVerdict[]; tokensUsed: number }> {
+export async function classifyInbound(llm: LlmProvider, today: string, items: TriageInput[], categories = '', known: readonly string[] = []): Promise<{ verdicts: InboundVerdict[]; tokensUsed: number }> {
   const verdicts: InboundVerdict[] = [];
   let tokensUsed = 0;
   for (let i = 0; i < items.length; i += 20) {
@@ -145,7 +158,10 @@ export async function classifyInbound(llm: LlmProvider, today: string, items: Tr
       messages: [{ role: 'system', content: [inboundRule(today), categories, arrivalRule(chunk), labelRule(chunk)].filter(Boolean).join('\n\n') }, { role: 'user', content: payload(chunk) }],
     });
     tokensUsed += res.tokensUsed;
-    verdicts.push(...parseInbound(res.text, chunk.length).map((v, n) => ({ ...v, category: withoutLabelPath(v.category, chunk[n]!.labels) })));
+    verdicts.push(...parseInbound(res.text, chunk.length).map((v, n) => {
+      const named = { ...v, category: withoutLabelPath(v.category, chunk[n]!.labels) };
+      return { ...named, ...(v.group === 'promo' ? placeNotice(named, known) : placeByArrival(named, chunk[n]!, known)) };
+    }));
   }
   return { verdicts, tokensUsed };
 }

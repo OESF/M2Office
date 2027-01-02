@@ -51,6 +51,7 @@ const yen = (n: number): string => `${n.toLocaleString('ja-JP')} 円`;
 const isWatchKind = (v: unknown): v is BkWatchKind => BK_WATCH_KINDS.includes(v as BkWatchKind);
 const isOwnerKind = (v: unknown): boolean => (BK_OWNER_DEADLINES as readonly unknown[]).includes(v);
 /** 期限の鍵の形（`prior:` は前の年度の税額で、鍵として受け取らない）。 */
+// @wordlist 形を読む（第49.4節）
 const KEY = /^[a-z-]{4,24}:\d{4}(-\d{2}(:\d{1,2})?)?$/;
 
 /** 償却資産の申告に入る資産か（1 月 1 日に持っているもの）。 */

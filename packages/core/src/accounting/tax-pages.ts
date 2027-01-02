@@ -15,7 +15,9 @@ import type { Logger } from '../log/logger.js';
 export const TAX_INDEX_URL = 'https://www.nta.go.jp/taxes/shiraberu/taxanswer/code/index.htm';
 const HOST = 'https://www.nta.go.jp';
 /** 読む分類（第58.22.4節・第61.22.7節）。`shotoku`（所得税）は個人事業だけが使う。 */
+// @wordlist 形を読む（第49.4節）
 const COMPANY_PAGE = /^\/taxes\/shiraberu\/taxanswer\/(hojin|shotoku|shohi|gensen|inshi|hotei)\/([\d-]+)\.htm$/;
+// @wordlist 形を読む（第49.4節）
 const CASE_PAGE = /^\/law\/shitsugi\/(hojin|shotoku|shohi|gensen|inshi|hotei)\/(\d+\/\d+)\.htm$/;
 const ALLOWED = [COMPANY_PAGE, CASE_PAGE, /^\/law\/shitsugi\/(hojin|shotoku|shohi|gensen|inshi|hotei)\/01\.htm$/, /^\/taxes\/tetsuzuki\/shinsei\/annai\/[\w/-]+\.htm$/, /^\/about\/organization\/\w+\/bunshokaito\/[\w/-]+\.htm$/, /^\/taxes\/shiraberu\/taxanswer\/code\/index\.htm$/];
 

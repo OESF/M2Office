@@ -157,7 +157,10 @@ test('秘書の道具: 直しに要る欄はすべて必須。言葉で受け取
   assert.match((await undo({})).reason!, /取り消せる直しがありません/);
   assert.match((await edit1({ target: '売上', change: 'more', amount: 0, measure: 'percent' })).reason!, /聞き返して/);
   assert.equal((await view(s)).budget, null, '大きさの無い直しでは、下書きも作らない');
-  assert.deepEqual((await draft({})).changes, []);
+  assert.deepEqual(validateToolArgs(accountingBudgetDraft.args!, {}), ['wish がありません']);
+  assert.match((await draft({ wish: 'change' })).reason!, /聞き返して/);
+  assert.equal((await view(s)).budget, null, '変える頼みだけで、下書きを残さない');
+  assert.deepEqual((await draft({ wish: 'make' })).changes, []);
   for (const [args, re] of [
     [full, /通信費を 月 20,000 円にする/], [{ target: '売上', change: 'more', amount: 5, measure: 'percent' }, /売上を 5%増やす/], [{ target: '給与', change: 'more', amount: 250_000, measure: 'yen_monthly', from: '2027-02' }, /2027 年 2 月からの従業員の給与を 月 250,000 円増やす/],
     [{ target: '広告宣伝費', change: 'set', amount: 600_000, measure: 'yen_whole' }, /広告宣伝費を 合わせて 600,000 円にする/],

@@ -140,6 +140,8 @@ export class AccountingTax {
       const same = denied.length > 0 ? null : before;
       const record = (work: StoredTax['work'], answer: BkTaxAnswer): StoredTax => ({ id: same?.id ?? randomUUID(), question, facts, answer, entryId, askedBy: same?.askedBy ?? who.userId, askedAt: same?.askedAt ?? at, updatedAt: at, work });
       let work = before?.work;
+      let otherwise: OutsideKind | undefined;
+      let cost = false;
       if (!work) {
         const paid = entry ? entryText(entry, c.accounts) : null;
         const route = await routeTax(llm, paid ? `${question}（もとの支払い: ${paid}）` : question, this.today(), () => pages.index(sole ? SOLE_AREAS : undefined), sole);
@@ -156,9 +158,18 @@ export class AccountingTax {
           return { tax: publicOf(r) };
         }
         work = route.kind === 'tax' ? route.work : { topic: 'rule', values: {}, pages: [], rest: '' };
+        if (route.kind === 'tax') { otherwise = route.otherwise; cost = !!route.cost; }
         if (entry) work.values = { amount: entryAmount(entry), date: entry.date, taxIncluded: true, ...(work.values['thing'] || !entry.memo ? {} : { thing: entry.memo.slice(0, 60) }), ...work.values };
       }
       const { watch, ...answer } = await this.compose(c, llm, pages, { question, facts, work, entry });
+      // 国税庁のページに答えが無ければ、確かめられる窓口を返す
+      if (otherwise && answer.state !== 'answer' && !(cost && answer.state === 'ask')) {
+        // 相続や財産の質問は、家の事情が分かるので残さない
+        if (sole && otherwise === 'estate') return { tax: this.unsaved(who, question, [], this.outside(otherwise, question, true)) };
+        const r = record(work, this.outside(otherwise, question, sole));
+        await this.deps.store.saveTax(who.tenantId, r);
+        return { tax: publicOf(r) };
+      }
       const past = before ? null : await this.earlier(who.tenantId, question, facts, answer);
       if (past) answer.notes.push(past);
       const r = record(work, answer);
@@ -221,7 +232,9 @@ export class AccountingTax {
       const route = await routeTax(llm, question, this.today(), async () => [], true);
       if (route.kind === 'outside') return { tax: this.unsaved(who, question, [], this.outside(route.why, question, true)) };
       if (route.kind === 'refuse') return { tax: this.unsaved(who, question, [], { ...empty('rule'), state: 'refused', conclusion: '事実と違う申告は、手伝えません。' }) };
-      return await this.personal(who, c, { question }, llm);
+      const r = await this.personal(who, c, { question }, llm);
+      // 国税庁のページに答えが無ければ、確かめられる窓口を返す
+      return route.kind === 'tax' && route.otherwise && 'tax' in r && r.tax.answer.state !== 'answer' ? { tax: this.unsaved(who, question, [], this.outside(route.otherwise, question, true)) } : r;
     } catch (err) {
       this.deps.log.warn('所得税の質問に答えられませんでした', { tenantId: who.tenantId, err });
       return { error: '答えられませんでした。AI の接続を確かめて、もう一度試してください' };

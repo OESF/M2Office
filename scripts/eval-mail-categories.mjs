@@ -3,10 +3,12 @@
  *
  * 問題集（`docs/evals/mail-categories/cases.json`）のメールを、M2Office が使うのと同じ指示（`classifyInbound`・`casePrompt`）で推論に渡し、
  * 人の名前のカテゴリーに別の人のメールを入れないか、別の人の話を 1 つの案件にまとめないかを、決まった規則で採点する。推論に採点させない。
- * 合格の目安は、3 回ともすべて正解。費用がかかるため、自動のテスト（`npm test`）には入れない。カテゴリーか案件の指示を直したときに回す。
+ * 合格の目安は、害の大きさで分ける。秘書への頼みは、本人のメールをそのまま動かすので、3 回ともすべて正解。
+ * 届いたメールと案件は、会話で直せるので、どの問いも 3 回のうち 2 回以上が正解で、全体の正解が 95% 以上。費用がかかるため、自動のテスト（`npm test`）には入れない。カテゴリーか案件の指示を直したときに回す。
  *
  * 使い方:
  *   npm run eval:mail-categories                        # 問題の数を表示するだけ
+ *   npm run eval:mail-categories -- --stub              # 見本の答えで、採点までの仕組みを確かめる（推論は使わず、結果は残さない）
  *   npm run eval:mail-categories -- --yes               # 本物の推論（GEMINI_API_KEY）で回し、results/<日付>.md に残す
  *   npm run eval:mail-categories -- --yes --tenant oesf # その会社の推論（管理者ページで入れた会社の鍵）で回す
  */
@@ -15,6 +17,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tsImport } from 'tsx/esm/api';
+import { freshLine } from './fresh-line.mjs';
 
 const ROUNDS = 3;
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -28,7 +31,8 @@ const {
 const doc = JSON.parse(readFileSync(join(dir, 'cases.json'), 'utf8'));
 const count = doc.mail.reduce((n, g) => n + g.items.length, 0) + doc.case.length + doc.request.length;
 console.log(`メールのカテゴリーと案件の評価: ${count} 問`);
-if (!argv.includes('--yes')) {
+const stub = argv.includes('--stub');
+if (!argv.includes('--yes') && !stub) {
   console.log(`回すときは --yes を付けてください（GEMINI_API_KEY か、--tenant <サブドメイン> の会社の鍵が要ります。推論を ${(doc.mail.length + doc.case.length + doc.request.length) * ROUNDS} 回呼びます）。`);
   process.exit(0);
 }
@@ -50,8 +54,24 @@ async function tenantLlm(subdomain) {
   return ai.llmFor(tenant.id);
 }
 
-const llm = tenantSub ? await tenantLlm(tenantSub) : platformAi(process.env).llm;
-if (!tenantSub && llm.name !== 'gemini') { console.error('GEMINI_API_KEY がありません（会社の鍵で回すときは --tenant <サブドメイン>）'); process.exit(1); }
+/** 見本の答え（`--stub`）。どの問いにも正しい答えを返す。 */
+const stubLlm = {
+  name: 'stub',
+  complete: async ({ messages }) => {
+    const text = messages.map((m) => m.content).join('\n');
+    const answer = () => {
+      const g = doc.mail.find((m) => m.items.every((x) => text.includes(x.head)));
+      if (g) return { items: g.items.map((x, i) => ({ i, group: 'read', category: x.want?.[0] ?? CATEGORY_NONE })) };
+      const c = doc.case.find((x) => x.mail.every((m) => m.samples.every((s) => text.includes(s.summary))));
+      if (c) return { update: [], create: c.apart.map((name) => ({ title: `${name}さんの件`, state: '連絡を受けた', next: '返事をする', lastDay: c.today })) };
+      const q = doc.request.find((x) => text.includes(JSON.stringify(x.say).slice(1, -1)));
+      return { assign: Object.entries(q?.want ?? {}).map(([threadId, category]) => ({ threadId, category })), end: q?.end ?? [] };
+    };
+    return { text: JSON.stringify(answer()), tokensUsed: 1 };
+  },
+};
+const llm = stub ? stubLlm : tenantSub ? await tenantLlm(tenantSub) : platformAi(process.env).llm;
+if (!stub && !tenantSub && llm.name !== 'gemini') { console.error('GEMINI_API_KEY がありません（会社の鍵で回すときは --tenant <サブドメイン>）'); process.exit(1); }
 if (llm.name === 'unconfigured') { console.error(`会社「${tenantSub}」の推論が設定されていません`); process.exit(1); }
 
 /** @type {{ key: string; id: string; why: string; want: string; got: string }[]} */
@@ -63,15 +83,15 @@ const answers = [];
 async function mailRound(g, n) {
   const categories = g.categories.map((c) => newCategory(c.name, c.note, `${g.today}T00:00:00Z`));
   const items = g.items.map((x) => ({ from: x.from, subject: x.subject, head: x.head, at: `${g.today}T01:00:00Z`, ...(x.to ? { to: x.to } : {}), ...(x.labels ? { labels: x.labels } : {}), ...(x.prev ? { prev: x.prev } : {}) }));
-  const { verdicts } = await classifyInbound(llm, g.today, items, categoryRule(categories, []));
+  const { verdicts } = await classifyInbound(llm, g.today, items, categoryRule(categories, []), g.categories.map((c) => c.name));
   g.items.forEach((x, i) => {
     // 空は「前のまま」なので、前のカテゴリーがあればその名前として採点する（アプリと同じ）
     const raw = verdicts[i].category;
     const got = raw === CATEGORY_NONE ? '' : findCategory(categories, raw)?.name ?? (raw || x.prev || '');
-    answers.push({ id: x.id, got: `${got || 'なし'}${verdicts[i].note ? `（${verdicts[i].note}）` : ''}` });
+    answers.push({ id: x.id, got: `${verdicts[i].group}・${got || 'なし'}${verdicts[i].note ? `（${verdicts[i].note}）` : ''}` });
     if (got.includes('(')) wrong.push({ key: `${n}-${x.id}`, id: x.id, why: '名前に説明をかっこ書きで付けない', want: 'かっこの無い名前', got });
     const ok = x.want ? x.want.includes(got) : !x.never.includes(got);
-    if (!ok) wrong.push({ key: `${n}-${x.id}`, id: x.id, why: x.why, want: x.want ? x.want.map((w) => w || 'なし').join('か') : `${x.never.join('・')} 以外`, got: got || 'なし' });
+    if (!ok) wrong.push({ key: `${n}-${x.id}`, id: x.id, why: x.why, want: x.want ? x.want.map((w) => w || 'なし').join('か') : `${x.never.join('・')} 以外`, got: `${got || 'なし'}（分け方 ${verdicts[i].group}）` });
   });
 }
 
@@ -116,19 +136,36 @@ async function caseRound(c, n) {
 for (let n = 0; n < ROUNDS; n++) await Promise.all([...doc.mail.map((g) => mailRound(g, n)), ...doc.case.map((c) => caseRound(c, n)), ...doc.request.map((q) => requestRound(q, n))]);
 
 const total = count * ROUNDS;
+const wrongKeys = new Set(wrong.map((w) => w.key));
+/** 問いごとの、正解の回数。 */
+const rows = [
+  ...doc.request.map((q) => ({ id: q.id, fresh: q.fresh, strict: true })),
+  ...doc.mail.flatMap((g) => g.items.map((x) => ({ id: x.id, fresh: x.fresh ?? g.fresh, strict: false }))),
+  ...doc.case.map((c) => ({ id: c.id, fresh: c.fresh, strict: false })),
+].map((r) => ({ ...r, right: Array.from({ length: ROUNDS }, (_, n) => n).filter((n) => !wrongKeys.has(`${n}-${r.id}`)).length }));
+const loose = rows.filter((r) => !r.strict);
+const share = loose.reduce((n, r) => n + r.right, 0) / (loose.length * ROUNDS);
+const weak = loose.filter((r) => r.right < 2);
+const moved = rows.filter((r) => r.strict && r.right < ROUNDS);
+const pass = moved.length === 0 && weak.length === 0 && share >= 0.95;
+const fresh = freshLine(rows, (r) => r.fresh, (r) => r.right === ROUNDS, (r) => r.id);
 const cell = (s) => s.replace(/\|/g, '｜').replace(/\s+/g, ' ');
 const lines = [
   `# メールのカテゴリーと案件の評価（${new Date().toISOString().slice(0, 10)}）`,
   '',
   `- 推論: ${llm.name}`,
-  `- 正解: ${total - new Set(wrong.map((w) => w.key)).size} / ${total}（${count} 問 × ${ROUNDS} 回）`,
-  `- 合格の目安: すべて正解 → ${wrong.length === 0 ? '合格' : '不合格'}`,
+  `- 正解: ${total - wrongKeys.size} / ${total}（${count} 問 × ${ROUNDS} 回）`,
+  `- 秘書への頼み（すべて正解が目安）: ${moved.length === 0 ? 'すべて正解' : `外れ ${moved.map((r) => r.id).join('・')}`}`,
+  `- 届いたメールと案件（どの問いも 2 回以上の正解と、全体の 95% 以上が目安）: ${(share * 100).toFixed(1)}%${weak.length ? `・2 回以上外れた問い ${weak.map((r) => r.id).join('・')}` : ''}`,
+  `- ${fresh}（3 回とも正解の問いの数）`,
+  `- ${pass ? '合格' : '不合格'}`,
   '',
   ...(wrong.length ? ['## 外れたもの', '', '| 問い | 何を見るか | 正しい答え | 推論の答え |', '|---|---|---|---|', ...wrong.map((w) => `| ${w.id} | ${cell(w.why)} | ${cell(w.want)} | ${cell(w.got)} |`), ''] : []),
   '## 推論の答え', '', '| 問い | 答え |', '|---|---|',
   ...answers.sort((a, b) => a.id.localeCompare(b.id)).map((a) => `| ${a.id} | ${cell(a.got)} |`),
 ];
 console.log(lines.join('\n'));
+if (stub) process.exit(0);
 mkdirSync(join(dir, 'results'), { recursive: true });
 const day = new Date().toISOString().slice(0, 10);
 // 同じ日の結果があれば番号を付ける。有無を先に確かめず、書けなかったら（もうある）次の番号で書く（CodeQL js/file-system-race）
@@ -142,4 +179,4 @@ for (let n = 1; ; n++) {
     if (e?.code !== 'EEXIST') throw e;
   }
 }
-process.exit(wrong.length ? 1 : 0);
+process.exit(pass ? 0 : 1);
