@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import { DEFAULT_TENANT_SETTINGS, DEFAULT_USER_SETTINGS, type UserSettings } from '@m2office/shared';
 import {
   MailService, MailWatch, MemoryMailStore, MockWorkspaceConnector, StubLlmProvider, businessDaysSince, mailCommand, mailReplySend, outgoingDigest,
-  classifyInbound, classifySent, mineInThread, parseInbound, waitDaysFor, categoryLessonsOf, categoryRule, findCategory, newCategory, parseCategoryActions, visibleCategories, type MailHead, type Repository, type ToolContext,
+  classifyInbound, classifySent, mineInThread, parseInbound, waitDaysFor, categoryLessonsOf, categoryRule, findCategory, newCategory, parseCategoryActions, assignedThreads, visibleCategories, type MailHead, type Repository, type ToolContext,
 } from '../src/index.js';
 
 const T = 't-mail';
@@ -463,8 +463,52 @@ test('カテゴリー: 並べるのは最近 30 日に動きがあり、2 通以
   const shown = visibleCategories([c('A', 2, 1), c('B', 1, 1), c('C', 3, 40), c('D', 2, 3, 1), c('E', 2, 1, 5)], now).map((x) => x.name);
   assert.deepEqual(shown, ['A', 'E'], '終わった後にメールが来たら、また並べる');
   const acts = parseCategoryActions('{"assign": [{"threadId": "t1", "category": "新店舗"}, {"threadId": "zzz", "category": "x"}], "end": ["採用"]}', new Set(['t1']));
-  assert.deepEqual(acts.assign, [{ threadId: 't1', category: '新店舗' }]);
+  assert.deepEqual(acts.assign, [{ threadId: 't1', scope: 'this', category: '新店舗' }], '範囲が無ければ、その 1 通だけ');
   assert.deepEqual(acts.end, ['採用']);
+});
+
+test('カテゴリー: 相手で言われた付け替えは、推論が 1 通しか選ばなくても、その相手のメールをすべて動かす。1 通だけの直しは、ほかを動かさない', async () => {
+  const t = (threadId: string, from: string) => ({ threadId, from });
+  const list = [t('t1', '本田 翔 <Honda@family.example>'), t('t2', 'honda@family.example'), t('t3', '本田 翔 <honda@other.example>'), t('t4', ''), t('t5', '')];
+  const moved = (assign: Parameters<typeof assignedThreads>[0]) => Object.fromEntries(assignedThreads(assign, list).map((a) => [a.thread.threadId, a.category]));
+  assert.deepEqual(moved([{ threadId: 't1', scope: 'from', category: 'A' }]), { t1: 'A', t2: 'A' }, '同じ名前でも、アドレスが違えば別の人');
+  assert.deepEqual(moved([{ threadId: 't1', scope: 'this', category: 'A' }]), { t1: 'A' });
+  assert.deepEqual(moved([{ threadId: 't2', scope: 'this', category: 'B' }, { threadId: 't1', scope: 'from', category: '' }]), { t1: '', t2: 'B' }, '1 通だけの直しを先にする');
+  assert.deepEqual(moved([{ threadId: 't4', scope: 'from', category: 'A' }, { threadId: 'zzz', scope: 'from', category: 'A' }]), { t4: 'A' }, '相手が読めなければ、その 1 通だけ');
+
+  // 見せる 60 件より後ろにあるメールも動かす
+  const { store, repo, connector, watch } = setup();
+  const now = new Date();
+  await watch.runFor(o, now, true);
+  const base = (await store.openThreads(o)).find((x) => x.group !== 'promo')!;
+  for (let i = 0; i < 70; i++) {
+    const lastAt = new Date(now.getTime() - (i + 1) * 86_400_000).toISOString();
+    await store.saveThread(o, { ...base, threadId: `h${i}`, from: i % 23 === 0 ? '本田 翔 <honda@family.example>' : `別の人 <p${i}@other.example>`, subject: `件 ${i}`, lastAt, categoryId: null });
+  }
+  const llm = { name: 'fake', complete: async () => ({ text: '{"assign": [{"threadId": "h0", "scope": "from", "category": "ホームページ"}], "reply": "移しました。"}', tokensUsed: 1 }) } as unknown as StubLlmProvider;
+  const service = new MailService({ store, repo, mail: connector.mail, watch, llmFor: async () => llm });
+  await service.categoryRequest(o, '本田さんからのメールはホームページの件', now);
+  const cat = (await store.categories(o)).find((c) => c.name === 'ホームページ')!;
+  assert.deepEqual((await store.openThreads(o)).filter((x) => x.categoryId === cat.id).map((x) => x.threadId).sort(), ['h0', 'h23', 'h46', 'h69']);
+  assert.ok(cat.seen >= 4, '動かした数だけ増える');
+});
+
+test('カテゴリー: 差出人のアドレスを「届いた宛先」と読み違えた答えでは、何も変えず、覚えず、まだ直していないと答える', async () => {
+  const now = new Date();
+  // 社外の人と、会社のドメインの同僚
+  for (const address of ['honda@family.example', 'honda@example.jp']) {
+    const { store, repo, connector, watch } = setup();
+    await watch.runFor(o, now, true);
+    const base = (await store.openThreads(o)).find((x) => x.group !== 'promo')!;
+    await store.saveThread(o, { ...base, threadId: 'h1', from: `本田 翔 <${address}>`, arrivedTo: address });
+    const llm = { name: 'fake', complete: async () => ({ text: JSON.stringify({ assign: [], arrivals: [{ address, category: '問い合わせ', target: null }], reply: '問い合わせにしました。' }), tokensUsed: 1 }) } as unknown as StubLlmProvider;
+    const service = new MailService({ store, repo, mail: connector.mail, watch, llmFor: async () => llm });
+    const state = async () => JSON.stringify([await store.openThreads(o), await store.categories(o), await store.lessons(o)]);
+    const before = await state();
+    const r = await service.categoryRequest(o, '本田 翔 から届くのは、問い合わせの扱いにして', now);
+    assert.match(r.text, /^まだ直していません/);
+    assert.equal(await state(), before);
+  }
 });
 
 test('カテゴリー: 何も直せなかったときは、推論が「直しました」と書いても、まだ直していないと答える', async () => {

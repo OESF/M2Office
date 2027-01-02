@@ -144,7 +144,7 @@ npm run eval:inventory-events  # 会社の行事の読み取り 17 問と、行�
 npm run eval:prior-return       # 前の年の申告書と決算書の読み取りの 9 件（本物の推論で 2 回ずつ。架空の PDF を作って読ませる。--yes --tenant <会社> で回す。--stub で仕組みだけを確かめる）
 npm run eval:accounting-rentals  # 不動産の分の見分け 30・契約書の読み取り 5・秘書の道具の選び方 12（本物の推論で 2 回ずつ。--yes --tenant <会社> で回す。--stub で仕組みだけを確かめる）
 npm run eval:income-proofs       # 確定申告の書類の読み取りの 23 件（本物の推論。架空の PDF を作って読ませる。--yes --tenant <会社> で回す。--pdf <フォルダー> で書類だけ書き出す）
-npm run eval:mail-categories     # メールのカテゴリーと案件の、人の取り違えと、直しの頼みの 36 問（本物の推論。架空のメール。--yes --tenant <会社> で回す。--stub で仕組みだけを確かめる。仕様書 第9.5.1.1.1節）
+npm run eval:mail-categories     # メールのカテゴリーと案件の、人の取り違えと、直しの頼みの 38 問（本物の推論。架空のメール。--yes --tenant <会社> で回す。--stub で仕組みだけを確かめる。仕様書 第9.5.1.1.1節）
 ```
 
 通しの確認では、とくに**承認ゲートで中断し、承認後に別のワーカーが

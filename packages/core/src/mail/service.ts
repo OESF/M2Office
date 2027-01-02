@@ -16,7 +16,7 @@ import { aiAvailable } from '../llm/unconfigured.js';
 import { sanitizeMailHtml } from '../connectors/google/mime.js';
 import type { MailCategoryRow, MailOwner, MailStore, MailThreadRow } from './store.js';
 import {
-  categoryKey, cleanCategoryName, findCategory, interpretCategoryRequest, newCategory, visibleCategories,
+  assignedThreads, categoryKey, cleanCategoryName, findCategory, interpretCategoryRequest, newCategory, visibleCategories,
 } from './categories.js';
 import { resolveArrival } from './arrival.js';
 import { MAIL_LEARNING, describeLesson, domainOfAddress, isActive, learningProgressOf, lessonAddress, subjectTag, type LearningProgress } from './learning.js';
@@ -359,19 +359,21 @@ export class MailService {
       await store.saveCategory(o, { ...c, endedAt: at > c.lastAt ? at : c.lastAt });
       done += 1;
     }
-    for (const a of actions.assign) {
-      const t = threads.find((x) => x.threadId === a.threadId);
-      if (!t) continue;
+    // 相手で言われたら、見せた 60 件より後ろにあるその相手のメールも動かす
+    const pool = [...threads, ...open.filter((t) => t.group !== 'promo' && !threads.some((x) => x.threadId === t.threadId))];
+    for (const [i, a] of assignedThreads(actions.assign, pool).entries()) {
+      const t = a.thread;
       let categoryId: string | null = null;
       if (a.category) {
         const c = await ensure(a.category);
         // 本人が付けたものは、そのまま並べる（2 通に満たなくても）。「終わった」ものも並べ直す
-        await store.saveCategory(o, { ...c, seen: Math.max(c.seen + (c.id === t.categoryId ? 0 : 1), 2), lastAt: t.lastAt > c.lastAt ? t.lastAt : c.lastAt, endedAt: null });
+        Object.assign(c, { seen: Math.max(c.seen + (c.id === t.categoryId ? 0 : 1), 2), lastAt: t.lastAt > c.lastAt ? t.lastAt : c.lastAt, endedAt: null });
+        await store.saveCategory(o, c);
         categoryId = c.id;
       }
       await store.saveThread(o, { ...t, categoryId });
-      // 直しを覚えて、次の振り分けに例として渡す（学び。第9.5.1.1.2節）
-      await this.learner.teach(o, 'category', 'from', addressOf(t.from), a.category, now, t.subject);
+      // 直しを覚えて、次の振り分けに例として渡す（学び。第9.5.1.1.2節）。1 つの相手の例だけで埋まらないように、1 回の頼みで 10 件まで
+      if (i < 10) await this.learner.teach(o, 'category', 'from', addressOf(t.from), a.category, now, t.subject);
       done += 1;
     }
     for (const r of actions.rename) await this.learner.renameCategory(o, r.from, cleanCategoryName(r.to));

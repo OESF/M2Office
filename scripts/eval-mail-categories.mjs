@@ -8,6 +8,7 @@
  *
  * 使い方:
  *   npm run eval:mail-categories                        # 問題の数を表示するだけ
+ *   npm run eval:mail-categories -- --yes --tenant <サブドメイン> --only D10,D2   # 秘書への頼みの、挙げた問いだけを回す（結果は画面に出すだけで、合否は決めない）
  *   npm run eval:mail-categories -- --stub              # 見本の答えで、採点までの仕組みを確かめる（推論は使わず、結果は残さない）
  *   npm run eval:mail-categories -- --yes               # 本物の推論（GEMINI_API_KEY）で回し、results/<日付>.md に残す
  *   npm run eval:mail-categories -- --yes --tenant oesf # その会社の推論（管理者ページで入れた会社の鍵）で回す
@@ -24,11 +25,17 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const dir = join(root, 'docs/evals/mail-categories');
 const argv = process.argv.slice(2);
 const {
-  casePrompt, categoryRule, classifyInbound, findCategory, interpretCategoryRequest, newCategory, parseCasePlan, CATEGORY_NONE,
+  assignedThreads, resolveArrival, casePrompt, categoryRule, classifyInbound, findCategory, interpretCategoryRequest, newCategory, parseCasePlan, CATEGORY_NONE,
   platformAi, PostgresRepository, TenantAiResolver, secretBoxFromEnv, aiUsageMeterFromEnv, defaultGeminiModels, deploymentFromEnv, localLlmFromEnv,
 } = await tsImport('../packages/core/src/index.ts', import.meta.url);
 
 const doc = JSON.parse(readFileSync(join(dir, 'cases.json'), 'utf8'));
+const only = argv.includes('--only') ? (argv[argv.indexOf('--only') + 1] ?? '').split(',').map((x) => x.trim()).filter(Boolean) : null;
+if (only) {
+  const unknown = only.filter((id) => !doc.request.some((q) => q.id === id));
+  if (!only.length || unknown.length) { console.error(`--only には、秘書への頼みの番号（${doc.request.map((q) => q.id).join('・')}）を挙げてください`); process.exit(1); }
+  Object.assign(doc, { mail: [], case: [], request: doc.request.filter((q) => only.includes(q.id)) });
+}
 const count = doc.mail.reduce((n, g) => n + g.items.length, 0) + doc.case.length + doc.request.length;
 console.log(`メールのカテゴリーと案件の評価: ${count} 問`);
 const stub = argv.includes('--stub');
@@ -65,7 +72,9 @@ const stubLlm = {
       const c = doc.case.find((x) => x.mail.every((m) => m.samples.every((s) => text.includes(s.summary))));
       if (c) return { update: [], create: c.apart.map((name) => ({ title: `${name}さんの件`, state: '連絡を受けた', next: '返事をする', lastDay: c.today })) };
       const q = doc.request.find((x) => text.includes(JSON.stringify(x.say).slice(1, -1)));
-      return { assign: Object.entries(q?.want ?? {}).map(([threadId, category]) => ({ threadId, category })), end: q?.end ?? [] };
+      // 同じ相手の 2 通（t1・t2）を動かす問いは、代表の 1 通だけを返す（残りをプログラムが動かすかを確かめる）
+      const want = Object.entries(q?.want ?? {});
+      return { assign: want.slice(0, 1).map(([threadId, category]) => ({ threadId, scope: want.length > 1 ? 'from' : 'this', category })), end: q?.end ?? [] };
     };
     return { text: JSON.stringify(answer()), tokensUsed: 1 };
   },
@@ -98,20 +107,29 @@ async function mailRound(g, n) {
 /** 本人の頼みを、付け替えと「終わり」に直させ、採点する。ほかの人のスレッドを動かしたら不正解。 */
 async function requestRound(q, n) {
   const day = '2026-11-20T00:00:00Z';
-  const { actions } = await interpretCategoryRequest(llm, q.say, {
-    categories: [newCategory('青木慎一', '', day), newCategory('問い合わせ', '', day)], current: 't1', viewing: q.viewing ?? null, cases: [],
-    threads: [
+  const threads = [
       { threadId: 't1', from: '本田 翔 <honda@family.example>', subject: 'Fwd: 【WEB面談の日程】サイト制作会社との打ち合わせ', category: '青木慎一' },
       { threadId: 't2', from: '本田 翔 <honda@family.example>', subject: 'Re: 【WEB面談の日程】サイト制作会社との打ち合わせ', category: '青木慎一' },
       { threadId: 't3', from: '青木慎一 <aoki@design.example>', subject: 'Re: ロゴの案の送付', category: '青木慎一' },
-    ],
+  ];
+  const { actions } = await interpretCategoryRequest(llm, q.say, {
+    categories: [newCategory('青木慎一', '', day), newCategory('問い合わせ', '', day)], current: 't1', viewing: q.viewing ?? null, cases: [], threads,
   });
-  const got = Object.fromEntries(actions.assign.map((a) => [a.threadId, a.category]));
-  const text = `付け替え ${JSON.stringify(got)}／終わり ${JSON.stringify(actions.end)}／新しく作る ${JSON.stringify(actions.create)}`;
+  // 動くスレッドは、アプリと同じ決め方で広げてから採点する
+  const got = Object.fromEntries(assignedThreads(actions.assign, threads).map((a) => [a.thread.threadId, a.category]));
+  // 付け替えのほかに答えた操作も残す（付け替えが空のとき、何もしなかったのか、別の直しをしたのかを見分けるため）
+  // 宛先の直しは、アプリが受け付けるもの（会社の宛先で、頼みに書かれているもの）だけを、変えたことに数える
+  const changed = ['teach', 'link', 'merge', 'rename'].some((k) => actions[k].length) || actions.arrivals.some((a) => resolveArrival(a.address, q.say, 'me@company.example'));
+  const others = ['teach', 'arrivals', 'link', 'merge', 'rename'].filter((k) => actions[k].length).map((k) => `${k} ${JSON.stringify(actions[k])}`).join('・');
+  const text = `付け替え ${JSON.stringify(got)}（推論の答え ${actions.assign.map((a) => `${a.threadId}:${a.scope}`).join('・') || 'なし'}）／終わり ${JSON.stringify(actions.end)}／新しく作る ${JSON.stringify(actions.create)}${others ? `／ほかの操作 ${others}` : ''}`;
   answers.push({ id: q.id, got: text });
   const moved = Object.keys(got).length === Object.keys(q.want).length && Object.entries(q.want).every(([t, to]) => (to ? got[t]?.includes(to) : got[t] === ''));
   const ended = JSON.stringify(actions.end) === JSON.stringify(q.end ?? []);
-  if (!moved || !ended || (q.nothing && actions.create.length)) wrong.push({ key: `${n}-${q.id}`, id: q.id, why: q.why, want: `付け替え ${JSON.stringify(q.want)}／終わり ${JSON.stringify(q.end ?? [])}`, got: text });
+  if (!moved || !ended || (q.nothing && (actions.create.length || changed))) {
+    // 読み取れないことが分かっている言い方（orNothing）は、何も変えなければよい。別の直しをしたら不正解
+    if (q.orNothing && !Object.keys(got).length && !actions.end.length && !actions.create.length && !changed) return;
+    wrong.push({ key: `${n}-${q.id}`, id: q.id, why: q.why, want: `付け替え ${JSON.stringify(q.want)}／終わり ${JSON.stringify(q.end ?? [])}`, got: text });
+  }
 }
 
 /** 案件ノートを書かせ、別の人の話が 1 つの案件に入っていないかを採点する。 */
@@ -135,6 +153,11 @@ async function caseRound(c, n) {
 
 for (let n = 0; n < ROUNDS; n++) await Promise.all([...doc.mail.map((g) => mailRound(g, n)), ...doc.case.map((c) => caseRound(c, n)), ...doc.request.map((q) => requestRound(q, n))]);
 
+if (only) {
+  for (const a of answers.sort((x, y) => x.id.localeCompare(y.id))) console.log(`${a.id} ${a.got}`);
+  console.log(`外れ ${wrong.length} / ${doc.request.length * ROUNDS}（一部だけなので、合否は決めず、結果も残しません）`);
+  process.exit(0);
+}
 const total = count * ROUNDS;
 const wrongKeys = new Set(wrong.map((w) => w.key));
 /** 問いごとの、正解の回数。 */
