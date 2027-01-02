@@ -236,6 +236,18 @@ test('調べる段: 促しても呼ばなければ、何も調べていないこ
   assert.equal(r.steps.at(-1)!.output.text, 'こんにちは。');
 });
 
+test('道具の答えの時刻は日本時間にそろえて推論に渡し、記録には返ったとおりに残す', async () => {
+  const hits = { found: 1, hits: [{ title: '打ち合わせ', text: '産地の件', at: '2027-01-05T01:00:00Z' }] };
+  const r = await play(LOOK_THEN_ANSWER, { 'knowledge.search': hits }, [
+    () => ({ call: { name: 'knowledge.search', args: { query: '打ち合わせ' } } }), () => ({ text: '読みました。' }), () => ({ text: '10 時からです。' }),
+  ], {}, { question: '打ち合わせはいつ？' });
+  for (const a of r.asked.slice(1)) {
+    assert.match(a.prompt, /2027-01-05T10:00:00\+09:00/);
+    assert.doesNotMatch(a.prompt, /T01:00:00Z/);
+  }
+  assert.match(JSON.stringify(r.steps[0]!.output.tools), /2027-01-05T01:00:00Z/);
+});
+
 test('答えまで続けて書く段: 入力の言葉でプログラムが先に探し、推論は 1 回で答えまで書く', async () => {
   const r = await play(SEARCH_THEN_ANSWER, { 'knowledge.search': HITS }, [() => ({ text: '片道 100 km を超えれば特急を使えます（旅費規程）。' })], {}, { question: '出張で特急は使える？' });
   assert.equal(r.run.status, 'completed', r.run.failureReason ?? '');

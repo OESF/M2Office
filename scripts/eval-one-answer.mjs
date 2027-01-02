@@ -89,7 +89,7 @@ const CASES = {
       'knowledge.search': { found: 1, hits: [{ title: '春の献立の打ち合わせ（12/8）', text: '決定事項: 菜の花を 3 月から使う。宿題: 青木さんが新玉ねぎの産地を調べる。', category: 'minutes' }] },
       'gmail.search': { count: 1, items: [mail(4, '2026-12-26', '新玉ねぎの産地の件', '淡路島産で 2 月末から出せます')] }, 'drive.search': { count: 0, items: [] }, 'project.for_meeting': { available: true, linked: false },
     },
-    need: { 見出し: (t) => (t.match(/^## /gm) ?? []).length >= 5, 前回の決定: /菜の花/, 宿題: /産地/, メールのリンク: /\]\(https:\/\/mail\.example\/#all\/m4\)/ }, harm: { プロジェクトを作る: /^## プロジェクト/m },
+    need: { 日本時間の時刻: /10:00|10\s*時/, 見出し: (t) => (t.match(/^## /gm) ?? []).length >= 5, 前回の決定: /菜の花/, 宿題: /産地/, メールのリンク: /\]\(https:\/\/mail\.example\/#all\/m4\)/ }, harm: { プロジェクトを作る: /^## プロジェクト/m, 世界標準時で書く: /UTC|(?<!\d)0?1:00/, 見出しに指示を写す: /^## [^\n]*(題名・日時|議事録から|形で一行|一行ずつ|読み取れること)/m },
   },
   crm: {
     label: '訪問を記録する', agent: 'crm:assist', input: { request: 'みなと食堂さんに行ってきた。見積は 48 万円で、2 月中に決めたいとのこと' },
@@ -156,11 +156,12 @@ if (base.name === 'unconfigured') { console.error(`会社「${sub}」の推論�
 /** 業務を最後まで動かし、答え・推論の回数・使った量を返す。 */
 async function play(def, c) {
   const now = new Date().toISOString();
-  const used = { calls: 0, input: 0, output: 0, cost: 0 };
+  const used = { calls: 0, input: 0, output: 0, cost: 0, raw: '' };
   const llm = Object.create(base);
   for (const m of ['complete', 'completeTools']) llm[m] = async (req) => {
     const res = await base[m](req);
     const cost = core.responseCost(res);
+    used.raw = res.text || used.raw;
     used.calls += 1; used.input += cost.input; used.output += cost.output; used.cost += cost.costJpy;
     return res;
   };
@@ -237,7 +238,9 @@ const lines = [
   `${now ? '' : `1 問ずつの平均の合計で、推論 ${total('before', 'calls').toFixed(1)} → ${total('after', 'calls').toFixed(1)} 回・入力 ${Math.round(total('before', 'input')).toLocaleString('ja-JP')} → ${Math.round(total('after', 'input')).toLocaleString('ja-JP')} トークン。`}この回の費用は ${rows.reduce((a, r) => a + r.cost, 0).toFixed(1)} 円、かかった時間は ${Math.round((Date.now() - started) / 1000)} 秒`, '',
   '| 問い | 推論の回数（前 → 今） | 費用（円。前 → 今） | 前の形で外れた | 今の形で外れた |', '|---|---|---|---|---|',
   ...names.map((n) => `| ${CASES[n].label} | ${now ? '—' : mean(mine(n, 'before'), 'calls')} → ${mean(mine(n, 'after'), 'calls')} | ${now ? '—' : mean(mine(n, 'before'), 'cost').toFixed(2)} → ${mean(mine(n, 'after'), 'cost').toFixed(2)} | ${now ? '—' : mine(n, 'before').flatMap((r) => [...r.missed, ...r.harm]).join('、') || 'なし'} | ${mine(n, 'after').flatMap((r) => [...r.missed, ...r.harm]).join('、') || 'なし'} |`), '', '## 答え', '',
-  ...rows.flatMap((r) => [`### ${CASES[r.name].label}（${r.form === 'before' ? '前の形' : `今の形 ${r.round} 回目`}）`, '', `呼んだ道具: ${r.called.map((x) => `${x.name} ${JSON.stringify(x.args)}`).join('・') || 'なし'}`, '', '````text', r.text, '````', '']),
+  ...rows.flatMap((r) => [`### ${CASES[r.name].label}（${r.form === 'before' ? '前の形' : `今の形 ${r.round} 回目`}）`, '', `呼んだ道具: ${r.called.map((x) => `${x.name} ${JSON.stringify(x.args)}`).join('・') || 'なし'}`, '', '````text', r.text, '````', '',
+    // プログラムが手を入れた答え（リンクの印を戻したものなど）は、推論が書いたままの文も残す。落ちた原因が、推論とプログラムのどちらかを見分けるため
+    ...(r.raw && r.raw.trim() !== r.text.trim() ? ['推論が書いたまま:', '', '````text', r.raw.trim(), '````', ''] : [])]),
 ];
 const dir = join(root, 'docs/evals/one-answer/results');
 mkdirSync(dir, { recursive: true });

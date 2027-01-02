@@ -48,12 +48,16 @@ test('行き先は、値の全体が URL か画面の場所のものだけを集
   assert.deepEqual([...links].sort(), [ITEM, NEWS].sort());
 });
 
-test('長い行き先は短い印で渡し、書き上がった文で 1 字も変えずに戻す', () => {
-  const result = [{ text: `上がった（[見本新聞](${NEWS})）`, url: NEWS, path: '/mail' }];
+test('行き先はどれも短い印で渡し、書き上がった文で 1 字も変えずに戻す', () => {
+  const short = 'https://mail.example/#all/m4';
+  const result = [{ text: `上がった（[見本新聞](${NEWS})）`, url: NEWS, path: '/mail', note: '/mail を開く', mail: { url: short } }];
   const links = collectLinks(result);
   const told = JSON.stringify(shortenLinks(result, links));
-  assert.ok(!told.includes('vertexaisearch') && told.includes('"/mail"'), '長いものだけを印にする');
-  const mark = /link:[0-9a-f]{8}/.exec(told)![0];
+  assert.ok(!told.includes('vertexaisearch') && !told.includes('"/mail"') && !told.includes(short), '短い行き先も印にする（印の無い項目に、推論が印を作らないように）');
+  assert.ok(told.includes('/mail を開く'), '短い行き先は、文の途中では置き換えない');
+  const given = shortenLinks(result, links)[0]!;
+  assert.equal(restoreLinks(`[件名](${given.mail.url})・[開く](${given.path})`, links), `[件名](${short})・[開く](/mail)`);
+  const mark = given.url;
   assert.equal(restoreLinks(`- 株価が上がった（[見本新聞](${mark})）`, links), `- 株価が上がった（[見本新聞](${NEWS})）`);
   assert.equal(result[0]!.url, NEWS, '残す記録は元のまま');
 });

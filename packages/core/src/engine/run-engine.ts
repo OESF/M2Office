@@ -107,6 +107,7 @@ import type { ColumnSignageService } from '../columns/signage.js';
 import type { WebReviewService } from '../web-review/service.js';
 import type { LaborCalendar } from '../hr/calendar-service.js';
 import { answerOfSteps } from '../memory/work.js';
+import { localTimes } from './local-times.js';
 import { TOOL_LINK_NOTE, collectLinks, restoreLinks, shortenLinks, usesToolLinks } from '../brief/links.js';
 import { briefStepTools, emptySections } from '../brief/sections.js';
 import { conditionMet, resultsOfSteps, runCalls, unanswered, withAnswerRules, withInput, writtenAnswer } from './step-calls.js';
@@ -1535,8 +1536,10 @@ export class RunEngine {
       const shown = { ...step, instruction: def.skill ? substituteArguments(instruction, input, def.skill.arguments) : instruction };
       // ブリーフと会議の準備は、道具が返した行き先だけをリンクにする。長い行き先は印にして推論に渡し、書き上がった文で元に戻す（第9.5.5.1.4節、ADR-0213）
       const known = toolLinks ? collectLinks([...previous.map((s) => s.output), early.results]) : new Set<string>();
-      const seen = toolLinks ? previous.map((s) => ({ ...s, output: shortenLinks(s.output, known) })) : previous;
-      const prompt = buildStepPrompt(shown, input, seen) + calledFirst(toolLinks ? shortenLinks(early.results, known) : early.results, resultLimit(llm)) + (toolLinks ? TOOL_LINK_NOTE : '') + (mode === 'plan' ? PLAN_NOTE : '') + (held > 0 ? AFTER_APPROVAL_NOTE : '');
+      // 道具の答えを推論に見せる形にする。時刻は日本時間にそろえる（第9.3.2節）。記録には、道具が返したとおりに残す
+      const forModel = <T>(value: T, links: ReadonlySet<string>): T => localTimes(toolLinks ? shortenLinks(value, links) : value);
+      const seen = previous.map((s) => ({ ...s, output: forModel(s.output, known) }));
+      const prompt = buildStepPrompt(shown, input, seen) + calledFirst(forModel(early.results, known), resultLimit(llm)) + (toolLinks ? TOOL_LINK_NOTE : '') + (mode === 'plan' ? PLAN_NOTE : '') + (held > 0 ? AFTER_APPROVAL_NOTE : '');
       /*
         ツールを呼んだら、その結果を渡してもう一度考えさせる（仕様書 第9.3.2節）。
         1 往復で終えると、推論がツールを呼んだ時点でステップが終わり、**文が 1 つも残らない**。
@@ -1789,7 +1792,7 @@ export class RunEngine {
           toolResults.push(...roundResults);
           // 道具の答えだけを残す段は、要る道具が答えたら終える。文は書かせない（第9.2.9節）
           if (toolsOnly && waiting(toolResults).length === 0) break;
-          const told = toolLinks ? shortenLinks(roundResults, collectLinks(roundResults)) : roundResults;
+          const told = forModel(roundResults, toolLinks ? collectLinks(roundResults) : known);
           // 確認を求めるものがあれば、往復を続けずにここで止める。
           // 組み立て（plan）では止めない。その段で行う操作を最後まで出させる
           if ((deferred.length > 0 || asked.length > 0) && mode === 'run') {
@@ -1991,7 +1994,7 @@ export class RunEngine {
       const titles = await this.artifactTitles(run, latest);
       const outcome = await withAiUsage(usage('review'), () => runReview(
         a.ai.llm, { aspects: step.review ?? '', input: a.input, answer, files: titles }, specs,
-        (c) => this.invokeTool(run, def, run.cursor, { name: c.name, args: c.args }, a.requestedBy, a.registry, a.ai.research, a.ai.llm),
+        async (c) => localTimes(await this.invokeTool(run, def, run.cursor, { name: c.name, args: c.args }, a.requestedBy, a.registry, a.ai.research, a.ai.llm)),
       ));
       const cost = outcome.responses.reduce((n, r) => n + costOf(r), 0);
       tokensUsed += outcome.tokensUsed;
