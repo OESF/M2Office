@@ -38,24 +38,25 @@ test('一覧と作り手の見出しがそろっている: どの見出しも選
 
 test('外した項目の道具を渡さない。何も外していなければ、すべて渡す', () => {
   const collect = MORNING_BRIEF.steps[0]!;
-  assert.ok(collect.type === 'agent' && collect.tools);
-  assert.deepEqual(briefStepTools('morning-brief', 'collect', collect.tools, { omit: [], weeklyOmit: ['inventory'] }), collect.tools, '週次で外しても、朝は変わらない');
-  const less = briefStepTools('morning-brief', 'collect', collect.tools, { omit: ['inventory', 'tax', 'mail', 'memo'], weeklyOmit: [] });
-  assert.deepEqual(collect.tools.filter((t) => !less.includes(t)), ['memo.list', 'mail.brief', 'gmail.unread', 'inventory.forecast', 'accounting.deadlines']);
+  assert.ok(collect.type === 'agent' && collect.calls);
+  const tools = collect.calls.map((c) => c.tool);
+  assert.deepEqual(briefStepTools('morning-brief', tools, { omit: [], weeklyOmit: ['inventory'] }), tools, '週次で外しても、朝は変わらない');
+  const less = briefStepTools('morning-brief', tools, { omit: ['inventory', 'tax', 'mail', 'memo'], weeklyOmit: [] });
+  assert.deepEqual(tools.filter((t) => !less.includes(t)), ['memo.list', 'mail.brief', 'inventory.forecast', 'accounting.deadlines', 'gmail.unread']);
   assert.ok(less.includes('hr.deadlines') && less.includes('notices.list') && less.includes('brief.settings'));
   // すべて外しても、本人の情報とお知らせは読む
-  const none = briefStepTools('morning-brief', 'collect', collect.tools, { omit: BRIEF_SECTIONS.map((s) => s.id), weeklyOmit: [] });
+  const none = briefStepTools('morning-brief', tools, { omit: BRIEF_SECTIONS.map((s) => s.id), weeklyOmit: [] });
   assert.deepEqual(none, ['profile.read', 'brief.settings', 'notices.list']);
 });
 
 test('調べる道具は、それを使う項目をすべて外したときだけ渡さない', () => {
-  const tools = ['weather.forecast', 'web.research'];
-  assert.deepEqual(briefStepTools('morning-brief', 'outside', tools, { omit: ['news'] }), tools, '関心の分野でまだ使う');
-  assert.deepEqual(briefStepTools('morning-brief', 'outside', tools, { omit: ['news', 'topics'] }), ['weather.forecast']);
-  assert.deepEqual(briefStepTools('weekly-brief', 'outside', tools, { weeklyOmit: ['topics'] }), ['weather.forecast'], 'イベントは別の段で調べる');
-  assert.deepEqual(briefStepTools('weekly-brief', 'events', ['web.research'], { weeklyOmit: ['topics'] }), ['web.research']);
-  assert.deepEqual(briefStepTools('weekly-brief', 'events', ['web.research'], { weeklyOmit: ['events'] }), []);
-  assert.deepEqual(briefStepTools('another', 'x', ['web.research'], { omit: ['news', 'topics'] }), ['web.research'], 'ほかの業務には効かせない');
+  const tools = ['weather.forecast', 'brief.research'];
+  assert.deepEqual(briefStepTools('morning-brief', tools, { omit: ['news'] }), tools, '関心の分野でまだ使う');
+  assert.deepEqual(briefStepTools('morning-brief', tools, { omit: ['news', 'topics'] }), ['weather.forecast']);
+  assert.deepEqual(briefStepTools('morning-brief', tools, { omit: ['weather'] }), ['brief.research']);
+  assert.deepEqual(briefStepTools('weekly-brief', tools, { weeklyOmit: ['topics'] }), tools, 'イベントでまだ使う');
+  assert.deepEqual(briefStepTools('weekly-brief', tools, { weeklyOmit: ['topics', 'events'] }), ['weather.forecast']);
+  assert.deepEqual(briefStepTools('another', tools, { omit: ['news', 'topics'] }), tools, 'ほかの業務には効かせない');
 });
 
 test('仕上げ: 推論の書いた順が違っても、決まった順に並べる。お知らせは朝ではメモの次、週次では先頭', () => {

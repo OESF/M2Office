@@ -9,7 +9,7 @@
 
 import { alwaysRequiresApproval, type AgentDefinition } from '@m2office/shared';
 import { DefinitionInvalidError } from './errors.js';
-import type { ToolRegistry } from '../tools/registry.js';
+import { validateToolArgs, type ToolRegistry } from '../tools/registry.js';
 
 /**
  * エージェント定義が基盤の規則を満たすか検証する。
@@ -51,8 +51,9 @@ export function validateDefinition(def: AgentDefinition, registry: ToolRegistry)
   }
 
   // 2b. 権限区画に属する業務は、Web の調査を使えない。区画のデータが検索の言葉に混ざって社外へ出ないように（第9.4.2節）
-  if (def.compartment && def.tools.includes('web.research')) {
-    throw new DefinitionInvalidError('権限区画に属する業務では web.research を使えません（区画のデータを社外の検索に送らないため）');
+  const searches = def.compartment ? def.tools.find((t) => t === 'web.research' || t === 'brief.research') : undefined;
+  if (searches) {
+    throw new DefinitionInvalidError(`権限区画に属する業務では ${searches} を使えません（区画のデータを社外の検索に送らないため）`);
   }
 
   // 2c. 段ごとのツールは、定義のツールの一部でなければならない（第9.2.7節）
@@ -71,6 +72,30 @@ export function validateDefinition(def: AgentDefinition, registry: ToolRegistry)
     const outside = step.required.filter((t) => !usable.includes(t));
     if (outside.length > 0) {
       throw new DefinitionInvalidError(`段「${step.id}」が必ず呼ぶツールが、その段で使えません: ${outside.join(', ')}`);
+    }
+  }
+
+  // 2e. プログラムが呼ぶ道具は、定義の道具のうち、読むだけのものに限る（第9.2.9節）。引数の誤りも、動かす前に見つける
+  for (const step of def.steps) {
+    if (step.type !== 'agent') continue;
+    for (const call of [...(step.calls ?? []), ...(step.fallback ?? [])]) {
+      const tool = registry.get(call.tool);
+      if (!tool || !def.tools.includes(call.tool)) {
+        throw new DefinitionInvalidError(`段「${step.id}」でプログラムが呼ぶ道具が、定義のツールにありません: ${call.tool}`);
+      }
+      if (tool.risk !== 'read') {
+        throw new DefinitionInvalidError(`段「${step.id}」でプログラムが呼べるのは、読むだけの道具です: ${call.tool}`);
+      }
+      const problems = tool.args ? validateToolArgs(tool.args, call.args ?? {}) : [];
+      if (problems.length > 0) {
+        throw new DefinitionInvalidError(`段「${step.id}」でプログラムが呼ぶ道具の引数が正しくありません（${call.tool}）: ${problems.join('、')}`);
+      }
+    }
+    if (step.answer !== 'tools' && (step.askWhen || step.fallback)) {
+      throw new DefinitionInvalidError(`段「${step.id}」の askWhen と fallback は、answer が tools の段でだけ使えます`);
+    }
+    if (step.conversation && (step.calls || step.answer === 'tools')) {
+      throw new DefinitionInvalidError(`段「${step.id}」は 1 本の会話の段なので、プログラムが呼ぶ道具を持てません`);
     }
   }
 

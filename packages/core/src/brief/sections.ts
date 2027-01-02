@@ -7,8 +7,8 @@
 
 import { briefKindOf, omittedSections, type BriefSection, type BriefSettings, type WeeklySection } from '@m2office/shared';
 
-/** 項目ごとの道具。`outside`・`events` のように段が決まっているものは、その段でだけ見る。 */
-const TOOLS: readonly { section: BriefSection | WeeklySection; tools: readonly string[]; step?: string }[] = [
+/** 項目ごとの道具。 */
+const TOOLS: readonly { section: BriefSection | WeeklySection; tools: readonly string[] }[] = [
   { section: 'memo', tools: ['memo.list'] },
   { section: 'schedule', tools: ['calendar.list'] },
   { section: 'tasks', tools: ['tasks.list'] },
@@ -26,9 +26,10 @@ const TOOLS: readonly { section: BriefSection | WeeklySection; tools: readonly s
   { section: 'contacts', tools: ['contacts.changes'] },
   { section: 'web', tools: ['web_review.report'] },
   { section: 'learning', tools: ['learning.progress'] },
-  { section: 'topics', tools: ['web.research'], step: 'outside' },
-  { section: 'news', tools: ['web.research'], step: 'outside' },
-  { section: 'events', tools: ['web.research'], step: 'events' },
+  { section: 'weather', tools: ['weather.forecast'] },
+  { section: 'topics', tools: ['brief.research'] },
+  { section: 'news', tools: ['brief.research'] },
+  { section: 'events', tools: ['brief.research'] },
 ];
 
 /** あるときだけ書く項目のうち、道具が一覧を返すもの。一覧がすべて空なら、伝えることが無い。 */
@@ -76,24 +77,23 @@ export function emptySections(results: readonly unknown[]): string[] {
   }).map((t) => t.section);
 }
 
-/** 週次に無い項目（朝だけ）。週次の道具を決めるときに数えない。 */
-const MORNING_ONLY: readonly string[] = ['memo', 'decisions', 'news'];
+/** 片方のブリーフにしか無い項目。もう片方の道具を決めるときに数えない。 */
+const ONLY: Record<'morning' | 'weekly', readonly string[]> = { morning: ['memo', 'decisions', 'news'], weekly: ['contacts', 'web', 'learning', 'events'] };
 
 /**
- * その段で推論に渡す道具から、本人が外した項目のものを除く。
+ * ブリーフの道具から、本人が外した項目のものを除く。推論に渡す道具にも、プログラムが呼ぶ道具（第9.2.9節）にも使う。
  *
  * @param agentId ブリーフの業務の ID。朝・週次のほかは、そのまま返す
  * @remarks 1 つの道具を 2 つの項目で使うとき（関心の分野と一般のニュース）は、両方を外したときだけ除く。
- * 天気は、道具が自分で外しているかを確かめて答えるので、ここでは除かない（第9.5.5.1.3節）。
  * 予定を外しても天気を外していなければ、出張先の天気は伝えない（予定を読まないため）
  */
-export function briefStepTools(agentId: string, stepId: string, tools: readonly string[], brief: Partial<Pick<BriefSettings, 'omit' | 'weeklyOmit'>> | undefined): string[] {
+export function briefStepTools(agentId: string, tools: readonly string[], brief: Partial<Pick<BriefSettings, 'omit' | 'weeklyOmit'>> | undefined): string[] {
   const kind = briefKindOf(agentId);
   if (!kind) return [...tools];
   const omit = omittedSections(brief, kind);
   if (omit.length === 0) return [...tools];
   return tools.filter((name) => {
-    const uses = TOOLS.filter((t) => t.tools.includes(name) && (!t.step || t.step === stepId) && !(kind === 'weekly' && MORNING_ONLY.includes(t.section)));
+    const uses = TOOLS.filter((t) => t.tools.includes(name) && !ONLY[kind === 'weekly' ? 'morning' : 'weekly'].includes(t.section));
     return uses.length === 0 || uses.some((t) => !omit.includes(t.section));
   });
 }

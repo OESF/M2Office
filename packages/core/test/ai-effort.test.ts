@@ -22,7 +22,7 @@ async function gateway(busy: string[] = []) {
       const body = JSON.parse(raw) as Record<string, any>;
       const url = req.url ?? '';
       got.push({ url, body });
-      const model = String(body['model'] ?? decodeURIComponent(/models\/([^:]+):/.exec(url)?.[1] ?? ''));
+      const model = String(body['model'] ?? decodeURIComponent(url.split('/models/')[1]?.split(':')[0] ?? ''));
       res.writeHead(busy.includes(model) ? 503 : 200, { 'content-type': 'application/json' });
       res.end(JSON.stringify(url.includes(':generateContent')
         ? { candidates: [{ content: { parts: [{ text: '{}' }] }, finishReason: 'STOP' }] }

@@ -296,7 +296,10 @@ const lines = [
 const dir = join(root, 'docs/evals/effort/results');
 mkdirSync(dir, { recursive: true });
 let file = join(dir, `${day}.md`);
-for (let i = 2; existsSync(file); i++) file = join(dir, `${day}-${i}.md`);
-writeFileSync(file, lines.join('\n'));
+// 同じ日の前の結果を上書きしない（あれば、番号を付けた名前で書き直す）
+for (let i = 2; ; i++) {
+  try { writeFileSync(file, lines.join('\n'), { flag: 'wx' }); break; } catch (err) { if (err.code !== 'EEXIST') throw err; }
+  file = join(dir, `${day}-${i}.md`);
+}
 console.log(`\n${lines.slice(2, 6 + names.length).join('\n')}\n\n${file.slice(root.length)} に残しました。`);
 process.exit(process.exitCode ?? 0);

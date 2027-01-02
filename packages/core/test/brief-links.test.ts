@@ -124,8 +124,7 @@ test('朝と週次のまとめる段: 書かせる見出しは、すべて画面
     const { parts } = briefParts(titles.map((t) => `${t}\n- x`).join('\n'));
     assert.deepEqual(parts.map((p) => p.title), titles, def.id);
     assert.deepEqual(parts.filter((p) => p.kind === 'other').map((p) => p.title).filter((t) => t !== 'ひとこと'), [], def.id);
-    const research = def.steps.filter((s) => s.type === 'agent' && s.tools?.includes('web.research'));
-    assert.ok(research.length > 0 && research.every((s) => s.type === 'agent' && /cite: true/.test(s.instruction)), def.id);
+    assert.ok(write.calls?.some((c) => c.tool === 'brief.research'), `${def.id}: 出典のリンクの付いた文を、まとめる段が直に読む`);
   }
 });
 

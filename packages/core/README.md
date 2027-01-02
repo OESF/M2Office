@@ -12,7 +12,7 @@ Node.js 22 以上。PostgreSQL への接続が必要です（`DATABASE_URL`）�
 ## 構成
 
 ```
-src/engine/      実行エンジン。会社の接続の業務の 1 本の会話（conversation.ts の約束事・取り寄せ・畳み方。RunEngine.runConversationStep が、見える状態を変える呼び出しで止めて続ける。仕様書 第48章）。承認による中断と再開、ジョブの投入（起こしたのが本人かシステムかを記録する）。一連の流れの中の承認の見分け（in-flow.ts。仕様書 第47.5節）。道具の多い会社の接続から段で使う道具を先に選ぶ（tool-select.ts。仕様書 第47.4.3節）。別の AI による本番の点検（review.ts。点検の役への依頼・引用の確かめ・直しの依頼・冒頭の 1 行と意見が分かれた点の組み立て。段の流れは RunEngine が持つ。仕様書 第55.13節）。承認の画面に相手の見直しの結果と注意を出す（approval-present.ts）。行ったこと・読んだものを記録から書く（done-record.ts。業務の結果の「行ったこと」と調べものの「読んだもの」。仕様書 第49.7節）。M2Office の道具の名前は `m2office.` でそろえる（`m2office.tools_load`・`m2office.files_send`。第49.8節）。実行を見られる人と承認を判断できる人（run-access.ts。権限区画に属する業務は区画に入っている人だけ。approval-compartments.ts で古い承認に区画を埋める。ADR-0096）
+src/engine/      実行エンジン。会社の接続の業務の 1 本の会話（conversation.ts の約束事・取り寄せ・畳み方。RunEngine.runConversationStep が、見える状態を変える呼び出しで止めて続ける。仕様書 第48章）。承認による中断と再開、ジョブの投入（起こしたのが本人かシステムかを記録する）。一連の流れの中の承認の見分け（in-flow.ts。仕様書 第47.5節）。道具の多い会社の接続から段で使う道具を先に選ぶ（tool-select.ts。仕様書 第47.4.3節）。別の AI による本番の点検（review.ts。点検の役への依頼・引用の確かめ・直しの依頼・冒頭の 1 行と意見が分かれた点の組み立て。段の流れは RunEngine が持つ。仕様書 第55.13節）。承認の画面に相手の見直しの結果と注意を出す（approval-present.ts）。呼ぶ道具と引数が決まっているものを、推論に頼む前にプログラムが呼ぶ（step-calls.ts。段の `calls`・`answer`・`askWhen`・`fallback`。読むだけの道具に限る。仕様書 第9.2.9節）。行ったこと・読んだものを記録から書く（done-record.ts。業務の結果の「行ったこと」と調べものの「読んだもの」。仕様書 第49.7節）。M2Office の道具の名前は `m2office.` でそろえる（`m2office.tools_load`・`m2office.files_send`。第49.8節）。実行を見られる人と承認を判断できる人（run-access.ts。権限区画に属する業務は区画に入っている人だけ。approval-compartments.ts で古い承認に区画を埋める。ADR-0096）
 src/tools/       ツールの登録簿と内蔵ツール（quote.ts は見積書。金額は quoteTotals の決まった計算。recruit.ts は採用の文の点検。
                  returns.ts は返すものの定義の部品と確かめ。第54.4.2節。gaps.ts は道具の足りなさの記録の名前と種類。第54.4.8節。work-status.ts は時間のかかる作業の状態を読む work.status。第54.4.5節）
 src/connectors/  メール・予定・タスク・チャット・本人の Google の連絡先（google/people.ts。第27.15節）への接続口（見本と Google の実装）と、MCP サーバのクライアント。認証の要る会社の接続の許可の流れとアプリの自動登録（oauth.ts。動的クライアント登録）・登録の型（presets.ts。Slack）・呼ぶときの認可（credentials.ts。仕様書 第12.11.6節）。ツールの役割と接続の説明を推論で決める（profile.ts）・接続ごとの汎用の業務（connection-agent.ts。仕様書 第47.4.1節・第47.7節、ADR-0148）・コラムとお知らせを MCP のサイトの業務に頼む（site-handoff.ts。第47.6節）・頼んだ業務に預けたファイルを相手の示した送り先へ送る（file-send.ts。送り先はその接続のサイトの https だけ。第48.8.1節）
@@ -305,7 +305,7 @@ src/secretary/   秘書。3 層の応答振り分け（層 1 は頼みの全体�
 src/weather/     天気（国内は気象庁、海外はノルウェー気象局の公開の予報）。区域の決め方と予報の読み取り（jma.ts。受付係も使う）、天気の番号と言葉（words.ts）、
                  ブリーフの場所のまとめ方（brief.ts。会社・自宅・出張先。第9.5.5.1.3節）、海外の都市の表を引く（cities.ts。表は assets/places）・
                  海外の予報を現地の日付でまとめる（overseas.ts。第9.5.5.1.7節）、ツール weather.forecast（tools.ts）
-src/brief/       朝のブリーフの人ごとの中身（第9.5.5.1.1節）。秘書が最初の関心の分野を選ぶ・会話で直す（settings.ts）、外した項目の道具を推論に渡さない（sections.ts）・リンク（links.ts）・海外の天気の出どころ（credit.ts）、ツール brief.settings
+src/brief/       朝のブリーフの人ごとの中身（第9.5.5.1.1節）。秘書が最初の関心の分野を選ぶ・会話で直す（settings.ts）、外した項目の道具を呼ばない（sections.ts）・関心の分野とニュースとイベントを同時に調べる（research.ts。仕様書 第9.5.5.1.8節）・リンク（links.ts）・海外の天気の出どころ（credit.ts）、ツール brief.settings・brief.research
 src/memos/       秘書のメモと催促（第10.17節）。置き場（PostgreSQL とメモリ）、推論の答えの読み取り（時刻の直し・期限の前の知らせ。read.ts）、残す・並べる・直す・知らせる・90 日で消す（service.ts）、ツール memo.add・memo.list・memo.update。秘書の会話は secretary/memos.ts。
 src/exports/     画面の報告の書き出し（第52章）。報告の種類ごとの中身の組み立て（地図の情報を外す・「不明」を入れる）、書き出しの置き場（PostgreSQL とメモリ。移行 221）、サービス（既定の置き場・社外に届く置き場の確かめ・作り直しと手直しの見分け・Google の変換）、見た目（会社の見た目の主の色での配色・題名の帯つきの文書の HTML。`look.ts`。第52.3.1節）、報告の引き方、道具 `report.find`・`report.export`、付属の業務「報告の書き出し」
 src/extension-tables/ 宣言で作る拡張機能（第50章）。表と画面の宣言の読み取りと確かめ（declaration）、記録の置き場（PostgreSQL とメモリ。

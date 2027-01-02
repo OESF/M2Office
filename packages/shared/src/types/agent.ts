@@ -64,6 +64,28 @@ export function alwaysRequiresApproval(risk: RiskLevel): boolean {
 }
 
 /** `agent` ステップ。推論で処理を進める。 */
+/**
+ * 推論に選ばせず、プログラムが呼ぶ道具（仕様書 第9.2.9節、ADR-0243）。
+ *
+ * @remarks 呼ぶ道具と引数が始めから決まっているものに使う。**読むだけの道具（危険度 `read`）に限る**。定義の `tools` の中から選ぶ
+ */
+export interface StepCall {
+  tool: string;
+  /** 渡す引数。決まった値だけを書く */
+  args?: Record<string, unknown>;
+  /** 書けば、条件に合うときだけ呼ぶ（合わなければ、何も記録しない） */
+  when?: StepCondition;
+}
+
+/** 道具の答えを見て決める条件（仕様書 第9.2.9節）。その道具をまだ呼んでいないか、失敗していれば、合わないとみなす。 */
+export interface StepCondition {
+  tool: string;
+  /** 答えの項目の名前 */
+  field: string;
+  /** `filled` は 1 件以上ある一覧、`empty` は 0 件の一覧。真偽の値なら、その値と同じとき */
+  is: 'filled' | 'empty' | boolean;
+}
+
 export interface AgentStep {
   id: string;
   type: 'agent';
@@ -87,6 +109,27 @@ export interface AgentStep {
    * @remarks 推論が呼び忘れると業務の目的が欠けるツールに付ける（議事録の知識への登録など）。`tools` の中から選ぶ
    */
   required?: string[];
+  /**
+   * 推論に頼む前に、プログラムが呼ぶ道具（仕様書 第9.2.9節）。同時に呼び、答えを推論に渡す。
+   *
+   * @remarks 推論が道具を選ぶ往復が無くなり、呼び忘れも起きない。ここに書いた道具は、`tools` に無ければ推論には見せない
+   */
+  calls?: StepCall[];
+  /**
+   * 段の答え（仕様書 第9.2.9節）。既定の `text` は、推論が文を書いて終わる。
+   * `tools` は道具の答えだけを残し、`required` の道具がすべて答えたら、文を書かせずに段を終える。
+   *
+   * @remarks 後の段が道具の答えをそのまま読むときに使う。`calls` だけで足りれば、推論を 1 度も呼ばない
+   */
+  answer?: 'text' | 'tools';
+  /**
+   * `answer: 'tools'` の段で、どれかに合うときだけ推論に頼む（仕様書 第9.2.9節）。合わなければ `fallback` だけを呼んで段を終える。
+   *
+   * @remarks 読み取る材料（予定など）が無い日に、推論を呼ばないため。`fallback` の答えを見て、もう一度確かめる
+   */
+  askWhen?: StepCondition[];
+  /** `answer: 'tools'` の段で、推論に頼まないとき・推論が必ず呼ぶ道具を呼べなかったときに、プログラムが代わりに呼ぶ道具 */
+  fallback?: StepCall[];
   /**
    * 1 本の会話の段（仕様書 第48章、ADR-0149）。会社の接続の道具を使う業務が持つ。
    *
