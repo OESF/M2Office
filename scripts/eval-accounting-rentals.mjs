@@ -10,6 +10,7 @@
  *   npm run eval:accounting-rentals -- --yes --tenant <会社>  # その会社の推論で 2 回ずつ回し、docs/evals/accounting-rentals/results/<日付>.md に残す
  */
 
+import './eval-ai.mjs';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';

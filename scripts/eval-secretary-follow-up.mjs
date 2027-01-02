@@ -27,6 +27,7 @@
  * 会社の会話・メール・資料などの中身は使わない（問題集の見本のやり取りだけを使う）。
  */
 
+import './eval-ai.mjs';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';

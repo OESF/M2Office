@@ -10,7 +10,7 @@
 
 import type { Repository } from '../repository/types.js';
 import type { LlmProvider } from '../llm/provider.js';
-import { OpenAiCompatibleProvider } from '../llm/gemini.js';
+import { evalFlex, OpenAiCompatibleProvider } from '../llm/gemini.js';
 import { GeminiResearchProvider, type ResearchProvider } from '../research/provider.js';
 import type { SecretBox } from './box.js';
 import type { VoiceProvider } from '../voice/provider.js';
@@ -125,7 +125,7 @@ export function platformAi(
   if (key) {
     const models = defaultGeminiModels();
     return {
-      llm: new OpenAiCompatibleProvider(key, models, baseUrl, 'gemini', logger), research: new GeminiResearchProvider(key, models.research),
+      llm: new OpenAiCompatibleProvider(key, models, baseUrl, 'gemini', logger, undefined, undefined, evalFlex(env)), research: new GeminiResearchProvider(key, models.research),
       platformKey: key, testMode: false, baseUrl,
     };
   }
@@ -327,7 +327,7 @@ export class TenantAiResolver {
     const models = { ...this.deps.defaults, ...dropEmpty(meta.models ?? {}) };
     const next = {
       stamp,
-      llm: new OpenAiCompatibleProvider(key, { fast: models.fast, standard: models.standard, advanced: models.advanced, review: models.review, fallback: models.fallback ?? '' }, this.deps.baseUrl, 'gemini', this.deps.logger),
+      llm: new OpenAiCompatibleProvider(key, { fast: models.fast, standard: models.standard, advanced: models.advanced, review: models.review, fallback: models.fallback ?? '' }, this.deps.baseUrl, 'gemini', this.deps.logger, undefined, undefined, evalFlex()),
       research: new GeminiResearchProvider(key, models.research),
     };
     this.cache.set(tenantId, next);

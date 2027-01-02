@@ -7,8 +7,8 @@
 
 import { readFileSync } from 'node:fs';
 import {
-  appPath, crawlerUserAgent, defaultGeminiModels, HttpPageFetcher, jstMonth, lawTableStates, LawWatch, digestMonth, isUrgent, lawMonthlyNotice, lawUrgentNotice, OpenAiCompatibleProvider, settleLlm,
-  LAW_BOOK, lawGapDue, type lawGapOf, type LawBook, type LawBulletinStore, type LawTableStore, type LawWatchStore, type LiveLawBook, type LlmProvider, type Logger, type OpsStore, type SecretBox,
+  appPath, crawlerUserAgent, defaultGeminiModels, HttpPageFetcher, jstMonth, lawTableStates, LawWatch, digestMonth, isUrgent, lawMonthlyNotice, lawUrgentNotice, isBalanceError, OpenAiCompatibleProvider, settleLlm,
+  LAW_BOOK, lawGapDue, type lawGapOf, type LawBook, type LawBulletinStore, type LawTableStore, type LawWatchStore, type LiveLawBook, type LlmProvider, type LlmRequest, type Logger, type OpsStore, type SecretBox,
 } from '@m2office/core';
 import { LAW_ENTRY_TABLES, TAX_RATE_TABLE, type LawArea } from '@m2office/shared';
 
@@ -54,7 +54,7 @@ export function opsLawWatch(o: OpsLawWatchOptions): LawWatch {
     if (cap !== null && (await o.store.platformAiTotal(jstMonth(new Date()).start)) >= cap) return { reason: '運営の鍵の今月の上限に達したので、読み分けられません' };
     if (cached?.key !== key) {
       const m = defaultGeminiModels();
-      cached = { key, llm: settleLlm(new OpenAiCompatibleProvider(key, m, o.env['GEMINI_BASE_URL'] ?? 'https://generativelanguage.googleapis.com/v1beta/openai', 'gemini', o.log)) };
+      cached = { key, llm: watchBalance(o.store, settleLlm(new OpenAiCompatibleProvider(key, m, o.env['GEMINI_BASE_URL'] ?? 'https://generativelanguage.googleapis.com/v1beta/openai', 'gemini', o.log))) };
     }
     return { llm: cached.llm };
   };
@@ -63,6 +63,28 @@ export function opsLawWatch(o: OpsLawWatchOptions): LawWatch {
   return new LawWatch({
     book, tables: (today) => opsLawTables(o.store, today, book), entries: o.entries, bulletins: o.bulletins, ai, logger: o.log, store: o.lawStore,
     fetcher: new HttpPageFetcher(crawlerUserAgent(appPackage().version, o.env['CRAWLER_CONTACT_URL']), 2_000),
+  });
+}
+
+/** 残高切れを、マスター管理画面に出す印にする（仕様書 第20.2.8.6節）。答えが返れば印を外す。 */
+function watchBalance(store: Pick<OpsStore, 'markPlatformBalance'>, llm: LlmProvider): LlmProvider {
+  let empty: boolean | null = null;
+  const mark = async (now: boolean) => {
+    if (empty === now) return;
+    empty = now;
+    await store.markPlatformBalance(now).catch(() => { empty = null; });
+  };
+  return Object.assign(Object.create(llm) as LlmProvider, {
+    complete: async (req: LlmRequest) => {
+      try {
+        const res = await llm.complete(req);
+        await mark(false);
+        return res;
+      } catch (err) {
+        if (isBalanceError(err)) await mark(true);
+        throw err;
+      }
+    },
   });
 }
 

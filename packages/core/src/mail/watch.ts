@@ -529,7 +529,7 @@ export class MailWatch {
     // 途中で止めたら、番号を進めない（読めるようになったら、そこから見る）
     if (!blocked) w.historyId = historyId;
     w.checkedAt = now.toISOString();
-    w.error = blocked ? blocked : aiLimited ? `${MAIL_AI_LIMIT_MARK}AI の上限に達したため、振り分けていません`
+    w.error = blocked ? blocked : aiLimited ? `${MAIL_AI_LIMIT_MARK}AI の上限か残高切れのため、振り分けていません`
       : omitted.length ? `${MAIL_OMITTED_MARK}${today}|${omitted[0]}`
         // 省かれたことは、その日のうちは出しておく（次の見回りの検索には出てこない）
         : w.error?.startsWith(`${MAIL_OMITTED_MARK}${today}|`) ? w.error : null;

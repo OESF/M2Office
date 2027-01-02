@@ -10,6 +10,7 @@ import { AI_WAIT_MS, aiWait } from './wait.js';
 import { EMBEDDING_DIMENSIONS, type LlmEmbedRequest, type LlmEmbedResponse, type LlmExtractRequest, type LlmTranscribeRequest, type LlmTranscribeResponse, type LlmImageGenerateRequest, type LlmProvider, type LlmRequest, type LlmResponse, type LlmSpeechRequest, type LlmTextSink, type LlmVideoRequest, type ModelTier } from './provider.js';
 import { pcmToWav, wavDurationMs } from '../media/wav.js';
 import { readChatStream } from './stream.js';
+import { chatUsage, geminiUsage, type ChatUsage, type GeminiUsage } from './usage.js';
 
 /** 役割ごとのモデル名。設定で差し替えられる（仕様書 第20.2節）。 */
 export interface GeminiModelMap {
@@ -36,6 +37,28 @@ export const LLM_ATTEMPTS_MAX = 3;
  */
 export function isFallbackStatus(status: number | null): boolean {
   return status === null || [404, 408, 429, 500, 502, 503, 504].includes(status);
+}
+
+/** 半額の口（Flex）が混んで断ったときに、次に頼むまで待つ時間（ミリ秒。合わせて約 15 分）。 */
+const FLEX_RETRY_MS = [20_000, 40_000, 80_000, 160_000, 300_000, 300_000];
+
+/** 半額の口の返事を待つ時間（1 回につき 20 分。Google は 1〜15 分かかるとしている）。 */
+const FLEX_WAIT_MS = 20 * 60_000;
+
+/** 半額の口で頼む指定（仕様書 第20.2.8.7節）。 */
+export interface FlexOptions {
+  /** 混んで断られたときの待ち時間（自動テストで短くする）。 */
+  retryMs?: readonly number[];
+}
+
+/**
+ * 問題集が半額の口（Flex）で頼むかを、環境変数から決める。
+ *
+ * @param env `M2O_EVAL_FLEX=on`（問題集のスクリプトだけが入れる。`scripts/eval-ai.mjs`）
+ * @returns 本番（`NODE_ENV=production`）では、入っていても使わない
+ */
+export function evalFlex(env: Record<string, string | undefined> = process.env): FlexOptions | undefined {
+  return env['M2O_EVAL_FLEX'] === 'on' && env['NODE_ENV'] !== 'production' ? {} : undefined;
 }
 
 /**
@@ -126,8 +149,31 @@ export class OpenAiCompatibleProvider implements LlmProvider {
     private readonly videoWaitMs: number = 30 * 60_000,
     /** 埋め込みのモデル（仕様書 第11.7.6.1節）。 */
     private readonly embeddingModel: string = DEFAULT_EMBEDDING_MODEL,
+    /** 半額の口（Flex）で頼む。**問題集だけが使う**（遅く、混むと断られるため、利用者の使う機能には渡さない。仕様書 第20.2.8.7節）。 */
+    private readonly flex?: FlexOptions,
   ) {
     this.name = name;
+  }
+
+  /** 頼みに足す、口の指定。 */
+  private tier(): { service_tier?: 'flex' } {
+    return this.flex ? { service_tier: 'flex' } : {};
+  }
+
+  /**
+   * 半額の口で頼む。混んで断られたら（429・503）、同じモデルのまま待って頼み直す。
+   *
+   * @remarks 別のモデルには替えない（問題集は、決めたモデルの成績を測るため）。待っても通らなければ、断られた返事をそのまま返す
+   */
+  private async sendFlex(model: string, send: (model: string, wait: RequestInit) => Promise<Response>): Promise<Response> {
+    const waits = this.flex?.retryMs ?? FLEX_RETRY_MS;
+    for (let n = 0; ; n++) {
+      const res = await send(model, aiWait(FLEX_WAIT_MS));
+      if (![429, 503].includes(res.status) || n >= waits.length) return res;
+      await res.body?.cancel().catch(() => undefined);
+      this.log?.warn('半額の口が混んでいるため、待って頼み直します', { provider: this.name, model, status: res.status, waitMs: waits[n] });
+      await new Promise((r) => { setTimeout(r, waits[n]); });
+    }
   }
 
   /**
@@ -140,20 +186,20 @@ export class OpenAiCompatibleProvider implements LlmProvider {
    * @remarks 同じ鍵・同じ窓口の中だけで呼び直す。ほかの鍵や社外の AI には切り替えない。ログには依頼の中身を残さない
    */
   private async withFallback(tier: ModelTier, send: (model: string, wait: RequestInit) => Promise<Response>, failure: string): Promise<{ res: Response; model: string }> {
-    const candidates = modelCandidates(this.models, tier);
+    const candidates = this.flex ? modelCandidates(this.models, tier).slice(0, 1) : modelCandidates(this.models, tier);
     let last: LlmRequestError | null = null;
     const wait = aiWait();
     for (let i = 0; i < candidates.length; i++) {
       const model = candidates[i]!;
       let res: Response | null = null;
       try {
-        res = await send(model, wait);
+        res = this.flex ? await this.sendFlex(model, send) : await send(model, wait);
       } catch (err) {
         if (wait.signal.aborted) throw new LlmRequestError(`${failure}（${AI_WAIT_MS / 60_000} 分待っても返事がありませんでした）`, '');
         last = new LlmRequestError(`${failure}（届きませんでした）`, err instanceof Error ? err.message : String(err));
       }
       if (res?.ok) return { res, model };
-      if (res) last = new LlmRequestError(`${failure} (${res.status})`, await res.text().catch(() => ''));
+      if (res) last = new LlmRequestError(`${failure} (${res.status})`, await res.text().catch(() => ''), res.status);
       const status = res ? res.status : null;
       const next = candidates[i + 1];
       if (!isFallbackStatus(status) || !next) break;
@@ -181,7 +227,7 @@ export class OpenAiCompatibleProvider implements LlmProvider {
         authorization: `Bearer ${this.apiKey}`,
       },
       body: JSON.stringify({
-        model: m,
+        model: m, ...this.tier(),
         messages: req.messages,
         // 答えの形を渡されたら、構造化出力として求める（仕様書 第55.7節）
         ...(req.responseSchema ? { response_format: { type: 'json_schema', json_schema: { name: req.responseSchema.name, schema: req.responseSchema.schema } } } : {}),
@@ -191,17 +237,15 @@ export class OpenAiCompatibleProvider implements LlmProvider {
     const json = (await res.json()) as {
       model?: string;
       choices?: { message?: { content?: string }; finish_reason?: string }[];
-      usage?: { total_tokens?: number; prompt_tokens?: number; completion_tokens?: number };
+      usage?: ChatUsage;
+      service_tier?: string;
     };
-    // 入力と出力は単価が違う。分けて返す（仕様書 第21.4節）
-    const used = json.usage ?? {};
     const finishReason = this.noteFinish(json.choices?.[0]?.finish_reason, json.model ?? model);
     return {
       ...(finishReason ? { finishReason } : {}),
       text: json.choices?.[0]?.message?.content ?? '',
-      tokensUsed: used.total_tokens ?? (used.prompt_tokens ?? 0) + (used.completion_tokens ?? 0),
-      ...(used.prompt_tokens !== undefined ? { inputTokens: used.prompt_tokens } : {}),
-      ...(used.completion_tokens !== undefined ? { outputTokens: used.completion_tokens } : {}),
+      // 入力と出力は単価が違う。分けて返す（仕様書 第21.4節）
+      ...chatUsage(json.usage, json.service_tier),
       model: json.model ?? model,
     };
   }
@@ -214,22 +258,21 @@ export class OpenAiCompatibleProvider implements LlmProvider {
     const { res, model } = await this.withFallback(req.tier, (m, wait) => fetch(`${this.baseUrl}/chat/completions`, {
       ...wait, method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${this.apiKey}` },
-      body: JSON.stringify({ model: m, messages: body.messages, tools: body.tools }),
+      body: JSON.stringify({ model: m, ...this.tier(), messages: body.messages, tools: body.tools }),
     }), 'LLM 呼び出しに失敗しました');
     const json = (await res.json()) as {
       model?: string;
       choices?: { message?: { content?: string | null; tool_calls?: { id?: string; function?: { name?: string; arguments?: string }; extra_content?: unknown }[] }; finish_reason?: string }[];
-      usage?: { total_tokens?: number; prompt_tokens?: number; completion_tokens?: number };
+      usage?: ChatUsage;
+      service_tier?: string;
     };
-    const used = json.usage ?? {};
     const out = openAiToolCalls(json.choices?.[0]?.message, req.tools.map((t) => t.name));
     const finishReason = this.noteFinish(json.choices?.[0]?.finish_reason, json.model ?? model);
     return {
       ...(finishReason ? { finishReason } : {}),
       text: out.text, toolCalls: out.toolCalls,
-      tokensUsed: used.total_tokens ?? (used.prompt_tokens ?? 0) + (used.completion_tokens ?? 0),
-      ...(used.prompt_tokens !== undefined ? { inputTokens: used.prompt_tokens } : {}),
-      ...(used.completion_tokens !== undefined ? { outputTokens: used.completion_tokens } : {}),
+      // 入力と出力は単価が違う。分けて返す（仕様書 第21.4節）
+      ...chatUsage(json.usage, json.service_tier),
       model: json.model ?? model,
     };
   }
@@ -241,7 +284,7 @@ export class OpenAiCompatibleProvider implements LlmProvider {
     const { res, model } = await this.withFallback(req.tier, (m, wait) => fetch(`${this.baseUrl}/chat/completions`, {
       ...wait, method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${this.apiKey}` },
-      body: JSON.stringify({ model: m, messages: req.messages, stream: true, stream_options: { include_usage: true } }),
+      body: JSON.stringify({ model: m, ...this.tier(), messages: req.messages, stream: true, stream_options: { include_usage: true } }),
     }), 'LLM 呼び出しに失敗しました');
     return readChatStream(res, req.messages, model, onText);
   }
@@ -261,7 +304,7 @@ export class OpenAiCompatibleProvider implements LlmProvider {
       ...wait, method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${this.apiKey}` },
       body: JSON.stringify({
-        model: m,
+        model: m, ...this.tier(),
         messages: [
           {
             role: 'user',
@@ -274,11 +317,13 @@ export class OpenAiCompatibleProvider implements LlmProvider {
       }),
     }), '画像の読み取りに失敗しました');
     const json = (await res.json()) as {
+      model?: string;
       choices?: { message?: { content?: string }; finish_reason?: string }[];
-      usage?: { total_tokens?: number };
+      usage?: ChatUsage;
+      service_tier?: string;
     };
     const finishReason = this.noteFinish(json.choices?.[0]?.finish_reason, model);
-    return { text: json.choices?.[0]?.message?.content ?? '', tokensUsed: json.usage?.total_tokens ?? 0, ...(finishReason ? { finishReason } : {}) };
+    return { text: json.choices?.[0]?.message?.content ?? '', ...chatUsage(json.usage, json.service_tier), model: json.model ?? model, ...(finishReason ? { finishReason } : {}) };
   }
 
   /**
@@ -299,19 +344,18 @@ export class OpenAiCompatibleProvider implements LlmProvider {
         ...wait, method: 'POST',
         headers: { 'content-type': 'application/json', 'x-goog-api-key': this.apiKey },
         body: JSON.stringify({
-          contents: [{ role: 'user', parts: [audio, { text: transcribePrompt(req) }] }],
+          ...this.tier(), contents: [{ role: 'user', parts: [audio, { text: transcribePrompt(req) }] }],
         }),
       }), '録音を文字にできませんでした');
       const json = (await res.json()) as {
         candidates?: { content?: { parts?: { text?: string }[] }; finishReason?: string }[];
-        usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number; totalTokenCount?: number };
+        usageMetadata?: GeminiUsage;
       };
       const c = json.candidates?.[0];
       let text = (c?.content?.parts ?? []).map((p) => p.text ?? '').join('').trim();
       if (c?.finishReason === 'MAX_TOKENS') text += '\n（ここで書ける量の上限に達しました。この部分の続きは文字になっていません）';
-      const input = json.usageMetadata?.promptTokenCount ?? 0;
-      const output = json.usageMetadata?.candidatesTokenCount ?? Math.max(0, (json.usageMetadata?.totalTokenCount ?? 0) - input);
-      return { text, model, inputTokens: input, outputTokens: output };
+      const { tokensUsed, ...used } = geminiUsage(json.usageMetadata);
+      return { ...used, text, model, inputTokens: used.inputTokens ?? 0, outputTokens: used.outputTokens ?? Math.max(0, tokensUsed - (used.inputTokens ?? 0)) };
     } finally {
       if (uploaded) await fetch(`${base}/${uploaded.name}`, { method: 'DELETE', headers: { 'x-goog-api-key': this.apiKey } }).catch(() => undefined);
     }
@@ -336,14 +380,14 @@ export class OpenAiCompatibleProvider implements LlmProvider {
       body: JSON.stringify({ file: { display_name: 'm2office-recording' } }),
     });
     const url = start.headers.get('x-goog-upload-url');
-    if (!start.ok || !url) throw new LlmRequestError(`録音を推論に上げられませんでした (${start.status})`, await start.text().catch(() => ''));
+    if (!start.ok || !url) throw new LlmRequestError(`録音を推論に上げられませんでした (${start.status})`, await start.text().catch(() => ''), start.status);
     const up = await fetch(url, {
       ...aiWait(),
       method: 'POST',
       headers: { 'X-Goog-Upload-Offset': '0', 'X-Goog-Upload-Command': 'upload, finalize' },
       body: bytes as unknown as BodyInit,
     });
-    if (!up.ok) throw new LlmRequestError(`録音を推論に上げられませんでした (${up.status})`, await up.text().catch(() => ''));
+    if (!up.ok) throw new LlmRequestError(`録音を推論に上げられませんでした (${up.status})`, await up.text().catch(() => ''), up.status);
     let file = ((await up.json()) as { file?: { name?: string; uri?: string; state?: string } }).file ?? {};
     const name = file.name ?? '';
     if (!name || !file.uri) throw new LlmRequestError('録音を推論に上げられませんでした（名前が返りませんでした）', '');
@@ -374,6 +418,7 @@ export class OpenAiCompatibleProvider implements LlmProvider {
       ...wait, method: 'POST',
       headers: { 'content-type': 'application/json', 'x-goog-api-key': this.apiKey },
       body: JSON.stringify({
+        ...this.tier(),
         contents: [{
           role: 'user',
           parts: [
@@ -385,11 +430,11 @@ export class OpenAiCompatibleProvider implements LlmProvider {
     }), '文書の読み取りに失敗しました');
     const json = (await res.json()) as {
       candidates?: { content?: { parts?: { text?: string }[] }; finishReason?: string }[];
-      usageMetadata?: { totalTokenCount?: number };
+      usageMetadata?: GeminiUsage;
     };
     const text = (json.candidates?.[0]?.content?.parts ?? []).map((p) => p.text ?? '').join('');
     const finishReason = this.noteFinish(json.candidates?.[0]?.finishReason, model);
-    return { text, tokensUsed: json.usageMetadata?.totalTokenCount ?? 0, ...(finishReason ? { finishReason } : {}) };
+    return { text, ...geminiUsage(json.usageMetadata), model, ...(finishReason ? { finishReason } : {}) };
   }
 
   /**
@@ -414,7 +459,7 @@ export class OpenAiCompatibleProvider implements LlmProvider {
       }),
       signal: AbortSignal.timeout(60_000),
     }).catch((err) => { throw new LlmRequestError('埋め込みに失敗しました（届きませんでした）', err instanceof Error ? err.message : String(err)); });
-    if (!res.ok) throw new LlmRequestError(`埋め込みに失敗しました (${res.status})`, await res.text().catch(() => ''));
+    if (!res.ok) throw new LlmRequestError(`埋め込みに失敗しました (${res.status})`, await res.text().catch(() => ''), res.status);
     const json = (await res.json()) as { embeddings?: { values?: number[] }[] };
     const vectors = (json.embeddings ?? []).map((e) => e.values ?? []);
     if (vectors.length !== texts.length || vectors.some((v) => v.length !== EMBEDDING_DIMENSIONS)) {
@@ -436,6 +481,7 @@ export class OpenAiCompatibleProvider implements LlmProvider {
       ...wait, method: 'POST',
       headers: { 'content-type': 'application/json', 'x-goog-api-key': this.apiKey },
       body: JSON.stringify({
+        ...this.tier(),
         contents: [{
           role: 'user',
           parts: [
@@ -449,16 +495,13 @@ export class OpenAiCompatibleProvider implements LlmProvider {
     const json = (await res.json()) as {
       modelVersion?: string;
       candidates?: { content?: { parts?: { text?: string }[] }; finishReason?: string }[];
-      usageMetadata?: { totalTokenCount?: number; promptTokenCount?: number; candidatesTokenCount?: number };
+      usageMetadata?: GeminiUsage;
     };
-    const used = json.usageMetadata ?? {};
     const finishReason = this.noteFinish(json.candidates?.[0]?.finishReason, json.modelVersion ?? model);
     return {
       ...(finishReason ? { finishReason } : {}),
       text: (json.candidates?.[0]?.content?.parts ?? []).map((p) => p.text ?? '').join(''),
-      tokensUsed: used.totalTokenCount ?? 0,
-      ...(used.promptTokenCount !== undefined ? { inputTokens: used.promptTokenCount } : {}),
-      ...(used.candidatesTokenCount !== undefined ? { outputTokens: used.candidatesTokenCount } : {}),
+      ...geminiUsage(json.usageMetadata),
       model: json.modelVersion ?? model,
     };
   }
@@ -482,7 +525,7 @@ export class OpenAiCompatibleProvider implements LlmProvider {
     });
     if (!res.ok) {
       const body = await res.text();
-      throw new LlmRequestError(`画像を作れませんでした (${res.status})`, body);
+      throw new LlmRequestError(`画像を作れませんでした (${res.status})`, body, res.status);
     }
     const json = (await res.json()) as { candidates?: { content?: { parts?: { inlineData?: { mimeType?: string; data?: string } }[] } }[] };
     const part = (json.candidates?.[0]?.content?.parts ?? []).find((p) => p.inlineData?.data);
@@ -510,7 +553,7 @@ export class OpenAiCompatibleProvider implements LlmProvider {
     });
     if (!res.ok) {
       const body = await res.text().catch(() => '');
-      throw new LlmRequestError(`読み上げを作れませんでした (${res.status}${googleReason(body)})`, body);
+      throw new LlmRequestError(`読み上げを作れませんでした (${res.status}${googleReason(body)})`, body, res.status);
     }
     const json = (await res.json()) as { candidates?: { content?: { parts?: { inlineData?: { mimeType?: string; data?: string } }[] } }[] };
     const part = (json.candidates?.[0]?.content?.parts ?? []).find((p) => p.inlineData?.data);
@@ -542,7 +585,7 @@ export class OpenAiCompatibleProvider implements LlmProvider {
     });
     if (!res.ok) {
       const body = await res.text().catch(() => '');
-      throw new LlmRequestError(`読み上げを作れませんでした (${res.status}${googleReason(body)})`, body);
+      throw new LlmRequestError(`読み上げを作れませんでした (${res.status}${googleReason(body)})`, body, res.status);
     }
     const json = (await res.json()) as { steps?: { content?: { type?: string; data?: string }[] }[] };
     const audio = (json.steps ?? []).flatMap((s) => s.content ?? []).find((c) => c.type === 'audio' && c.data);
@@ -579,7 +622,7 @@ export class OpenAiCompatibleProvider implements LlmProvider {
     });
     if (!res.ok) {
       const body = await res.text().catch(() => '');
-      throw new LlmRequestError(`動画を作れませんでした (${res.status}${googleReason(body)})`, body);
+      throw new LlmRequestError(`動画を作れませんでした (${res.status}${googleReason(body)})`, body, res.status);
     }
     const json = (await res.json()) as {
       status?: string; errors?: { message?: string }[];
@@ -616,8 +659,17 @@ function googleReason(body: string): string {
 
 /** LLM の呼び出しに失敗したことを表す。 */
 export class LlmRequestError extends Error {
-  constructor(message: string, readonly detail: string) {
+  /**
+   * @param detail 窓口の返した文（利用者には見せない）
+   * @param status 応答の状態。届かなかったときなどは無い
+   */
+  constructor(message: string, readonly detail: string, readonly status?: number) {
     super(message);
     this.name = 'LlmRequestError';
   }
+}
+
+/** 前払いの残高がなくなって断られたか（402。仕様書 第20.2.8.6節）。別のモデルでも同じ残高なので、呼び直さない。 */
+export function isBalanceError(err: unknown): boolean {
+  return err instanceof LlmRequestError && err.status === 402;
 }

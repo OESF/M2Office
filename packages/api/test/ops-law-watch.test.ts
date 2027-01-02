@@ -167,6 +167,24 @@ test('運営の AI: 鍵が無い・上限に達した・復号できないとき
   assert.equal((await make({ GEMINI_API_KEY: 'k' }, { platformAiTotal: async () => 0 })).reason, undefined);
 });
 
+test('運営の AI: 残高がなくなったら運営に知らせる印を付け、答えが返れば外す', async () => {
+  const marks: boolean[] = [];
+  const store = { platformAiKeyEnc: async () => null, platformAiSettings: async () => ({ platformCapJpy: null }), platformAiTotal: async () => 0, markPlatformBalance: async (e: boolean) => { marks.push(e); } } as unknown as OpsStore;
+  const w = opsLawWatch({ store, lawStore: new MemoryLawWatchStore(), box: { decrypt: (v: string) => v }, env: { GEMINI_API_KEY: 'k' }, log }) as unknown as
+    { deps: { ai: () => Promise<{ llm: { complete: (r: object) => Promise<{ text: string }> } }> } };
+  const { llm } = await w.deps.ai();
+  const original = globalThis.fetch;
+  const ask = () => llm.complete({ tier: 'fast', messages: [{ role: 'user', content: 'x' }] });
+  try {
+    globalThis.fetch = (async () => new Response('{}', { status: 402 })) as typeof fetch;
+    await assert.rejects(ask());
+    await assert.rejects(ask());
+    globalThis.fetch = (async () => new Response(JSON.stringify({ choices: [{ message: { content: 'はい' }, finish_reason: 'stop' }] }), { status: 200 })) as typeof fetch;
+    assert.equal((await ask()).text, 'はい');
+  } finally { globalThis.fetch = original; }
+  assert.deepEqual(marks, [true, false]);
+});
+
 test('定時の見回りは本番だけ。開発では M2O_LAW_WATCH=on のときだけ、本番でも off で止められる', () => {
   assert.deepEqual([{}, { NODE_ENV: 'production' }, { M2O_LAW_WATCH: 'on' }, { NODE_ENV: 'production', M2O_LAW_WATCH: 'off' }].map((e) => lawWatchScheduled(e as Record<string, string>)), [false, true, true, false]);
 });

@@ -27,7 +27,7 @@ export {
   deploymentFromEnv, effectiveAiPolicy, isLocalPolicy, externalAiAllowed, PolicyBlockedLlmProvider, PolicyBlockedResearchProvider,
   AiPolicyBlockedError, LOCAL_AI_NOT_CONFIGURED, type Deployment, type AiKind,
 } from './llm/policy.js';
-export { OpenAiCompatibleProvider, LlmRequestError, DEFAULT_EMBEDDING_MODEL, transcribePrompt } from './llm/gemini.js';
+export { OpenAiCompatibleProvider, LlmRequestError, isBalanceError, evalFlex, DEFAULT_EMBEDDING_MODEL, transcribePrompt, type FlexOptions } from './llm/gemini.js';
 export type { GeminiModelMap } from './llm/gemini.js';
 export { AI_WAIT_MS, aiWait } from './llm/wait.js';
 export { jsonPart } from './llm/json.js';
@@ -193,7 +193,7 @@ export {
 export type { FindingKind, FindingWeight, ReviewFinding, ReviewMaterial, ReviewOutcome, ReviewReply, ReviewTally } from './engine/review.js';
 export {
   DEFAULT_MODELS, DEFAULT_LIVE_MODEL, DEFAULT_IMAGE_MODEL, imageModel, MODEL_PRICES, MODEL_PRICE_CHANGES, modelPrice, UNKNOWN_MODEL_PRICE,
-  costJpy, defaultGeminiModels, isHotSwapAlias, usdJpy, warnHotSwapModels,
+  costJpy, responseCost, defaultGeminiModels, isHotSwapAlias, usdJpy, warnHotSwapModels,
   type ModelPrice,
 } from './llm/models.js';
 export type { AdvanceResult, RunEngineDeps } from './engine/run-engine.js';
@@ -295,7 +295,7 @@ export { answerReservation, parseReservation, timesOf, itemIn, seriesOf, type Re
 export * from './chat/group-share.js';
 export * from './chat/inbound.js';
 export {
-  AiUsageMeter, AiLimitError, PostgresAiUsageStore, aiUsageMeterFromEnv, withAiUsage, enterAiUsage, currentAiUsage, meterLlm, meterResearch,
+  AiUsageMeter, AiLimitError, FREE_SEARCHES, AI_BALANCE_MESSAGE, AI_BALANCE_PLATFORM_MESSAGE, PostgresAiUsageStore, aiUsageMeterFromEnv, withAiUsage, enterAiUsage, currentAiUsage, meterLlm, meterResearch,
   effectiveMonthlyLimit, jstMonth, purposeGroup, AI_LIMIT_COMPANY_MESSAGE, AI_LIMIT_USER_MESSAGE, AI_LIMIT_PLATFORM_MESSAGE, AI_LIMIT_TRIAL_MESSAGE,
   type AiUsageScope, type AiUsageEntry, type AiUsageTotals, type AiUsageStore, type AiLimitSource, type AiUsageMeterDeps, type PlatformAiCap,
 } from './usage/ai-usage.js';

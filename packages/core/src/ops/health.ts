@@ -65,8 +65,8 @@ export interface OpsHealthInput {
   /** セキュリティを集める形のときだけ渡す。 */
   edge?: EdgeStatusView | null;
   tenants?: TenantOverview[] | null;
-  /** 運営の鍵の今月の AI の費用と全体の上限（決めていなければ `capJpy` は `null`）。 */
-  platformAi?: { usedJpy: number; capJpy: number | null } | null;
+  /** 運営の鍵の今月の AI の費用と全体の上限（決めていなければ `capJpy` は `null`）、残高がなくなった時刻。 */
+  platformAi?: { usedJpy: number; capJpy: number | null; balanceEmptyAt?: string | null } | null;
 }
 
 /** ローカルの形の区分の名前（札の順）。 */
@@ -290,6 +290,7 @@ function tenants(rows: TenantOverview[]): Judge {
 /** AI の費用（運営の鍵の全体の上限・前の月との比べ）。 */
 function ai(s: ServerStatus | null, p: OpsHealthInput['platformAi']): Judge {
   return (push) => {
+    if (p?.balanceEmptyAt) push('alert', '運営の鍵の AI の残高がなくなりました', `${jstShort(p.balanceEmptyAt)} から`, '運営の鍵を使う体験版と制度の見張りの AI が止まっています。Google AI Studio で残高を足す', 'page:settings');
     if (p?.capJpy) {
       if (p.usedJpy >= p.capJpy) push('alert', '運営の鍵の AI の費用が全体の上限に届きました', `${yen(p.usedJpy)} ／ ${yen(p.capJpy)}`, '運営の鍵を使う会社の AI が止まっています。設定で上限を見直すか、来月まで待つ', 'page:settings');
       else if (p.usedJpy >= p.capJpy * OPS_HEALTH_RULES.aiCapCaution) push('caution', '運営の鍵の AI の費用が全体の上限の 8 割を超えました', `${yen(p.usedJpy)} ／ ${yen(p.capJpy)}`, '会社一覧の「今月の AI」で、どの会社が使っているかを見る。要るなら設定で上限を見直す', 'page:settings');

@@ -24,6 +24,7 @@
  * 報告の全文は `.data/evals/decision-lenses/` に置く（版管理の対象外）。
  */
 
+import './eval-ai.mjs';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';

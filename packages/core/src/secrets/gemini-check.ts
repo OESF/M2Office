@@ -48,6 +48,7 @@ export async function checkGeminiText(apiKey: string, model: string, base = BASE
       signal: AbortSignal.timeout(20_000),
     });
     if (!res.ok) {
+      if (res.status === 402) return { ok: false, ms: Date.now() - started, error: 'この鍵の前払いの残高がなくなっています。Google AI Studio で残高を足してください' };
       const json = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
       return { ok: false, ms: Date.now() - started, error: json.error?.message ? refusalText(json.error.message) : `HTTP ${res.status}` };
     }

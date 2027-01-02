@@ -17,6 +17,7 @@
  * 会社の接続の認可や鍵は使わない（相手には何も送らない）。道具の一覧・説明・役割・引数の定義だけをデータベースから読む。
  */
 
+import './eval-ai.mjs';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';

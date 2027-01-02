@@ -32,6 +32,12 @@ export interface PlatformAiSettingsReader {
   read(): Promise<PlatformAiSettings>;
   /** 運営の鍵での全社の合計（円。`since` から）。 */
   platformTotal(since: Date): Promise<number>;
+  /** 運営の鍵での全社の、検索した言葉の数（`since` から）。 */
+  platformSearches(since: Date): Promise<number>;
+  /** 運営の鍵の残高がなくなっている印が付いているか。 */
+  balanceEmpty(): Promise<boolean>;
+  /** 残高がなくなった印を付ける・外す（マスター管理画面に出る）。 */
+  markBalance(empty: boolean): Promise<void>;
 }
 
 const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
@@ -56,6 +62,20 @@ export class PostgresPlatformAiSettingsReader implements PlatformAiSettingsReade
   async platformTotal(since: Date): Promise<number> {
     const { rows } = await this.pool.query('select m2o_ai_platform_total($1) as total', [since]);
     return Number(rows[0]?.total ?? 0);
+  }
+
+  async platformSearches(since: Date): Promise<number> {
+    const { rows } = await this.pool.query('select m2o_ai_platform_searches($1) as n', [since]);
+    return Number(rows[0]?.n ?? 0);
+  }
+
+  async balanceEmpty(): Promise<boolean> {
+    const { rows } = await this.pool.query('select m2o_platform_ai_balance() as at');
+    return !!rows[0]?.at;
+  }
+
+  async markBalance(empty: boolean): Promise<void> {
+    await this.pool.query('select m2o_mark_platform_ai_balance($1)', [empty]);
   }
 }
 
@@ -96,6 +116,7 @@ export class PlatformAiSource {
   private state: { stamp: string; key: string | null; llm: LlmProvider; research: ResearchProvider };
   private settings: PlatformAiSettings = { keyEnc: null, keySetAt: null, tenantCapJpy: null, platformCapJpy: null };
   private total = { at: 0, since: 0, value: 0 };
+  private emptied = false;
   private timer: ReturnType<typeof setInterval> | undefined;
 
   constructor(private readonly deps: {
@@ -164,11 +185,28 @@ export class PlatformAiSource {
     this.total.value += costJpy;
   }
 
+  /** 運営の鍵での全社の、検索した言葉の数（`since` から）。 */
+  platformSearches(since: Date): Promise<number> {
+    return this.deps.reader.platformSearches(since);
+  }
+
+  /**
+   * 運営の鍵の残高がなくなった・戻ったことを残す（仕様書 第20.2.8.6節）。変わったときだけ書く。
+   *
+   * @remarks 印は 1 分ごとに読み直すので、ほかのプロセスが付けた印も、答えが返ったプロセスが外せる
+   */
+  async markBalance(empty: boolean): Promise<void> {
+    if (!empty && !this.emptied) return;
+    this.emptied = empty;
+    await this.deps.reader.markBalance(empty);
+  }
+
   /** 設定を読み直す。鍵が変わっていれば、提供者を作り直す。 */
   async refresh(): Promise<void> {
     let s: PlatformAiSettings;
     try {
       s = await this.deps.reader.read();
+      this.emptied = await this.deps.reader.balanceEmpty();
     } catch (err) {
       this.deps.logger?.warn('運営の AI の設定を読めませんでした。前の設定のまま続けます', { err: err instanceof Error ? err.message : String(err) });
       return;

@@ -160,6 +160,8 @@ export interface OpsPlatformAiSettings {
   keySetBy: string | null;
   tenantCapJpy: number | null;
   platformCapJpy: number | null;
+  /** 運営の鍵の前払いの残高がなくなった時刻（なくなっていなければ `null`。仕様書 第20.2.8.6節）。 */
+  balanceEmptyAt: string | null;
 }
 
 export interface OperatorProfile {
@@ -730,7 +732,7 @@ export class OpsStore {
    */
   async platformAiSettings(): Promise<OpsPlatformAiSettings> {
     const { rows } = await this.pool.query(
-      `select p.gemini_key_enc is not null as key_set, p.gemini_key_tail, p.gemini_key_set_at, o.email as set_by, p.ai_tenant_cap_jpy, p.ai_platform_cap_jpy
+      `select p.gemini_key_enc is not null as key_set, p.gemini_key_tail, p.gemini_key_set_at, o.email as set_by, p.ai_tenant_cap_jpy, p.ai_platform_cap_jpy, p.ai_balance_empty_at
          from ops.platform_settings p left join ops.operators o on o.id = p.gemini_key_set_by where p.id = 1`,
     );
     const r = rows[0];
@@ -738,7 +740,19 @@ export class OpsStore {
     return {
       keySet: !!r?.key_set, keyTail: r?.gemini_key_tail ?? null, keySetAt: iso(r?.gemini_key_set_at ?? null), keySetBy: r?.set_by ?? null,
       tenantCapJpy: n(r?.ai_tenant_cap_jpy), platformCapJpy: n(r?.ai_platform_cap_jpy),
+      balanceEmptyAt: iso(r?.ai_balance_empty_at ?? null),
     };
+  }
+
+  /**
+   * 運営の鍵の残高がなくなった印を付ける（はじめの時刻を残す）・外す（仕様書 第20.2.8.6節）。
+   *
+   * @remarks 変わったときだけ書く。制度の見張りと、鍵を試したときに使う
+   */
+  async markPlatformBalance(empty: boolean): Promise<void> {
+    await this.pool.query(
+      `update ops.platform_settings set ai_balance_empty_at = case when $1::boolean then now() end
+        where id = 1 and (ai_balance_empty_at is null) = $1::boolean`, [empty]);
   }
 
   /** 画面で入れた運営の鍵（暗号化したもの）。無ければ `null`。試すときだけ使う。 */

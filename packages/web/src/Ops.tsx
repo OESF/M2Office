@@ -165,9 +165,9 @@ const PAGES: { id: OpsPage; label: string; icon: IconName }[] = [
 ];
 
 /**
- * 運営の鍵の全体の上限に近いか（第23.8.14節）。8 割と 10 割で、どの画面の上にも印を出す。5 分ごとに読み直す。
+ * 運営の鍵の残高がなくなったか、全体の上限に近いか（第20.2.8.6節・第23.8.14節）。残高切れと、上限の 8 割・10 割で、どの画面の上にも印を出す。5 分ごとに読み直す。
  *
- * @returns 出す文。上限を決めていない・8 割に届かないときは `null`
+ * @returns 出す文。残高があり、上限を決めていないか 8 割に届かないときは `null`
  */
 function usePlatformAiAlert(): string | null {
   const [text, setText] = useState<string | null>(null);
@@ -177,7 +177,8 @@ function usePlatformAiAlert(): string | null {
         const cap = s.platformCapJpy;
         const used = s.month.usedJpy;
         const yen = (v: number) => `${v.toLocaleString('ja-JP')} 円`;
-        setText(!cap || used < cap * 0.8 ? null : used >= cap
+        setText(s.balanceEmptyAt ? '運営の鍵の AI の残高がなくなり、体験版と制度の見張りの AI が止まっています。Google AI Studio で残高を足してください'
+          : !cap || used < cap * 0.8 ? null : used >= cap
           ? `運営の鍵の今月の AI の費用が全体の上限に達し、体験版の AI を止めています（${yen(used)} ／ ${yen(cap)}）`
           : `運営の鍵の今月の AI の費用が全体の上限の 8 割を超えました（${yen(used)} ／ ${yen(cap)}）`);
       }).catch(() => setText(null));

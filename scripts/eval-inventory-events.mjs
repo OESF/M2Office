@@ -17,6 +17,7 @@
  *   npm run eval:inventory-events -- --stub                # 見本の答えで、比べるところまでの仕組みを確かめる（推論を使わない）
  */
 
+import './eval-ai.mjs';
 import { tsImport } from 'tsx/esm/api';
 
 const argv = process.argv.slice(2);

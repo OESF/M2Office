@@ -15,6 +15,7 @@
  *   npm run eval:decision-review -- --yes --only "誤り 15,誤りなし（出店）" # 挙げた問いだけを回す（窓口の上限で測れなかった分など）
  */
 
+import './eval-ai.mjs';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';

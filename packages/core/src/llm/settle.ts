@@ -47,7 +47,9 @@ export function settleLlm(inner: LlmProvider): LlmProvider {
     if (!broken(first.text)) return first;
     const second = await ask();
     if (!second.text.trim() || (isCut(second) && broken(second.text))) throw new LlmCutOffError();
-    return { ...second, tokensUsed: first.tokensUsed + second.tokensUsed };
+    // 分けて数えた分も足す（費用は分けた数から出すため）
+    const sum = (k: 'inputTokens' | 'outputTokens' | 'cachedTokens') => (first[k] === undefined && second[k] === undefined ? {} : { [k]: (first[k] ?? 0) + (second[k] ?? 0) });
+    return { ...second, tokensUsed: first.tokensUsed + second.tokensUsed, ...sum('inputTokens'), ...sum('outputTokens'), ...sum('cachedTokens') };
   };
   // ほかの操作（埋め込み・画像・声）は、そのまま通す
   const wrapped = Object.assign(Object.create(inner) as LlmProvider, { complete: (req: LlmRequest) => settle(() => inner.complete(req)) });

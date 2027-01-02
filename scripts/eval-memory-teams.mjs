@@ -19,6 +19,7 @@
  * 並びの影響を見るため、学ぶときは 3 通りの並びで、ほかは同じ問いを 3 回ずつ回す。同時に 5 つまで呼ぶ。
  */
 
+import './eval-ai.mjs';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';

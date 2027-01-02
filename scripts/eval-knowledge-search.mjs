@@ -13,6 +13,7 @@
  *   npm run eval:knowledge-search -- --stub     # 見本の埋め込みで仕組みだけを確かめる（費用なし・結果は残さない）
  */
 
+import './eval-ai.mjs';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';

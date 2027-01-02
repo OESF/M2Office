@@ -14,6 +14,7 @@
  *   npm run eval:income-proofs -- --stub                   # 見本の答え（P-12 から）で、比べるところまでの仕組みを確かめる（推論は使わない）
  */
 
+import './eval-ai.mjs';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PDFDocument, rgb } from 'pdf-lib';

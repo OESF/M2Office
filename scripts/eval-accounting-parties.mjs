@@ -10,6 +10,7 @@
  *   npm run eval:accounting-parties -- --yes --tenant <会社>  # その会社の推論で回し、docs/evals/accounting-parties/results/<日付>.md に残す
  */
 
+import './eval-ai.mjs';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';

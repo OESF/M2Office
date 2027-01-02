@@ -12,10 +12,12 @@
  */
 
 import { MATERIAL_CHARS } from '../llm/material.js';
+import { LlmRequestError } from '../llm/gemini.js';
+import { geminiUsage, type GeminiUsage, type LlmUsage } from '../llm/usage.js';
 import { AI_WAIT_MS, aiWait } from '../llm/wait.js';
 
 /** 調べた結果。 */
-export interface ResearchResult {
+export interface ResearchResult extends LlmUsage {
   /** `gemini` は実際に調べた結果、`mock` は見本（実際には調べていない）。 */
   source: 'gemini' | 'mock';
   /** 調べた結果の文章。 */
@@ -24,9 +26,10 @@ export interface ResearchResult {
   sources: { title: string; url: string }[];
   /** 文のどの部分が、どの出典（`sources` の番号。0 から）によるか。分かるものだけ。 */
   supports?: { text: string; sources: number[] }[];
-  /** 使った検索の言葉。 */
+  /** 使った検索の言葉。Google は、この数で料金を数える（仕様書 第20.2.8.5節）。 */
   queries: string[];
-  tokensUsed: number;
+  /** 答えたモデル。 */
+  model?: string;
 }
 
 /** 1 つの文に添える出典の数の上限。 */
@@ -107,7 +110,7 @@ export class GeminiResearchProvider implements ResearchProvider {
       }),
       ...aiWait(this.timeoutMs),
     });
-    if (!res.ok) throw new Error(`調査の呼び出しに失敗しました（HTTP ${res.status}）`);
+    if (!res.ok) throw new LlmRequestError(`調査の呼び出しに失敗しました（HTTP ${res.status}）`, await res.text().catch(() => ''), res.status);
     const json = (await res.json()) as GeminiResponse;
     const candidate = json.candidates?.[0];
     // 思考のパーツは除く。本文だけをつなぐ
@@ -124,7 +127,7 @@ export class GeminiResearchProvider implements ResearchProvider {
         .map((s) => ({ text: s.segment?.text ?? '', sources: (s.groundingChunkIndices ?? []).map((i) => kept.indexOf(i)).filter((i) => i >= 0) }))
         .filter((s) => s.text && s.sources.length > 0),
       queries: gm?.webSearchQueries ?? [],
-      tokensUsed: json.usageMetadata?.totalTokenCount ?? 0,
+      ...geminiUsage(json.usageMetadata), model: this.model,
     };
   }
 }
@@ -138,7 +141,7 @@ interface GeminiResponse {
       groundingSupports?: { segment?: { text?: string }; groundingChunkIndices?: number[] }[];
     };
   }[];
-  usageMetadata?: { totalTokenCount?: number };
+  usageMetadata?: GeminiUsage;
 }
 
 /**

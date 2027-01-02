@@ -25,6 +25,7 @@
  * GEMINI_API_KEY（判定の役）・MODEL_REVIEW（判定の役のモデル。既定は第20.2.2節の「点検」）
  */
 
+import './eval-ai.mjs';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -51,7 +52,7 @@ const { renderDocx } = await tsImport('../packages/core/src/files/docx.ts', impo
 const { scoreEval, CONTRACT_REVIEW_AVOID, CONTRACT_REVIEW_MUST } = await tsImport('../packages/core/src/evals/score.ts', import.meta.url);
 const { judgeTwice, calibrateJudge, label, mergeUsage, quoteFound } = await tsImport('../packages/core/src/evals/judge.ts', import.meta.url);
 const { runReview, mustFix } = await tsImport('../packages/core/src/engine/review.ts', import.meta.url);
-const { OpenAiCompatibleProvider } = await tsImport('../packages/core/src/llm/gemini.ts', import.meta.url);
+const { OpenAiCompatibleProvider, evalFlex } = await tsImport('../packages/core/src/llm/gemini.ts', import.meta.url);
 const { defaultGeminiModels, costJpy } = await tsImport('../packages/core/src/llm/models.ts', import.meta.url);
 
 const argv = process.argv.slice(2);
@@ -79,7 +80,8 @@ if (!key) {
   console.error('判定の役に使う GEMINI_API_KEY がありません。業務を回す前に止めました');
   process.exit(1);
 }
-const judge = new OpenAiCompatibleProvider(key, models, process.env.GEMINI_BASE_URL ?? 'https://generativelanguage.googleapis.com/v1beta/openai');
+const judge = new OpenAiCompatibleProvider(key, models, process.env.GEMINI_BASE_URL ?? 'https://generativelanguage.googleapis.com/v1beta/openai',
+  'gemini', undefined, undefined, undefined, evalFlex());
 
 const day = new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10);
 /** 表の欄に入れられる形にする（逆斜線・縦棒と改行を逃がす。逆斜線を先に逃がし、「\|」で表が崩れないようにする）。 */

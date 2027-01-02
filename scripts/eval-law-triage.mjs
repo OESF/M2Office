@@ -16,6 +16,7 @@
  *   npm run eval:law-triage -- --stub --only R-10,N-11    # 決まった答えで、採点の終わりまで動くかだけを確かめる（推論は使わず、結果は残さない）
  */
 
+import './eval-ai.mjs';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';

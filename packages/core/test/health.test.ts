@@ -65,7 +65,7 @@ test('推論の包み: 成否と時間だけを残し、失敗の種類を状態
     const inner: LlmProvider = {
       name: 'gemini',
       complete: async () => {
-        if (fail) throw new LlmRequestError('LLM 呼び出しに失敗しました (503)', 'secret body');
+        if (fail) throw new LlmRequestError('LLM 呼び出しに失敗しました (503)', 'secret body', 503);
         return { text: 'ok', tokensUsed: 1 };
       },
     };
@@ -85,9 +85,10 @@ test('推論の包み: 成否と時間だけを残し、失敗の種類を状態
 });
 
 test('推論の失敗の種類', () => {
-  assert.equal(llmHealthKind(new LlmRequestError('x (429)', '')), 'busy');
-  assert.equal(llmHealthKind(new LlmRequestError('x (401)', '')), 'auth');
-  assert.equal(llmHealthKind(new LlmRequestError('x (404)', '')), 'not-found');
+  assert.equal(llmHealthKind(new LlmRequestError('x (429)', '', 429)), 'busy');
+  assert.equal(llmHealthKind(new LlmRequestError('x (401)', '', 401)), 'auth');
+  assert.equal(llmHealthKind(new LlmRequestError('x (404)', '', 404)), 'not-found');
+  assert.equal(llmHealthKind(new LlmRequestError('x (402)', '', 402)), 'balance');
   assert.equal(llmHealthKind(new LlmRequestError('x（届きませんでした）', '')), 'unreachable');
   assert.equal(llmHealthKind(new Error('boom')), 'error');
 });

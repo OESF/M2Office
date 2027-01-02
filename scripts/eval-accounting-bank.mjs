@@ -11,6 +11,7 @@
  *   ... --times 2                                         # 同じ問いを 2 回ずつ回す（答えの揺れを見る）
  */
 
+import './eval-ai.mjs';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';

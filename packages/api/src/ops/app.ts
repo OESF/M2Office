@@ -139,7 +139,7 @@ export function opsServerReader(deps: Pick<OpsDeps, 'store' | 'cloudBackupFile' 
       // 全体の状態の材料。読めなければ null にし、その区分を「読めませんでした」にする（推測しない）
       runtime().catch(() => null),
       store.tenantOverview().catch(() => null),
-      Promise.all([store.platformAiSettings(), store.platformAiTotal(start)]).then(([s, used]) => ({ usedJpy: Math.round(used), capJpy: s.platformCapJpy })).catch(() => null),
+      Promise.all([store.platformAiSettings(), store.platformAiTotal(start)]).then(([s, used]) => ({ usedJpy: Math.round(used), capJpy: s.platformCapJpy, balanceEmptyAt: s.balanceEmptyAt })).catch(() => null),
       // 余力の判断の材料（第23.8.7節「業務の待ちと余力」）。読めなければ判断を出さない
       store.capacityWeek().catch(() => null),
     ]);
@@ -1065,7 +1065,7 @@ export function opsApp(deps: OpsDeps): Hono<OpsEnv> {
         // 配備の設定の鍵は試さずに入るので、つながった鍵などの貼り間違いをここで見せる
         problem: !s.keySet && aiDeps.env.key ? geminiKeyProblem(aiDeps.env.key) : null },
       tenantCapJpy: s.tenantCapJpy, platformCapJpy: s.platformCapJpy, envTenantCapJpy: aiDeps.env.tenantCapJpy,
-      month: { month, usedJpy: Math.round(used) },
+      month: { month, usedJpy: Math.round(used) }, balanceEmptyAt: s.balanceEmptyAt,
     });
   });
   app.put('/v1/ops/settings/ai/key', async (c) => {
@@ -1082,6 +1082,7 @@ export function opsApp(deps: OpsDeps): Hono<OpsEnv> {
       return c.json({ error: `入れた鍵（末尾 ${apiKey.slice(-4)}）は保存していません。${r.error}` }, 400);
     }
     await store.setPlatformAiKey(aiDeps.box.encrypt(apiKey), apiKey.slice(-4), op.id);
+    await store.markPlatformBalance(false);
     await store.audit(op.id, 'settings.ai_key', 'settings', 'ai', { tail: apiKey.slice(-4) });
     return c.json({ ok: true, ms: r.ms });
   });
@@ -1103,6 +1104,7 @@ export function opsApp(deps: OpsDeps): Hono<OpsEnv> {
     if (!key) return c.json({ ok: false, ms: 0, error: '運営の鍵が入っていません' });
     const problem = geminiKeyProblem(key);
     const r = problem ? { ok: false as const, ms: 0, error: problem } : await checkKey(key);
+    if (r.ok) await store.markPlatformBalance(false);
     await store.audit(c.get('operator').id, 'settings.ai_test', 'settings', 'ai', { ok: r.ok });
     return c.json({ ...r, source: enc ? 'screen' : 'env', tail: key.slice(-4) });
   });

@@ -32,6 +32,7 @@ function memoryStore() {
       }
       return { costJpy: xs.reduce((a, r) => a + r.costJpy, 0), calls: xs.length, byUser: [...byUser.values()], byPurpose: [...byPurpose.values()] };
     },
+    searches: async (_t, since) => rows.filter((r) => r.at >= since).reduce((a, r) => a + (r.searches ?? 0), 0),
     monthly: async (_t, since) => {
       const m = new Map<string, { month: string; costJpy: number; calls: number; firstAt: Date }>();
       for (const r of rows.filter((x) => x.at >= since)) {
@@ -184,7 +185,7 @@ test('画像と動画の費用: 画像はモデルごとの 1 枚の値段、動
 test('運営の鍵の全体の上限: 運営の鍵の会社だけを止め、管理者に月に 1 度知らせる。記録に運営の鍵の印を付ける（第23.8.14節）', async () => {
   let total = 900;
   const added: number[] = [];
-  const platform = { platformCapJpy: () => 1000, platformTotal: async () => total, addPlatformUsage: (v: number) => { added.push(v); } };
+  const platform = { platformCapJpy: () => 1000, platformTotal: async () => total, addPlatformUsage: (v: number) => { added.push(v); }, platformSearches: async () => 0, markBalance: async () => undefined };
   const make = (source: 'platform' | 'tenant') => {
     const mem = memoryStore();
     const sent: Notification[] = [];

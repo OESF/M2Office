@@ -9,7 +9,7 @@
 
 import type { Logger } from '../log/logger.js';
 import type { GeminiModels } from '../secrets/tenant-ai.js';
-import type { ModelTier } from './provider.js';
+import type { LlmResponse, ModelTier } from './provider.js';
 
 /**
  * 1 モデルあたりの値段（100 万トークンあたりの米ドル、文章の場合）。
@@ -149,22 +149,71 @@ export function usdJpy(env: Record<string, string | undefined> = process.env): n
   return Number.isFinite(v) && v > 0 ? v : 155;
 }
 
+/** キャッシュから読めた入力の割合の値段（Gemini 4 の系統は 95% 引き。2027-01-02 に Google のキャッシュの頁で確認）。 */
+const GEMINI_4_CACHE_READ = 0.05;
+/** ほかのモデル（2.5・3 の系統）のキャッシュの割合の値段（90% 引き）。 */
+const CACHE_READ = 0.1;
+
+/** キャッシュに書く分が有料になるモデル（Gemini 4 の系統。同上）。 */
+const CACHE_WRITE_MODELS = new Set(['gemini-4-hydrogen', 'gemini-4-neon', 'gemini-4-carbon', 'gemini-4-argon', 'gemini-helium']);
+/** キャッシュに書く分の値段（入力の単価の倍率）と、有料になる日、書かれる最小の入力の数。 */
+const CACHE_WRITE = { from: '2027-01-12', rate: 1.25, minTokens: 4_096 };
+
+/** 費用の数え方に関わる、使い方の違い。 */
+export interface CostOptions {
+  /** 入力のうち、キャッシュから読めた分。 */
+  cachedTokens?: number | undefined;
+  /** 実際に使われた口。`flex` なら半額（仕様書 第20.2.8.7節）。 */
+  serviceTier?: string | undefined;
+}
+
+/**
+ * 入力の費用を、ふつうの入力いくつ分に当たるかで数える（キャッシュから読めた分は安く、書く分は高い）。
+ *
+ * @remarks どれだけ書いたかは返事に無いので、まとまった入力（4,096 トークン以上）は、読めた分を除いてすべて書いたとみなす（少なく見せない）
+ */
+function inputUnits(model: string, input: number, cached: number, at: Date): number {
+  const name = model.replace(/^models\//, '');
+  const read = MODEL_PRICES[name] ? Math.min(cached, input) : 0;
+  const rest = input - read;
+  const gemini4 = CACHE_WRITE_MODELS.has(name);
+  const written = gemini4 && input >= CACHE_WRITE.minTokens && at.toISOString().slice(0, 10) >= CACHE_WRITE.from;
+  return read * (gemini4 ? GEMINI_4_CACHE_READ : CACHE_READ) + rest * (written ? CACHE_WRITE.rate : 1);
+}
+
 /**
  * 1 回の呼び出しの概算費用（円）。
  *
  * @param model 実際に使ったモデル名。分からなければ空文字
- * @param inputTokens 入力のトークン数
- * @param outputTokens 出力のトークン数
+ * @param inputTokens 入力のトークン数（キャッシュから読めた分を含む）
+ * @param outputTokens 出力のトークン数（考えた分を含む）
  *
  * @remarks
  * 入力と出力は単価が違う（出力は 5〜10 倍）。**まとめて数えると実態から外れる。**
  * 表に無いモデルは、費用を少なく見せないよう最も高い単価で見積もる。
  */
-export function costJpy(model: string, inputTokens: number, outputTokens: number, at: Date = new Date()): number {
+export function costJpy(model: string, inputTokens: number, outputTokens: number, at: Date = new Date(), opts: CostOptions = {}): number {
   const price = modelPrice(model, at) ?? UNKNOWN_MODEL_PRICE;
-  const usd = (inputTokens * price.inputUsd + outputTokens * price.outputUsd) / 1_000_000;
+  const half = opts.serviceTier === 'flex' ? 0.5 : 1;
+  const usd = half * (inputUnits(model, inputTokens, opts.cachedTokens ?? 0, at) * price.inputUsd + outputTokens * price.outputUsd) / 1_000_000;
   // 小数 4 桁まで残す。1 回の呼び出しは 0.01 円に満たないことがある
   return Math.round(usd * usdJpy() * 10_000) / 10_000;
+}
+
+/** 推論の応答のうち、費用の計算に使う所。 */
+export type PricedResponse = Pick<LlmResponse, 'tokensUsed' | 'inputTokens' | 'outputTokens' | 'cachedTokens' | 'serviceTier' | 'model'>;
+
+/**
+ * 応答から、入力・出力と概算費用（円）を出す（仕様書 第21.4.1節）。**推論の費用は、どこでもこれで数える。**
+ *
+ * @param res 推論の応答
+ * @param at 呼び出しの時点。省けばいま
+ * @remarks 入力と出力に分けて返らないときは、すべて出力とみなす（少なく見せない）
+ */
+export function responseCost(res: PricedResponse, at: Date = new Date()): { input: number; output: number; costJpy: number } {
+  const input = res.inputTokens ?? (res.outputTokens === undefined ? 0 : Math.max(0, res.tokensUsed - res.outputTokens));
+  const output = res.outputTokens ?? Math.max(0, res.tokensUsed - input);
+  return { input, output, costJpy: costJpy(res.model ?? '', input, output, at, res) };
 }
 
 /**
@@ -173,9 +222,10 @@ export function costJpy(model: string, inputTokens: number, outputTokens: number
  * @remarks 音声の入力の単価は、少なく見積もらないよう、文章の入力の単価の 3 倍か 100 万トークンあたり 1 ドルの大きいほうで数える
  * （2.5 系の料金表の音声と文章の比を当てた見積もり。Google の料金表で確かめ直す）。入力には指示の文も入るが、ほとんどが音声なので分けない
  */
-export function audioCostJpy(model: string, inputTokens: number, outputTokens: number, at: Date = new Date()): number {
+export function audioCostJpy(model: string, inputTokens: number, outputTokens: number, at: Date = new Date(), opts: CostOptions = {}): number {
   const price = modelPrice(model, at) ?? UNKNOWN_MODEL_PRICE;
-  const usd = (inputTokens * Math.max(price.inputUsd * 3, 1) + outputTokens * price.outputUsd) / 1_000_000;
+  const half = opts.serviceTier === 'flex' ? 0.5 : 1;
+  const usd = half * (inputUnits(model, inputTokens, opts.cachedTokens ?? 0, at) * Math.max(price.inputUsd * 3, 1) + outputTokens * price.outputUsd) / 1_000_000;
   return Math.round(usd * usdJpy() * 10_000) / 10_000;
 }
 

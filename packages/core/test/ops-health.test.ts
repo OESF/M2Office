@@ -87,6 +87,8 @@ test('区分ごとの決まり: ディスク 90% は警戒、バックアップ�
   const ten = opsHealth({ tenants: [tenant('甲社', 10, 5), tenant('乙社', 3, 3), tenant('丙社', 0, 0, 2)] }, now);
   assert.deepEqual(ten.items.map((i) => [i.title, i.guide]), [['失敗が多い会社が 1 社あります', 'page:tenants'], ['重い不正の兆しがある会社が 1 社あります', 'page:tenants']]);
   assert.equal(opsHealth({ platformAi: { usedJpy: 10000, capJpy: 10000 } }, now).items[0]?.level, 'alert');
+  const empty = opsHealth({ platformAi: { usedJpy: 10, capJpy: null, balanceEmptyAt: '2026-12-24T01:00:00Z' } }, now).items[0];
+  assert.deepEqual([empty?.level, empty?.title, empty?.guide], ['alert', '運営の鍵の AI の残高がなくなりました', 'page:settings']);
   assert.equal(opsHealth({ platformAi: { usedJpy: 8500, capJpy: 10000 } }, now).items[0]?.level, 'caution');
   assert.equal(opsHealth({ status: { ...status, ai: { today: 0, month: 3000, lastMonthSamePeriod: 1000 } } }, now).items.some((i) => i.title === 'AI の費用が前の月の 2 倍を超えました'), true);
 });

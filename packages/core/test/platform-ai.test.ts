@@ -14,7 +14,7 @@ const box = { decrypt: (v: string) => v.replace(/^enc:/, '') };
 
 function source(settings: () => PlatformAiSettings | Error, testMode = false) {
   return new PlatformAiSource({
-    reader: { read: async () => { const s = settings(); if (s instanceof Error) throw s; return s; }, platformTotal: async () => 0 },
+    reader: { read: async () => { const s = settings(); if (s instanceof Error) throw s; return s; }, platformTotal: async () => 0, platformSearches: async () => 0, balanceEmpty: async () => false, markBalance: async () => undefined },
     box, base: { llm: envLlm, research: envResearch, platformKey: null, testMode, baseUrl: 'https://example.invalid' },
     envTenantCapJpy: 2000, models: defaultGeminiModels(),
   });

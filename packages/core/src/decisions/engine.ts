@@ -17,7 +17,7 @@ import {
   type DecisionLean, type DecisionMaterial, type DecisionReport, type DecisionReview, type DecisionTurn,
 } from '@m2office/shared';
 import { completeStreaming, type LlmProvider, type LlmResponse } from '../llm/provider.js';
-import { costJpy } from '../llm/models.js';
+import { responseCost } from '../llm/models.js';
 import { runReview } from '../engine/review.js';
 import { materialChars } from '../llm/material.js';
 import { AiLimitError, currentAiUsage, withAiUsage } from '../usage/ai-usage.js';
@@ -129,7 +129,7 @@ export class DecisionEngine {
       if (err instanceof AiLimitError) {
         await store.update(tenantId, sessionId, {
           status: 'stopped', endReason: 'cost', progress: '',
-          endNote: `AI の費用の上限に当たったため、討論を終えました（${err.message}）。上限のため推論を呼べないので、報告はまとめられませんでした`,
+          endNote: `AI を使えなくなったため、討論を終えました（${err.message}）。推論を呼べないので、報告はまとめられませんでした`,
         });
         return;
       }
@@ -154,7 +154,7 @@ export class DecisionEngine {
       const cost = err instanceof AiLimitError;
       await store.update(tenantId, sessionId, {
         status: 'stopped', endReason: cost ? 'cost' : 'stopped', progress: '',
-        endNote: cost ? 'AI の費用の上限に当たったため、報告はまとめられませんでした' : '途中で止めました（報告はまとめられませんでした）',
+        endNote: cost ? 'AI の上限か残高切れのため、報告はまとめられませんでした' : '途中で止めました（報告はまとめられませんでした）',
       });
     }
   }
@@ -216,8 +216,7 @@ class RunContext {
 
   private addCost(res: LlmResponse): void {
     if (this.llm.name === 'local' || this.llm.name === 'stub') return;
-    const input = res.inputTokens ?? res.tokensUsed;
-    this.cost += costJpy(res.model ?? '', input, res.outputTokens ?? 0);
+    this.cost += responseCost(res).costJpy;
     this.costDirty = true;
   }
 

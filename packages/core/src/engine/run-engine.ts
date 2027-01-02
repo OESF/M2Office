@@ -28,7 +28,7 @@ import {
 } from '@m2office/shared';
 import type { Repository } from '../repository/types.js';
 import type { LlmMessage, LlmProvider, LlmResponse } from '../llm/provider.js';
-import { imageModel, costJpy } from '../llm/models.js';
+import { imageModel, responseCost } from '../llm/models.js';
 import { ARGS_UNKNOWN_NOTE, argsUnknown, validateToolArgs, type PreparedCall, type Tool, type ToolContext, type ToolRegistry } from '../tools/registry.js';
 import { ConnectorUnavailableError, type WorkspaceConnector } from '../connectors/types.js';
 import type { FileStore } from '../files/store.js';
@@ -2532,11 +2532,7 @@ export class RunEngine {
  * 返さないときは、費用を少なく見せないよう**すべて出力とみなす**（仕様書 第21.4節）。
  */
 export function costOf(res: LlmResponse): number {
-  const model = res.model ?? '';
-  if (res.inputTokens !== undefined || res.outputTokens !== undefined) {
-    return costJpy(model, res.inputTokens ?? 0, res.outputTokens ?? 0);
-  }
-  return costJpy(model, 0, res.tokensUsed);
+  return responseCost(res).costJpy;
 }
 
 /**

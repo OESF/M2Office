@@ -63,8 +63,12 @@ export interface LlmResponse {
    * @remarks 入力と出力は単価が違う（出力は 5〜10 倍）。費用の計算に要る（仕様書 第21.4節）。
    */
   inputTokens?: number;
-  /** 出力のトークン数。分かるときだけ入れる。 */
+  /** 出力のトークン数（考えた分を含む）。分かるときだけ入れる。 */
   outputTokens?: number;
+  /** 入力のうち、キャッシュから読めた分（安い単価で数える）。返事に数があるときだけ入れる。 */
+  cachedTokens?: number;
+  /** 実際に使われた口（`flex` は半額。仕様書 第20.2.8.7節）。返事にあるときだけ入れる。 */
+  serviceTier?: string;
   /** 実際に使ったモデル名。費用の単価を引くのに使う。分からなければ入れない。 */
   model?: string;
   /**
@@ -120,6 +124,8 @@ export interface LlmTranscribeResponse {
   /** 入力（音声と指示）のトークン数と、出力のトークン数。費用に数える。 */
   inputTokens: number;
   outputTokens: number;
+  cachedTokens?: number;
+  serviceTier?: string;
 }
 
 /**

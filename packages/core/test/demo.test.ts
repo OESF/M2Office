@@ -165,6 +165,7 @@ function memoryStore() {
       return { costJpy: xs.reduce((a, r) => a + r.costJpy, 0), calls: xs.length, byUser: [], byPurpose: [] };
     },
     monthly: async () => [],
+    searches: async () => 0,
     daily: async () => [],
     markAlert: async (_t, month, level, userId) => { const k = `${month}/${level}/${userId}`; if (alerts.has(k)) return false; alerts.add(k); return true; },
     prune: async () => 0,

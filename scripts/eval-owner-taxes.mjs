@@ -15,6 +15,7 @@
  *   npm run eval:owner-taxes -- --stub                # 見本の答えで、比べるところまでの仕組みを確かめる（推論も外のページも使わない）
  */
 
+import './eval-ai.mjs';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PDFDocument, rgb } from 'pdf-lib';

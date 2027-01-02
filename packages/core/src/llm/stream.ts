@@ -4,12 +4,14 @@
  */
 
 import type { LlmMessage, LlmResponse, LlmTextSink } from './provider.js';
+import { chatUsage, type ChatUsage } from './usage.js';
 
 /** 1 つの切れ端（`data:` の行の JSON）。 */
 interface ChatChunk {
   model?: string;
   choices?: { delta?: { content?: string | null }; finish_reason?: string | null }[];
-  usage?: { total_tokens?: number; prompt_tokens?: number; completion_tokens?: number } | null;
+  usage?: ChatUsage | null;
+  service_tier?: string;
 }
 
 /**
@@ -31,6 +33,7 @@ export async function readChatStream(res: Response, messages: LlmMessage[], fall
   let text = '';
   let model = fallbackModel;
   let usage: ChatChunk['usage'] = null;
+  let tier: string | undefined;
   let finishReason = '';
   const handle = (line: string) => {
     const t = line.trim();
@@ -41,6 +44,7 @@ export async function readChatStream(res: Response, messages: LlmMessage[], fall
     try { chunk = JSON.parse(data) as ChatChunk; } catch { return; }
     if (typeof chunk.model === 'string' && chunk.model) model = chunk.model;
     if (chunk.usage) usage = chunk.usage;
+    if (chunk.service_tier) tier = chunk.service_tier;
     const stopped = chunk.choices?.[0]?.finish_reason;
     if (stopped) finishReason = stopped;
     const piece = chunk.choices?.[0]?.delta?.content;
@@ -69,9 +73,9 @@ export async function readChatStream(res: Response, messages: LlmMessage[], fall
     buf += decoder.decode();
     if (buf) handle(buf);
   }
-  const used = usage as ChatChunk['usage'];
+  const used = chatUsage(usage as ChatChunk['usage'], tier);
   const est = estimateTokens(messages, text);
-  const input = used?.prompt_tokens ?? est.input;
-  const output = used?.completion_tokens ?? est.output;
-  return { text, tokensUsed: used?.total_tokens ?? input + output, inputTokens: input, outputTokens: output, model, ...(finishReason ? { finishReason } : {}) };
+  const input = used.inputTokens ?? est.input;
+  const output = used.outputTokens ?? est.output;
+  return { text, ...used, tokensUsed: used.tokensUsed || input + output, inputTokens: input, outputTokens: output, model, ...(finishReason ? { finishReason } : {}) };
 }

@@ -13,6 +13,7 @@ import { EMBEDDING_DIMENSIONS, type LlmEmbedRequest, type LlmEmbedResponse, type
 import { readChatStream } from './stream.js';
 import { AI_WAIT_MS, aiWait } from './wait.js';
 import { LlmRequestError } from './gemini.js';
+import { chatUsage, type ChatUsage } from './usage.js';
 
 /** ローカル AI の設定。 */
 export interface LocalLlmConfig {
@@ -79,7 +80,7 @@ export class LocalLlmProvider implements LlmProvider {
     } catch (err) {
       throw new LlmRequestError('ローカル AI に届きませんでした', err instanceof Error ? err.message : String(err));
     }
-    if (!res.ok) throw new LlmRequestError(`ローカル AI の埋め込みに失敗しました (${res.status})`, await res.text().catch(() => ''));
+    if (!res.ok) throw new LlmRequestError(`ローカル AI の埋め込みに失敗しました (${res.status})`, await res.text().catch(() => ''), res.status);
     const json = await res.json() as { data?: { embedding?: number[]; index?: number }[]; usage?: { prompt_tokens?: number } };
     const data = [...(json.data ?? [])].sort((a, b) => (a.index ?? 0) - (b.index ?? 0));
     const vectors = data.map((d) => d.embedding ?? []);
@@ -174,20 +175,17 @@ export class LocalLlmProvider implements LlmProvider {
     } catch (err) {
       throw new LlmRequestError('ローカル AI に届きませんでした', err instanceof Error ? err.message : String(err));
     }
-    if (!res.ok) throw new LlmRequestError(`ローカル AI の呼び出しに失敗しました (${res.status})`, await res.text().catch(() => ''));
+    if (!res.ok) throw new LlmRequestError(`ローカル AI の呼び出しに失敗しました (${res.status})`, await res.text().catch(() => ''), res.status);
     return res;
   }
 
   private toResponse(json: Record<string, unknown>, model: string): LlmResponse {
     const choices = json['choices'] as { message?: { content?: string }; finish_reason?: string }[] | undefined;
     const finishReason = choices?.[0]?.finish_reason;
-    const used = (json['usage'] ?? {}) as { total_tokens?: number; prompt_tokens?: number; completion_tokens?: number };
     return {
       ...(finishReason ? { finishReason } : {}),
       text: choices?.[0]?.message?.content ?? '',
-      tokensUsed: used.total_tokens ?? (used.prompt_tokens ?? 0) + (used.completion_tokens ?? 0),
-      ...(used.prompt_tokens !== undefined ? { inputTokens: used.prompt_tokens } : {}),
-      ...(used.completion_tokens !== undefined ? { outputTokens: used.completion_tokens } : {}),
+      ...chatUsage(json['usage'] as ChatUsage | undefined),
       model: typeof json['model'] === 'string' ? json['model'] : model,
     };
   }

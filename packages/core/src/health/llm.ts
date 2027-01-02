@@ -5,7 +5,7 @@
  * 依頼と応答の中身は残さない。
  */
 
-import { LlmRequestError } from '../llm/gemini.js';
+import { isBalanceError, LlmRequestError } from '../llm/gemini.js';
 import type { LlmProvider, LlmRequest, LlmResponse } from '../llm/provider.js';
 import { recordHealth } from './recorder.js';
 
@@ -15,8 +15,8 @@ import { recordHealth } from './recorder.js';
  * @remarks 状態の符号だけを見る（応答の文は見ない）
  */
 export function llmHealthKind(err: unknown): string {
-  const m = err instanceof LlmRequestError ? /\((\d{3})\)/.exec(err.message) : null;
-  const status = m ? Number(m[1]) : null;
+  const status = err instanceof LlmRequestError ? (err.status ?? null) : null;
+  if (isBalanceError(err)) return 'balance';
   if (err instanceof LlmRequestError && /届きませんでした/.test(err.message)) return 'unreachable';
   if (status === 429) return 'busy';
   if (status === 408) return 'timeout';

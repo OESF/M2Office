@@ -343,12 +343,14 @@ test('運営の AI の設定: 鍵は試して通ったときだけ暗号化し�
   Object.assign(store, {
     platformAiSettings: async () => ({ keySet: !!saved.enc, keyTail: saved.tail, keySetAt: saved.enc ? '2026-10-29T00:00:00Z' : null, keySetBy: saved.enc ? 'admin@ops.example' : null, tenantCapJpy: saved.tenantCap, platformCapJpy: saved.platformCap }),
     platformAiTotal: async () => 1234.4,
+    markPlatformBalance: async (empty: boolean) => { balance.push(empty); },
     platformAiKeyEnc: async () => saved.enc,
     setPlatformAiKey: async (enc: string | null, tail: string | null) => { saved.enc = enc; saved.tail = tail; },
     setPlatformAiCaps: async (t: number | null, p: number | null) => { saved.tenantCap = t; saved.platformCap = p; },
     audit: async (_o: string, action: string) => { audits.push(action); },
   });
   const checked: string[] = [];
+  const balance: boolean[] = [];
   const platformAi = {
     box: { encrypt: (v: string) => `enc:${v}`, decrypt: (v: string) => v.replace(/^enc:/, '') },
     env: { key: 'AIzaEnvKey000000000000wxyz', tenantCapJpy: 3000 },
@@ -382,6 +384,7 @@ test('運営の AI の設定: 鍵は試して通ったときだけ暗号化し�
   const tested = await (await call(mon, 'POST', '/test')).json() as { ok: boolean; source: string; tail: string };
   assert.equal(tested.tail, 'GOOD', 'どの鍵を試したかを末尾で返す');
   assert.deepEqual([tested.ok, tested.source, checked.at(-1)], [true, 'screen', 'AIzaScreenKey00000000GOOD']);
+  assert.deepEqual(balance, [false, false, false], '通る鍵を入れるか試して通れば、残高切れの印を外す');
   // 上限
   assert.equal((await call(admin, 'PUT', '/limits', { tenantCapJpy: 5000, platformCapJpy: -1 })).status, 400);
   assert.equal((await call(admin, 'PUT', '/limits', { tenantCapJpy: 5000, platformCapJpy: '' })).status, 200);

@@ -14,6 +14,7 @@
  * 文はまとめて渡す（M2Office も 60 件ずつまとめて確かめる）。並びの影響を見るため、3 通りの並びで回す。
  */
 
+import './eval-ai.mjs';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';

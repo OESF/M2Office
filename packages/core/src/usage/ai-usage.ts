@@ -8,6 +8,9 @@
  * 上限は月（日本の時刻の 1 日 0 時から）の円で数える。会社の上限の 8 割と 10 割で管理者に、1 人の上限に当たった人には本人に知らせる。
  * 10 割を超えたら新しい AI の利用を止める（第21.2.3節）。**始まっている業務の実行は止めない**（途中で切ると中途半端な状態が残るため）。
  * ローカル AI は費用 0 円で残し、上限には数えない。
+ *
+ * 前払いの残高がなくなって断られたときも、ここで受ける（第20.2.8.6節）。上限と同じ {@link AiLimitError} に直すので、
+ * 秘書・業務・声・裏の処理は、上限に当たったときと同じ道で、わけを伝えて止まる。
  */
 
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -15,11 +18,13 @@ import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { createPool } from '../repository/pool.js';
 import { DEFAULT_AI_PER_USER_SHARE, type AiLimitSettings, type Notification } from '@m2office/shared';
+import { deploymentFromEnv } from '../llm/policy.js';
+import { isBalanceError } from '../llm/gemini.js';
 import type { LlmProvider, LlmResponse } from '../llm/provider.js';
 import type { ResearchProvider } from '../research/provider.js';
 import type { Repository } from '../repository/types.js';
 import { fillMonths, monthStart, monthView, previousRange, shiftMonth, AI_USAGE_MONTHS, type AiUsageMonth, type AiUsageMonthView } from './months.js';
-import { audioCostJpy, costJpy, imageUsd, modelPrice, UNKNOWN_MODEL_PRICE, usdJpy, VIDEO_USD_PER_SECOND } from '../llm/models.js';
+import { audioCostJpy, costJpy, imageUsd, modelPrice, responseCost, UNKNOWN_MODEL_PRICE, usdJpy, VIDEO_USD_PER_SECOND } from '../llm/models.js';
 
 /** 誰の・何のための呼び出しか。 */
 export interface AiUsageScope {
@@ -47,9 +52,9 @@ export function currentAiUsage(): AiUsageScope | undefined {
   return scopeStore.getStore();
 }
 
-/** 上限に当たって、新しい AI の利用を止めたことを伝える。API は 429 にする。 */
+/** 上限に当たったか残高がなくなって、AI を使えないことを伝える。API は 429 にする。 */
 export class AiLimitError extends Error {
-  constructor(message: string, readonly scope: 'company' | 'user' | 'platform' | 'trial') {
+  constructor(message: string, readonly scope: 'company' | 'user' | 'platform' | 'trial' | 'balance') {
     super(message);
     this.name = 'AiLimitError';
   }
@@ -63,6 +68,10 @@ export const AI_LIMIT_USER_MESSAGE = 'あなたの今月の AI の利用が、1 
 export const AI_LIMIT_PLATFORM_MESSAGE = '運営の側の今月の AI の上限に達したため、AI を使えません。管理者から運営にご連絡ください';
 /** 体験版の期間を通した上限に当たったときの文（第23.3.2節「AI」）。 */
 export const AI_LIMIT_TRIAL_MESSAGE = '体験版の AI の利用の上限に達しました。AI を使わない機能は、期限まで使えます';
+/** 会社の鍵の前払いの残高がなくなったときの文（第20.2.8.6節）。 */
+export const AI_BALANCE_MESSAGE = 'AI の残高がなくなりました。管理者にご確認ください';
+/** 運営の鍵の残高がなくなったときの文。 */
+export const AI_BALANCE_PLATFORM_MESSAGE = '運営の側の AI の残高がなくなったため、AI を使えません。運営にご連絡ください';
 
 /** 1 回の呼び出しの記録。 */
 export interface AiUsageEntry {
@@ -73,6 +82,8 @@ export interface AiUsageEntry {
   outputTokens: number;
   /** 画像の枚数・動画の秒など、トークンで数えないもの。 */
   units: number;
+  /** 検索した言葉の数（Web の調べもの）。Google は、この数で料金を数える。 */
+  searches?: number;
   costJpy: number;
   local: boolean;
   runId: string | null;
@@ -95,6 +106,8 @@ export interface AiUsageStore {
   totals(tenantId: string, since: Date, until?: Date): Promise<AiUsageTotals>;
   /** 日本の月ごとの合計と、その月のいちばん古い記録の時刻（古い順。記録の無い月は入らない）。`since` から。 */
   monthly(tenantId: string, since: Date): Promise<(AiUsageMonth & { firstAt: Date })[]>;
+  /** 検索した言葉の数の合計。`since` から。 */
+  searches(tenantId: string, since: Date): Promise<number>;
   /** 日ごとの費用（日本の日付 → 円）。`since` から。 */
   daily(tenantId: string, since: Date): Promise<{ day: string; costJpy: number }[]>;
   /** 知らせを送った印を付ける。初めてなら `true`（月に 1 度だけ送るため）。 */
@@ -132,9 +145,15 @@ export class PostgresAiUsageStore implements AiUsageStore {
   }
 
   async insert(tenantId: string, e: AiUsageEntry): Promise<void> {
-    await this.q(tenantId, `insert into ai_usage (tenant_id, user_id, purpose, model, input_tokens, output_tokens, units, cost_jpy, local, run_id, platform_key)
-      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
-    [tenantId, e.userId, e.purpose.slice(0, 80), e.model, Math.round(e.inputTokens), Math.round(e.outputTokens), e.units, e.costJpy, e.local, e.runId, !!e.platformKey]);
+    await this.q(tenantId, `insert into ai_usage (tenant_id, user_id, purpose, model, input_tokens, output_tokens, units, cost_jpy, local, run_id, platform_key, searches)
+      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+    [tenantId, e.userId, e.purpose.slice(0, 80), e.model, Math.round(e.inputTokens), Math.round(e.outputTokens), e.units, e.costJpy, e.local, e.runId, !!e.platformKey, e.searches ?? 0]);
+  }
+
+  async searches(tenantId: string, since: Date): Promise<number> {
+    const rows = await this.q<{ n: number }>(tenantId,
+      'select coalesce(sum(searches), 0)::int as n from ai_usage where tenant_id = $1 and at >= $2 and not local', [tenantId, since.toISOString()]);
+    return rows[0]?.n ?? 0;
   }
 
   async totals(tenantId: string, since: Date, until?: Date): Promise<AiUsageTotals> {
@@ -239,6 +258,10 @@ export interface PlatformAiCap {
   platformTotal(since: Date): Promise<number>;
   /** 手元で使った分を、覚えている合計に足す。 */
   addPlatformUsage(costJpy: number): void;
+  /** 運営の鍵での全社の、検索した言葉の数（`since` から）。 */
+  platformSearches(since: Date): Promise<number>;
+  /** 運営の鍵の残高がなくなった・戻ったことを残す（マスター管理画面に出る）。 */
+  markBalance(empty: boolean): Promise<void>;
 }
 
 export interface AiUsageMeterDeps {
@@ -250,6 +273,8 @@ export interface AiUsageMeterDeps {
   platformCap: number | null | (() => number | null);
   /** 運営の鍵の全体の上限。無ければ確かめない。 */
   platform?: PlatformAiCap;
+  /** 会社の鍵が無いときに使う鍵が、会社とは別の運営のものか（クラウドの形）。残高切れの文と知らせ先を分ける。 */
+  operatorKey?: boolean;
   /**
    * 体験版の期間を通した上限（第23.3.2節「AI」）。体験用の会社なら上限（円）と始めた日時を返し、ほかの会社は `null`。
    * 月の上限ではなく、月をまたいでも戻らない
@@ -267,6 +292,12 @@ export interface AiUsageMeterDeps {
 /** 合計を覚えておく時間（ミリ秒）。呼び出しのたびにデータベースを数えないため。 */
 const CACHE_MS = 60_000;
 
+/** 残高がなくなったあと、裏の処理を休む時間（ミリ秒。第20.2.8.6節）。過ぎたら 1 回だけ試す。 */
+const BALANCE_PAUSE_MS = 3_600_000;
+
+/** 運営の鍵を使う会社の、残高と検索の数を覚える名前（同じ鍵なので 1 つにまとめる）。 */
+const PLATFORM = '*platform';
+
 /**
  * AI の利用の記録と上限の確かめ。
  *
@@ -277,7 +308,92 @@ export class AiUsageMeter {
   private readonly sources = new Map<string, { at: number; source: 'platform' | 'tenant' | 'none' }>();
   private readonly trials = new Map<string, { at: number; info: { capJpy: number; since: Date } | null; total: number }>();
 
+  /** 残高がなくなった鍵と、裏の処理を休む期限。 */
+  private readonly emptied = new Map<string, number>();
+  /** 鍵ごとの、今月の検索した言葉の数（1 分覚え、その間は手元で足す）。 */
+  private readonly searched = new Map<string, { at: number; month: string; count: number }>();
+
   constructor(private readonly deps: AiUsageMeterDeps) {}
+
+  /** その会社の鍵の名前（運営の鍵は、どの会社でも同じ 1 つ）。 */
+  private async keyOf(tenantId: string): Promise<string> {
+    return (await this.sourceOf(tenantId)) === 'platform' ? PLATFORM : tenantId;
+  }
+
+  /** 残高切れの文。運営の鍵なら運営に、会社の鍵なら管理者に伝えてもらう。 */
+  private balanceError(key: string): AiLimitError {
+    return new AiLimitError(key === PLATFORM && this.deps.operatorKey ? AI_BALANCE_PLATFORM_MESSAGE : AI_BALANCE_MESSAGE, 'balance');
+  }
+
+  /**
+   * 残高がなくなって断られたことを受け、裏の処理を 1 時間休ませ、管理者に 1 日に 1 度だけ知らせる（第20.2.8.6節）。
+   *
+   * @returns 呼んだ側に投げる誤り
+   * @remarks 知らせに失敗しても、誤りは返す。運営の鍵なら、マスター管理画面に出す印も付ける
+   */
+  async balanceEmpty(tenantId: string): Promise<AiLimitError> {
+    const key = await this.keyOf(tenantId);
+    const error = this.balanceError(key);
+    const now = this.now();
+    this.emptied.set(key, now.getTime() + BALANCE_PAUSE_MS);
+    try {
+      if (key === PLATFORM) await this.deps.platform?.markBalance(true);
+      const day = new Date(now.getTime() + 9 * 3_600_000).toISOString().slice(0, 10);
+      if (await this.deps.store.markAlert(tenantId, day, 'balance', '')) {
+        const what = key === PLATFORM && this.deps.operatorKey
+          ? '運営の側の AI の残高がなくなりました。運営にご連絡ください。'
+          : 'Gemini の鍵の、前払いの残高がなくなりました。Google AI Studio の請求の画面で、残高を足してください。';
+        for (const admin of await this.deps.admins(tenantId)) {
+          await this.deps.notify(this.notice(tenantId, admin, 'usage', 'AI の残高がなくなりました',
+            `${what}\n\n秘書・声・業務・朝のブリーフ・メールの見回りなど、AI を使うものが止まっています。残高が戻れば、そのまま使えます。裏の処理は 1 時間ごとに試し、戻っていれば続けます。その間に失敗した業務は、もう一度実行してください。`));
+        }
+      }
+    } catch (err) {
+      this.deps.onError?.(err);
+    }
+    return error;
+  }
+
+  /**
+   * 残高がなくなっていて、裏の処理を休む間か。
+   *
+   * @returns 休むなら投げる誤り。1 時間たっていれば 1 回だけ通す（`null`）。答えが返れば、休むのをやめる
+   */
+  async balancePaused(tenantId: string): Promise<AiLimitError | null> {
+    if (this.emptied.size === 0) return null;
+    const key = await this.keyOf(tenantId);
+    const until = this.emptied.get(key);
+    if (until === undefined) return null;
+    const now = this.now().getTime();
+    if (now < until) return this.balanceError(key);
+    this.emptied.set(key, now + BALANCE_PAUSE_MS);
+    return null;
+  }
+
+  /**
+   * 今回の検索のうち、料金のかかる言葉の数（第20.2.8.5節）。鍵ごとに月 {@link FREE_SEARCHES} 個までは無料。
+   *
+   * @remarks 数えられなければ、すべて料金がかかるとみなす（少なく見せない）
+   */
+  async billableSearches(tenantId: string, searches: number): Promise<number> {
+    if (searches <= 0) return 0;
+    try {
+      const key = await this.keyOf(tenantId);
+      const now = this.now();
+      const { month, start } = jstMonth(now);
+      let hit = this.searched.get(key);
+      if (!hit || hit.month !== month || now.getTime() - hit.at >= CACHE_MS) {
+        const count = key === PLATFORM && this.deps.platform ? await this.deps.platform.platformSearches(start) : await this.deps.store.searches(tenantId, start);
+        hit = { at: now.getTime(), month, count };
+        this.searched.set(key, hit);
+      }
+      hit.count += searches;
+      return Math.min(searches, Math.max(0, hit.count - FREE_SEARCHES));
+    } catch (err) {
+      this.deps.onError?.(err);
+      return searches;
+    }
+  }
 
   /** 推論の鍵の出どころ（1 分覚える。記録のたびにデータベースを読まないため）。 */
   private async sourceOf(tenantId: string): Promise<'platform' | 'tenant' | 'none'> {
@@ -411,6 +527,11 @@ export class AiUsageMeter {
       const platformKey = !e.local && (await this.sourceOf(tenantId)) === 'platform';
       await this.deps.store.insert(tenantId, { ...e, platformKey });
       if (platformKey) this.deps.platform?.addPlatformUsage(e.costJpy);
+      // 答えが返ったので、残高は戻っている
+      if (!e.local) {
+        this.emptied.delete(platformKey ? PLATFORM : tenantId);
+        if (platformKey) await this.deps.platform?.markBalance(false);
+      }
       const hit = this.cache.get(tenantId);
       if (hit) {
         hit.total += e.costJpy;
@@ -535,19 +656,15 @@ export class AiUsageMeter {
  * （`gemini-3.8-flash-tts` は 2026 年中 9 ドル、2027-01-01 から 18 ドル。第20.2.2節）。表に無いモデルは高いほうで数える。
  */
 export const speechUsdPerSecond = (model: string) => 25 * (modelPrice(model) ?? UNKNOWN_MODEL_PRICE).outputUsd / 1_000_000;
-/** Web の調べもの 1 回の検索の費用の目安（米ドル。Google 検索のグラウンディング）。 */
+/** 検索した言葉 1 個の費用（米ドル。Google 検索のグラウンディング。2027-01-02 に Google の料金表で確認）。 */
 const GROUNDING_USD = 0.014;
+/** 鍵ごとに、月に無料で検索できるとみなす言葉の数。Google の枠は 5,000 個だが、返事に載る数より請求が多いことがあるため、手前で区切る。 */
+export const FREE_SEARCHES = 4_000;
 
 const yenOf = (usd: number) => Math.round(usd * usdJpy() * 10_000) / 10_000;
 
-/** 応答から費用を出す。 */
-function responseCost(res: LlmResponse, fallbackModel: string | null, local: boolean): { model: string | null; input: number; output: number; cost: number } {
-  const model = res.model ?? fallbackModel;
-  const input = res.inputTokens ?? (res.outputTokens === undefined ? res.tokensUsed : Math.max(0, res.tokensUsed - res.outputTokens));
-  const output = res.outputTokens ?? 0;
-  // モデルが分からなければ、高いほうの単価で数える（少なく見積もらない）
-  return { model, input, output, cost: local ? 0 : costJpy(model ?? '', input, output) };
-}
+/** 裏の処理の呼び出しか（業務の実行は含まない。人が待っている呼び出しは、残高を足したらすぐ使えるよう、休ませない）。 */
+const inBackground = (s: AiUsageScope) => !s.runId && /^worker(:|$)/.test(s.purpose);
 
 /**
  * 会社の推論を包み、呼び出しの前に上限を確かめ、呼び出しの後に記録する。
@@ -565,6 +682,25 @@ export function meterLlm(tenantId: string, inner: LlmProvider, meter: AiUsageMet
     const s = scope();
     if (!limited || s.runId) return;
     await meter.assert(tenantId, s.userId ?? null);
+    await rest();
+  };
+  /** 残高がなくなっている間、裏の処理は呼ばずに止める（第20.2.8.6節）。 */
+  const rest = async () => {
+    const paused = limited && inBackground(scope()) ? await meter.balancePaused(tenantId) : null;
+    if (paused) throw paused;
+  };
+  /** 1 回呼ぶ。残高がなくなって断られたら、わけの分かる誤りに直す。 */
+  const ask = async <T>(fn: () => Promise<T>): Promise<T> => {
+    try {
+      return await fn();
+    } catch (err) {
+      if (!local && isBalanceError(err)) throw await meter.balanceEmpty(tenantId);
+      throw err;
+    }
+  };
+  const logText = (res: LlmResponse) => {
+    const c = responseCost(res);
+    log({ model: res.model ?? null, inputTokens: c.input, outputTokens: c.output, units: 0, costJpy: local ? 0 : c.costJpy });
   };
   const log = (e: Omit<AiUsageEntry, 'userId' | 'purpose' | 'runId' | 'local'>) => {
     const s = scope();
@@ -572,9 +708,8 @@ export function meterLlm(tenantId: string, inner: LlmProvider, meter: AiUsageMet
   };
   const text = async (fn: () => Promise<LlmResponse>): Promise<LlmResponse> => {
     await guard();
-    const res = await fn();
-    const c = responseCost(res, null, local);
-    log({ model: c.model, inputTokens: c.input, outputTokens: c.output, units: 0, costJpy: c.cost });
+    const res = await ask(fn);
+    logText(res);
     return res;
   };
   const wrapped: LlmProvider = { name: inner.name, complete: (req) => text(() => inner.complete(req)) };
@@ -583,9 +718,8 @@ export function meterLlm(tenantId: string, inner: LlmProvider, meter: AiUsageMet
   if (inner.completeTools) {
     wrapped.completeTools = async (req) => {
       await guard();
-      const res = await inner.completeTools!(req);
-      const c = responseCost(res, null, local);
-      log({ model: c.model, inputTokens: c.input, outputTokens: c.output, units: 0, costJpy: c.cost });
+      const res = await ask(() => inner.completeTools!(req));
+      logText(res);
       return res;
     };
   }
@@ -595,15 +729,15 @@ export function meterLlm(tenantId: string, inner: LlmProvider, meter: AiUsageMet
   if (inner.transcribeAudio) {
     wrapped.transcribeAudio = async (req) => {
       await guard();
-      const out = await inner.transcribeAudio!(req);
-      log({ model: out.model, inputTokens: out.inputTokens, outputTokens: out.outputTokens, units: 0, costJpy: local ? 0 : audioCostJpy(out.model, out.inputTokens, out.outputTokens) });
+      const out = await ask(() => inner.transcribeAudio!(req));
+      log({ model: out.model, inputTokens: out.inputTokens, outputTokens: out.outputTokens, units: 0, costJpy: local ? 0 : audioCostJpy(out.model, out.inputTokens, out.outputTokens, new Date(), out) });
       return out;
     };
   }
   if (inner.generateImage) {
     wrapped.generateImage = async (req) => {
       await guard();
-      const out = await inner.generateImage!(req);
+      const out = await ask(() => inner.generateImage!(req));
       log({ model: 'image', inputTokens: 0, outputTokens: 0, units: out ? 1 : 0, costJpy: local || !out ? 0 : yenOf(imageUsd(req.model, req.size)) });
       return out;
     };
@@ -611,7 +745,7 @@ export function meterLlm(tenantId: string, inner: LlmProvider, meter: AiUsageMet
   if (inner.generateVideo) {
     wrapped.generateVideo = async (req) => {
       await guard();
-      const out = await inner.generateVideo!(req);
+      const out = await ask(() => inner.generateVideo!(req));
       // 費用は動画ができたときだけかかる（断られた依頼・できなかった依頼は 0）
       const seconds = out ? req.seconds : 0;
       log({ model: req.model, inputTokens: 0, outputTokens: 0, units: seconds, costJpy: local ? 0 : yenOf(seconds * VIDEO_USD_PER_SECOND) });
@@ -621,7 +755,7 @@ export function meterLlm(tenantId: string, inner: LlmProvider, meter: AiUsageMet
   if (inner.generateSpeech) {
     wrapped.generateSpeech = async (req) => {
       await guard();
-      const out = await inner.generateSpeech!(req);
+      const out = await ask(() => inner.generateSpeech!(req));
       const seconds = out ? out.durationMs / 1000 : 0;
       log({ model: req.model, inputTokens: 0, outputTokens: Math.round(seconds * 25), units: Math.round(seconds), costJpy: local ? 0 : yenOf(seconds * speechUsdPerSecond(req.model)) });
       return out;
@@ -630,7 +764,8 @@ export function meterLlm(tenantId: string, inner: LlmProvider, meter: AiUsageMet
   // 埋め込み（知識の意味の検索。第11.7.6.1節）。上限は確かめない（質問の埋め込みは答えを止めないため。ワーカーの埋め込みも同じ）
   if (inner.embed) {
     wrapped.embed = async (req) => {
-      const out = await inner.embed!(req);
+      await rest();
+      const out = await ask(() => inner.embed!(req));
       const model = out.model.replace(/^[a-z]+:/, '');
       log({ model, inputTokens: out.inputTokens, outputTokens: 0, units: 0, costJpy: local ? 0 : costJpy(model, out.inputTokens, 0) });
       return out;
@@ -650,12 +785,23 @@ export function meterResearch(tenantId: string, inner: ResearchProvider, meter: 
     research: async (topic, opts) => {
       const s = currentAiUsage() ?? { purpose: 'other' };
       if (!s.runId) await meter.assert(tenantId, s.userId ?? null);
-      const out = await inner.research(topic, opts);
-      const tokens = out.tokensUsed ?? 0;
-      void meter.record(tenantId, {
-        userId: s.userId ?? null, purpose: s.purpose, runId: s.runId ?? null, local: false, model,
-        inputTokens: tokens, outputTokens: 0, units: 1, costJpy: out.source === 'gemini' ? costJpy(model, tokens, 0) + yenOf(GROUNDING_USD) : 0,
-      });
+      const paused = inBackground(s) ? await meter.balancePaused(tenantId) : null;
+      if (paused) throw paused;
+      let out;
+      try {
+        out = await inner.research(topic, opts);
+      } catch (err) {
+        if (isBalanceError(err)) throw await meter.balanceEmpty(tenantId);
+        throw err;
+      }
+      const real = out.source === 'gemini';
+      const res = { ...out, model: out.model ?? model };
+      const c = responseCost(res);
+      const searches = real ? out.queries.length : 0;
+      void meter.billableSearches(tenantId, searches).then((billed) => meter.record(tenantId, {
+        userId: s.userId ?? null, purpose: s.purpose, runId: s.runId ?? null, local: !real, model: res.model,
+        inputTokens: c.input, outputTokens: c.output, units: 1, searches, costJpy: real ? c.costJpy + yenOf(billed * GROUNDING_USD) : 0,
+      }));
       return out;
     },
   };
@@ -692,6 +838,7 @@ export function aiUsageMeterFromEnv(opts: {
     store: new PostgresAiUsageStore(opts.connectionString),
     platformCap: platform ? () => platform.tenantCapJpy() : Number.isFinite(raw) && raw > 0 ? raw : null,
     ...(platform ? { platform } : {}),
+    operatorKey: deploymentFromEnv(opts.env) === 'cloud',
     ...(opts.trial ? { trial: opts.trial } : {}),
     limits: {
       limits: async (tenantId) => (await repo.getTenantSettings(tenantId)).aiLimits,

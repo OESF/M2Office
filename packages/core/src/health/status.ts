@@ -18,7 +18,7 @@ export const HEALTH_SLOW_MS: Record<'ai' | 'google' | 'mcp', number> = { ai: 20_
 /** 失敗の種類の業務の言葉（原則 u1。技術的な誤りの文は出さない）。 */
 export const HEALTH_ERROR_LABELS: Record<string, string> = {
   busy: '混雑', unreachable: '届かない', timeout: '時間切れ', server: '相手の障害',
-  setup: '設定が必要', auth: '認証の誤り', 'not-found': '見つからない', error: 'うまくいかない',
+  setup: '設定が必要', auth: '認証の誤り', balance: '残高切れ', 'not-found': '見つからない', error: 'うまくいかない',
 };
 
 /** 画面に出す 1 つの接続先の状態。 */

@@ -14,6 +14,7 @@
  *   npm run eval:tax-questions -- --stub                # 決まった答えで、採点の終わりまで動くかだけを確かめる（推論も外のページも使わず、結果は残さない）
  */
 
+import './eval-ai.mjs';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';

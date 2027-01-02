@@ -261,6 +261,8 @@ export interface OpsAiSettingsView {
   envTenantCapJpy: number | null;
   /** 運営の鍵での全社の今月の推定費用。 */
   month: { month: string; usedJpy: number };
+  /** 運営の鍵の残高がなくなった時刻（なくなっていなければ `null`）。 */
+  balanceEmptyAt: string | null;
 }
 
 export interface OperatorProfileView { nameJa: string; nameEn: string; postalCode: string; address: string; web: string; contact: string }

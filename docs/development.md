@@ -131,6 +131,7 @@ npm run smoke:release    # 同じ確認を、本番の組み立て（dist-releas
 npm run smoke:upgrade    # v0.73.0 のデータをいまの版へ移行し、行が減っていないことを確かめてから、同じ通しの確認を流す（仕様書 第20.2.4.2節）
 npm run smoke   # 通しの確認を、起動してある npm run dev に向けて流す。見本の会社にデータを書き、その会社の Gemini の鍵を消す
 SMOKE_EXTERNAL=1 npm run smoke   # 外部の MCP サーバ（DeepWiki）への実際の問い合わせも確かめる
+# 下の eval: は、半額の口（Flex）で頼む（遅いことがある。急ぐなら --standard）。残高がなくなると途中で止まり、終了コード 3 で終わる（仕様書 第20.2.8.7節）
 npm run eval:contract-review     # 契約書チェックの評価（本物の推論。--yes で回す。費用がかかる。意味の点は別の AI の判定の役が GEMINI_API_KEY で判定し、--rejudge で答えを判定し直せる。仕様書 第28.15節・第55.7節）
 npm run eval:knowledge-search    # 知識の意味の検索の評価（本物の埋め込み。--yes で回す。仕様書 第11.7.6.5節）
 npm run eval:accounting-bank     # 銀行に出す資料と打ち手の頼み 20 問（本物の推論。--yes --tenant <会社> で回す。--stub なら仕組みだけ。仕様書 第58.31.18節）

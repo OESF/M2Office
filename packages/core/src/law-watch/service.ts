@@ -16,7 +16,7 @@ import { BROKEN_CHAR, FetchError, type PageAccept, type PageFetcher } from '../c
 import { pageLines, readHtml, type PageLine } from '../competitors/html.js';
 import type { LawBook } from '../hr/law/types.js';
 import { materialChars } from '../llm/material.js';
-import { costJpy } from '../llm/models.js';
+import { responseCost } from '../llm/models.js';
 import type { LlmProvider } from '../llm/provider.js';
 import type { Logger } from '../log/logger.js';
 import { bulletinBlocked, draftBulletin, LAW_BULLETINS_PER_RUN, NoContentError, recordMaterial, wantsBulletin } from './bulletin.js';
@@ -653,7 +653,7 @@ function metered(llm: LlmProvider, ctx: RunContext): LlmProvider {
     complete: async (req) => {
       const res = await llm.complete(req);
       ctx.tokens += res.tokensUsed;
-      ctx.costJpy += costJpy(res.model ?? '', res.inputTokens ?? res.tokensUsed, res.outputTokens ?? 0);
+      ctx.costJpy += responseCost(res).costJpy;
       return res;
     },
   };

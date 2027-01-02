@@ -7,6 +7,7 @@
  * 鍵はサーバーだけが持つ。ブラウザには渡さない（ADR-0007 決定 7）。
  */
 
+import { geminiUsage, type GeminiUsage } from '../llm/usage.js';
 import { AUDIO, type VoiceEvent, type VoiceProvider, type VoiceSession, type VoiceSessionOptions, type VoiceTool } from './provider.js';
 
 const LIVE_URL =
@@ -30,7 +31,7 @@ interface LiveMessage {
   /** 音声の相手が取りやめた呼び出し（本人が話をさえぎったときなど）。 */
   toolCallCancellation?: { ids?: string[] };
   /** 使った量（AI の利用の記録に使う。第6.6.2節）。 */
-  usageMetadata?: { promptTokenCount?: number; responseTokenCount?: number; totalTokenCount?: number };
+  usageMetadata?: Omit<GeminiUsage, 'candidatesTokenCount'> & { responseTokenCount?: number };
 }
 
 /** ツールを Gemini の関数の宣言にする。型の名前は大文字で書く（Gemini の決まり）。 */
@@ -140,8 +141,8 @@ export class GeminiLiveProvider implements VoiceProvider {
       const message = await parseMessage(ev.data);
       const used = message?.usageMetadata;
       if (used && session.onUsage) {
-        const input = used.promptTokenCount ?? 0;
-        const output = used.responseTokenCount ?? Math.max(0, (used.totalTokenCount ?? 0) - input);
+        // 考えた分は、返事の数に入らず合計にだけ入る（第20.2.8.5節）
+        const { inputTokens: input = 0, outputTokens: output = Math.max(0, (used.totalTokenCount ?? 0) - (used.promptTokenCount ?? 0)) } = geminiUsage({ ...used, candidatesTokenCount: used.responseTokenCount });
         if (input || output) session.onUsage({ model: this.options.model, inputTokens: input, outputTokens: output });
       }
       for (const id of message?.toolCallCancellation?.ids ?? []) cancelled.add(id);

@@ -323,7 +323,7 @@ function LibraryList({ onOpen, changeKey }: { onOpen: (id: string) => void; chan
       {progress?.blocked && <p className="small muted" role="status">{progress.blocked === 'platform'
         ? '中身を読むには会社の Gemini の鍵が要ります（管理者ページの「接続」）。名前と種類では探せます。'
         : '中身を読むには AI の接続が要ります（管理者ページの「接続」）。名前と種類では探せます。'}</p>}
-      {(progress?.paused ?? 0) > 0 && <p className="small muted" role="status">会社の AI の利用の上限に達したため、{progress!.paused.toLocaleString('ja-JP')} 件の中身を読むのを止めています。名前と種類では探せます。</p>}
+      {(progress?.paused ?? 0) > 0 && <p className="small muted" role="status">会社の AI の利用の上限か残高切れのため、{progress!.paused.toLocaleString('ja-JP')} 件の中身を読むのを止めています。名前と種類では探せます。</p>}
       {reading && <p className="small muted" role="status">中身を読んでいます（残り {progress!.pending.toLocaleString('ja-JP')} 件）</p>}
 
       <div className="row wrap library-filter">

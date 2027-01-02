@@ -14,6 +14,7 @@
  *   npm run eval:decision-checks -- --yes --tenant oesf # その会社の推論（管理者ページで入れた会社の鍵）で回す
  */
 
+import './eval-ai.mjs';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
