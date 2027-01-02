@@ -3,11 +3,12 @@
  */
 
 export { SIGNAGE_PACKAGE, SIGNAGE_EXTENSION_VERSION } from './package.js';
-export { PostgresSignageStore, type SignageStore, type ScreenRecord, type PairingRecord, type StockNotice } from './store.js';
+export { PostgresSignageStore, type SignageStore, type ScreenRecord, type PairingRecord, type StockNotice, type AssetSetRecord } from './store.js';
 export {
   SignageService, signageAccess, hashSecret, assetKey, jstSlot, usualSlot, cleanReport, SECRET_FORMAT, SIGNAGE_ONLINE_MS, isPlaceholderAssetName, cleanAiAssetName,
   type SignageServiceDeps, type AssetUpload, type PlayAsset,
 } from './service.js';
+export { SignageSets, type SignageSetsDeps, type SlidesRead } from './sets.js';
 export { readMp4, type Mp4Info, type ReadAt } from './mp4.js';
 export { imageSize } from './image-size.js';
 export { readTextPlace } from './text-place.js';

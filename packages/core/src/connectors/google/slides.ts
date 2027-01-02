@@ -8,7 +8,7 @@
  */
 
 import { createHash } from 'node:crypto';
-import { DEFAULT_SLIDE_DESIGN_ID, findSlideDesign, type SlideDesign, type SlideRgb } from '@m2office/shared';
+import { DEFAULT_SLIDE_DESIGN_ID, findSlideDesign, SIGNAGE_LIMITS, type SlideDesign, type SlideRgb } from '@m2office/shared';
 import { drawInfographic, onColor, type ShapeKind, type SlideDraw, type TextStyle } from './slide-infographics.js';
 
 import { SlidePlanError, isStandardLayout, type SlidePlan, type SlideSpec } from '../../slides/plan.js';
@@ -492,6 +492,14 @@ export function checkTemplatePlan(plan: SlidePlan, manifest: TemplateManifest): 
   return 'template';
 }
 
+/** Google が出す絵の URL（しばらく有効）を読む。Google の場所でなければ読まない。 */
+async function picture(url: string | null, max: number): Promise<Uint8Array | null> {
+  if (!url || !/^https:\/\/[a-z0-9.-]+\.(googleusercontent|google)\.com\//.test(url)) return null;
+  const res = await fetch(url, { signal: AbortSignal.timeout(30_000) }).catch(() => null);
+  const buf = res?.ok ? new Uint8Array(await res.arrayBuffer().catch(() => new ArrayBuffer(0))) : null;
+  return buf && buf.byteLength > 0 && buf.byteLength <= max ? buf : null;
+}
+
 /**
  * スライドの接続口を作る。
  *
@@ -708,6 +716,20 @@ export function googleSlides(io: GoogleFilesIo): SlidesConnector {
 
     trash: async (p, id) => io.trash(p, id),
 
+    readPages: async (p, id) => {
+      const got = await io.slides(p, id, 'title,slides(objectId,slideProperties(isSkipped),pageElements(video(id)))');
+      if (!got) return null;
+      const slides = (got['slides'] ?? []) as { objectId?: string; slideProperties?: { isSkipped?: boolean }; pageElements?: { video?: object }[] }[];
+      const shown = slides.filter((s) => s.objectId && s.slideProperties?.isSkipped !== true);
+      return {
+        name: String(got['title'] ?? '').trim() || 'スライド',
+        pages: shown.map((s) => ({ id: s.objectId!, video: (s.pageElements ?? []).some((e) => !!e.video) })),
+        skipped: slides.length - shown.length,
+      };
+    },
+
+    pageImage: async (p, id, pageId) => picture(await io.pagePicture(p, id, pageId, 'large'), SIGNAGE_LIMITS.pageBytes),
+
     inspectTheme: async (p, id) => {
       const got = await io.slides(p, id, 'title,slides(objectId),layouts(objectId)').catch(unlessAsked(null));
       if (!got) return null;
@@ -715,12 +737,8 @@ export function googleSlides(io: GoogleFilesIo): SlidesConnector {
       let thumbnail: { bytes: Uint8Array; mimeType: string } | null = null;
       if (first) {
         // 見本の縮小の絵。Google が出す絵の URL（しばらく有効）を読み、M2Office が持つ
-        const url = await io.pagePicture(p, id, first).catch(() => null) ?? '';
-        if (/^https:\/\/[a-z0-9.-]+\.(googleusercontent|google)\.com\//.test(url)) {
-          const res = await fetch(url).catch(() => null);
-          const buf = res?.ok ? new Uint8Array(await res.arrayBuffer()) : null;
-          if (buf && buf.byteLength <= THUMBNAIL_MAX_BYTES) thumbnail = { bytes: buf, mimeType: 'image/png' };
-        }
+        const buf = await picture(await io.pagePicture(p, id, first, 'small').catch(() => null), THUMBNAIL_MAX_BYTES);
+        if (buf) thumbnail = { bytes: buf, mimeType: 'image/png' };
       }
       return { name: String(got['title'] ?? '').trim() || 'テーマ', layouts: ((got['layouts'] as unknown[] | undefined) ?? []).length, thumbnail };
     },

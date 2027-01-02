@@ -14,6 +14,7 @@ import { assetKey } from '@m2office/core';
 import { SIGNAGE_LIMITS } from '@m2office/shared';
 import type { AppDeps } from '../context.js';
 import type { AppEnv } from '../middleware/tenant.js';
+import { driveFilesFor } from '../drive-files.js';
 import { receiveToTemp, serveAsset } from '../signage-files.js';
 import { tenantOrigin } from '../tenant-origin.js';
 
@@ -24,7 +25,8 @@ import { tenantOrigin } from '../tenant-origin.js';
  */
 export function signageRoute(deps: AppDeps) {
   const app = new Hono<AppEnv>();
-  const { service, interrupts } = deps.signage;
+  const { service, interrupts, sets } = deps.signage;
+  const drive = driveFilesFor(deps);
 
   // サイネージを使えない会社・人には、どの口も使わせない（第31.2節・第16.7.3節）
   app.use('*', async (c, next) => {
@@ -35,10 +37,11 @@ export function signageRoute(deps: AppDeps) {
     await next();
   });
 
-  /** 画面の一覧と状態・使っている容量と上限・管理者か。 */
+  /** 画面の一覧と状態・使っている容量と上限・管理者か・Google スライドを選べるか（`slides`）。 */
   app.get('/', async (c) => {
     const { tenant, user } = c.get('ctx');
-    return c.json({ ...(await service.overview(tenant.id)), admin: user.roles.includes('admin') });
+    const [overview, slides] = await Promise.all([service.overview(tenant.id), drive.available({ tenantId: tenant.id, userId: user.id }).catch(() => false)]);
+    return c.json({ ...overview, admin: user.roles.includes('admin'), slides });
   });
 
   /** 画面の名前・向き・回し方・音の大きさ・切り替え方・画像の動きを直す（利用範囲の全員）。 */
@@ -88,15 +91,16 @@ export function signageRoute(deps: AppDeps) {
     return (await service.deleteBand(tenant.id, user.id, c.req.param('bandId'))) ? c.json({ ok: true }) : c.json({ error: '時間帯が見つかりません' }, 404);
   });
 
-  /** 素材の一覧（どの画面の流れに入っているかつき）。 */
+  /** 素材の一覧（どの画面の流れに入っているかつき）と、PDF と Google スライドのまとまり。 */
   app.get('/assets', async (c) => {
     const { tenant } = c.get('ctx');
-    return c.json({ assets: await service.listAssets(tenant.id) });
+    const [assets, list] = await Promise.all([service.listAssets(tenant.id), sets.list(tenant.id)]);
+    return c.json({ assets, sets: list });
   });
 
   /**
    * 素材を足す。本文はファイルの中身そのもの（画面で縮めた画像か MP4）。名前は `x-file-name`（URL の形に符号化）、
-   * 画面で調べた縦横は `x-width`・`x-height`。形式・大きさ・縦横・長さはサーバーでも確かめ直す（第31.6.1節）。
+   * 画面で調べた縦横は `x-width`・`x-height`。PDF のページの画像は `x-page: 1`（あとで `/sets` でまとめる。第31.19.3節）。形式・大きさ・縦横・長さはサーバーでも確かめ直す（第31.6.1節）。
    */
   app.post('/assets', async (c) => {
     const { tenant, user } = c.get('ctx');
@@ -108,6 +112,7 @@ export function signageRoute(deps: AppDeps) {
     const r = await service.addAsset(tenant.id, user.id, {
       ...got, mime: c.req.header('content-type') ?? '', name, thumbnail: null,
       width: Number(c.req.header('x-width')) || undefined, height: Number(c.req.header('x-height')) || undefined,
+      ...(c.req.header('x-page') === '1' ? { page: true } : {}),
     });
     return 'error' in r ? c.json({ error: r.error }, r.status as 400) : c.json(r, r.existing ? 200 : 201);
   });
@@ -144,7 +149,65 @@ export function signageRoute(deps: AppDeps) {
   app.delete('/assets/:id', async (c) => {
     const { tenant, user } = c.get('ctx');
     const r = await service.deleteAsset(tenant.id, user.id, c.req.param('id'));
-    return r ? c.json(r) : c.json({ error: '素材が見つかりません' }, 404);
+    if (!r) return c.json({ error: '素材が見つかりません' }, 404);
+    return 'error' in r ? c.json(r, 409) : c.json(r);
+  });
+
+  /** PDF のページの画像（`assetIds`。ページの順）を、1 つのまとまりにする（第31.19.3節）。 */
+  app.post('/sets', async (c) => {
+    const { tenant, user } = c.get('ctx');
+    const b = await c.req.json<Record<string, unknown>>().catch(() => ({} as Record<string, unknown>));
+    const r = await sets.create(tenant.id, user.id, { name: b['name'], assetIds: b['assetIds'] });
+    return 'error' in r ? c.json({ error: r.error }, r.status as 400) : c.json(r, 201);
+  });
+
+  /** まとまりのページを差し替える（`assetIds`）。スケジュールの並びと秒数は残る。`left` は、行の上限で入らなかったページの数。 */
+  app.put('/sets/:id/pages', async (c) => {
+    const { tenant, user } = c.get('ctx');
+    const b = await c.req.json<Record<string, unknown>>().catch(() => ({} as Record<string, unknown>));
+    const r = await sets.replace(tenant.id, user.id, c.req.param('id'), b['assetIds']);
+    return 'error' in r ? c.json({ error: r.error }, r.status as 400) : c.json(r);
+  });
+
+  /** まとまりの名前を直す（`name`）。 */
+  app.patch('/sets/:id', async (c) => {
+    const { tenant, user } = c.get('ctx');
+    const b = await c.req.json<Record<string, unknown>>().catch(() => ({} as Record<string, unknown>));
+    const r = await sets.rename(tenant.id, user.id, c.req.param('id'), b['name']);
+    return 'error' in r ? c.json({ error: r.error }, r.status as 400) : c.json(r);
+  });
+
+  /** まとまりとページの画像を消す（スケジュールからも外す）。 */
+  app.delete('/sets/:id', async (c) => {
+    const { tenant, user } = c.get('ctx');
+    return (await sets.remove(tenant.id, user.id, c.req.param('id'))) ? c.json({ ok: true }) : c.json({ error: '素材が見つかりません' }, 404);
+  });
+
+  /** Google スライドを選ぶ画面の材料（`drive.file` だけに絞ったトークン。見本の会社は見本のドライブのスライドの一覧）。 */
+  app.get('/slides-picker', async (c) => {
+    const { tenant, user } = c.get('ctx');
+    const who = { tenantId: tenant.id, userId: user.id };
+    if (deps.connector.sourceFor(tenant.id) === 'mock') {
+      const files = await deps.connector.drive.search(who, { query: '', limit: 100 });
+      return c.json({ kind: 'mock', items: files.filter((f) => f.kind === 'presentation').map((f) => ({ id: f.id, name: f.name })) });
+    }
+    const r = await drive.picker(who);
+    return 'error' in r ? c.json(r, 400) : c.json(r, 200, { 'cache-control': 'no-store' });
+  });
+
+  /** 本人が選んだ Google スライド（`fileId`）を、ページの画像にして入れる。本人の Google で読む。 */
+  app.post('/sets/slides', async (c) => {
+    const { tenant, user } = c.get('ctx');
+    const b = await c.req.json<Record<string, unknown>>().catch(() => ({} as Record<string, unknown>));
+    const r = await sets.readSlides({ tenantId: tenant.id, userId: user.id }, { fileId: typeof b['fileId'] === 'string' ? b['fileId'] : '' });
+    return 'error' in r ? c.json({ error: r.error }, r.status as 400) : c.json(r, 201);
+  });
+
+  /** 入れた Google スライドを読み直して、差し替える。押した本人の Google で読む。 */
+  app.post('/sets/:id/reread', async (c) => {
+    const { tenant, user } = c.get('ctx');
+    const r = await sets.readSlides({ tenantId: tenant.id, userId: user.id }, { setId: c.req.param('id') });
+    return 'error' in r ? c.json({ error: r.error }, r.status as 400) : c.json(r);
   });
 
   /** 素材の中身（`Range` に応じる。HTML は源の無い文書として開く見出しを付ける。第31.6.3節）。 */

@@ -16,7 +16,7 @@ import {
   DRIVE_DOWNLOAD_MAX_BYTES, DRIVE_READ_MAX_BYTES, EXPORT_FILE, MIME, quoteDriveQuery, toFile, type DriveMeta,
 } from './drive.js';
 import type { DocContent } from './doc-requests.js';
-import type { FileBytes, FileInfo, GoogleFilesIo, SheetRef } from './files-io.js';
+import { THUMBNAIL_SIZES, type FileBytes, type FileInfo, type GoogleFilesIo, type SheetRef } from './files-io.js';
 
 type Json = Record<string, any>;
 
@@ -213,9 +213,9 @@ export function mcpFilesIo(client: GoogleMcpClient): GoogleFilesIo {
     },
     slides: async (p, id, fields) => inner(await call(p, 'slides', 'read_presentation', { presentationId: id, fields: fieldPaths(fields) }), 'content'),
     updateSlides: (p, id, requests) => call(p, 'slides', 'update_presentation', { presentationId: id, requests }),
-    pagePicture: async (p, id, pageId) => {
+    pagePicture: async (p, id, pageId, size) => {
       const t = await call(p, 'slides', 'read_slide_page_thumbnail', {
-        presentationId: id, pageId, thumbnailProperties: { mimeType: 'PNG', thumbnailSize: 'SMALL' },
+        presentationId: id, pageId, thumbnailProperties: { mimeType: 'PNG', thumbnailSize: THUMBNAIL_SIZES[size] },
       });
       return typeof t?.['contentUrl'] === 'string' ? t['contentUrl'] : null;
     },

@@ -1,5 +1,5 @@
 /**
- * @file サイネージの置き場（仕様書 第31.15.1節）。画面・ふだん動いている時間帯・登録を待つ番号・素材・流れ。
+ * @file サイネージの置き場（仕様書 第31.15.1節）。画面・ふだん動いている時間帯・登録を待つ番号・素材・PDF とスライドのまとまり・流れ。
  *
  * すべての問い合わせを会社（テナント）を設定したトランザクションで行う（不変則 I-2）。画面の鍵は SHA-256 のハッシュだけを持つ。
  */
@@ -8,8 +8,8 @@ import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { createPool } from '../repository/pool.js';
 import {
-  signageMinutes,
-  type SignageAsset, type SignageBand, type SignageEntry, type SignageOrientation, type SignageReport, type SignageRotation, type SignageOrigin, type SignageTransition,
+  signageMinutes, SIGNAGE_LIMITS,
+  type SignageAsset, type SignageAssetSet, type SignageBand, type SignageEntry, type SignageOrientation, type SignageReport, type SignageRotation, type SignageOrigin, type SignageTransition,
   type SignageTargetState, type SignageTextPlace, type SignageInterruptView, type SignagePhrase, type SignageSound,
 } from '@m2office/shared';
 
@@ -59,7 +59,13 @@ export interface PairingRecord {
 }
 
 /** 素材を足すときの値。 */
-export type AssetInput = Omit<SignageAsset, 'hasThumbnail' | 'createdAt' | 'isInterrupt' | 'jingle' | 'textPlace' | 'isCallBack' | 'narration'> & { thumbnail: Uint8Array | null; narration?: boolean };
+export type AssetInput = Omit<SignageAsset, 'hasThumbnail' | 'createdAt' | 'isInterrupt' | 'jingle' | 'textPlace' | 'isCallBack' | 'narration' | 'setId' | 'page'> & { thumbnail: Uint8Array | null; narration?: boolean };
+
+/** ページの画像のまとまりと、Google のファイルの ID（画面には渡さない）。 */
+export type AssetSetRecord = SignageAssetSet & { googleFileId: string | null };
+
+/** 差し替えの結果。`left` は、流れの行の上限で入らなかったページの数（流れごとの合計）。 */
+export interface SwapResult { screens: string[]; removed: string[]; left: number }
 
 /** 割り込みでの使い方を直すときの値（送った項目だけを直す）。 */
 export interface InterruptAssetPatch { isInterrupt?: boolean; jingle?: string | null; textPlace?: SignageTextPlace; isCallBack?: boolean }
@@ -114,13 +120,20 @@ const toScreen = (r: ScreenRow): ScreenRecord => ({
 
 interface AssetRow {
   id: string; kind: SignageAsset['kind']; name: string; mime: SignageAsset['mime']; bytes: string | number; sha256: string;
-  width: number; height: number; duration_ms: number | null; has_thumbnail: boolean; is_interrupt: boolean; jingle: string | null; text_place: SignageTextPlace | null; is_call_back: boolean; caption: string | null; narration: boolean | null; ai_made: boolean | null; created_at: unknown;
+  width: number; height: number; duration_ms: number | null; has_thumbnail: boolean; is_interrupt: boolean; jingle: string | null; text_place: SignageTextPlace | null; is_call_back: boolean; caption: string | null; narration: boolean | null; ai_made: boolean | null; set_id: string | null; page: number | null; created_at: unknown;
 }
-const ASSET_COLS = 'id, kind, name, mime, bytes, sha256, width, height, duration_ms, thumbnail is not null as has_thumbnail, is_interrupt, jingle, text_place, is_call_back, caption, narration, ai_made, created_at';
+const ASSET_COLS = 'id, kind, name, mime, bytes, sha256, width, height, duration_ms, thumbnail is not null as has_thumbnail, is_interrupt, jingle, text_place, is_call_back, caption, narration, ai_made, set_id, page, created_at';
 const toAsset = (r: AssetRow): SignageAsset => ({
   id: r.id, kind: r.kind, name: r.name, mime: r.mime, bytes: Number(r.bytes), sha256: r.sha256, width: r.width, height: r.height,
-  durationMs: r.duration_ms, hasThumbnail: r.has_thumbnail, isInterrupt: r.is_interrupt, jingle: r.jingle, textPlace: r.text_place, isCallBack: r.is_call_back, caption: r.caption ?? null, narration: r.narration === true, aiMade: r.ai_made === true, createdAt: iso(r.created_at),
+  durationMs: r.duration_ms, hasThumbnail: r.has_thumbnail, isInterrupt: r.is_interrupt, jingle: r.jingle, textPlace: r.text_place, isCallBack: r.is_call_back, caption: r.caption ?? null, narration: r.narration === true, aiMade: r.ai_made === true, setId: r.set_id, page: r.page, createdAt: iso(r.created_at),
 });
+
+interface EntryRow { asset_id: string; seconds: number | null; paused: boolean; sound: boolean }
+const toEntry = (r: EntryRow): SignageEntry => ({ assetId: r.asset_id, seconds: r.seconds, ...(r.paused ? { paused: true } : {}), ...(r.sound ? { sound: true } : {}) });
+
+interface SetRow { id: string; kind: SignageAssetSet['kind']; name: string; google_file_id: string | null; pages: number; updated_at: unknown }
+const SET_SELECT = 'select s.id, s.kind, s.name, s.google_file_id, s.updated_at, (select count(*)::int from signage_assets a where a.set_id = s.id) as pages from signage_asset_sets s';
+const toSet = (r: SetRow): AssetSetRecord => ({ id: r.id, kind: r.kind, name: r.name, pages: r.pages, updatedAt: iso(r.updated_at), googleFileId: r.google_file_id });
 
 interface TargetRow {
   interrupt_id: string; screen_id: string; state: SignageTargetState; seconds: number; started_at: unknown;
@@ -165,6 +178,7 @@ export interface SignageStore {
 
   listAssets(tenantId: string): Promise<SignageAsset[]>;
   getAsset(tenantId: string, id: string): Promise<SignageAsset | null>;
+  /** 同じ中身の、ふつうの素材（PDF とスライドのページは見ない）。 */
   findAssetBySha(tenantId: string, sha256: string): Promise<SignageAsset | null>;
   insertAsset(tenantId: string, a: AssetInput, by: string): Promise<void>;
   renameAsset(tenantId: string, id: string, name: string, by: string): Promise<SignageAsset | null>;
@@ -173,6 +187,22 @@ export interface SignageStore {
   /** 素材を消し、入っていた流れからも外す（流れの版を上げる）。外した画面の ID を返す。 */
   deleteAsset(tenantId: string, id: string): Promise<{ screens: string[] } | null>;
   totalBytes(tenantId: string): Promise<number>;
+
+  /** PDF と Google スライドのまとまり（第31.19.3節）。 */
+  listSets(tenantId: string): Promise<AssetSetRecord[]>;
+  getSet(tenantId: string, id: string): Promise<AssetSetRecord | null>;
+  /** 入れた画像を、渡した順のページとしてまとめる。まとめられない画像（無い・画像でない・ほかのまとまりのもの）があれば `false`。 */
+  createSet(tenantId: string, s: { id: string; kind: SignageAssetSet['kind']; name: string; googleFileId: string | null }, assetIds: string[], by: string): Promise<boolean>;
+  renameSet(tenantId: string, id: string, name: string, by: string): Promise<boolean>;
+  /**
+   * まとまりのページを差し替える。流れの並びと秒数は残し、同じページの画像だけを入れ替える。
+   * 増えたページは、最後のページの続きに入れ、減ったページは流れから外す。前の画像は消す。
+   *
+   * @returns まとまりか、新しい画像が無ければ `null`
+   */
+  swapSet(tenantId: string, id: string, assetIds: string[], by: string): Promise<SwapResult | null>;
+  /** まとまりとページの画像を消し、流れからも外す。 */
+  deleteSet(tenantId: string, id: string): Promise<{ screens: string[]; removed: string[] } | null>;
 
   /** 1 つの流れ（`bandId` が `null` ならいつもの流れ。第31.6.6節）。 */
   listEntries(tenantId: string, screenId: string, bandId?: string | null): Promise<SignageEntry[]>;
@@ -392,7 +422,7 @@ export class PostgresSignageStore implements SignageStore {
   }
 
   async findAssetBySha(tenantId: string, sha256: string): Promise<SignageAsset | null> {
-    const rows = await this.q<AssetRow>(tenantId, `select ${ASSET_COLS} from signage_assets where tenant_id = $1 and sha256 = $2`, [tenantId, sha256]);
+    const rows = await this.q<AssetRow>(tenantId, `select ${ASSET_COLS} from signage_assets where tenant_id = $1 and sha256 = $2 and set_id is null order by created_at limit 1`, [tenantId, sha256]);
     return rows[0] ? toAsset(rows[0]) : null;
   }
 
@@ -420,23 +450,33 @@ export class PostgresSignageStore implements SignageStore {
 
   async deleteAsset(tenantId: string, id: string): Promise<{ screens: string[] } | null> {
     return this.tx(tenantId, async (c) => {
-      const screens = (await c.query<{ screen_id: string }>(`select distinct screen_id from signage_entries where tenant_id = $1 and asset_id = $2`, [tenantId, id])).rows.map((r) => r.screen_id);
-      const gone = (await c.query(`delete from signage_assets where tenant_id = $1 and id = $2`, [tenantId, id])).rowCount ?? 0;
-      if (!gone) return null;
-      for (const s of screens) {
-        // 外した行の後ろを流れ（いつもの流れと時間帯の流れ）ごとに詰め、流れの版を上げる（画面が読み直す）
-        const rest = (await c.query<{ id: string; band_id: string | null }>(`select id, band_id from signage_entries where tenant_id = $1 and screen_id = $2 order by band_id nulls first, position`, [tenantId, s])).rows;
-        const next = new Map<string, number>();
-        for (const r of rest) {
-          const k = r.band_id ?? '';
-          const i = next.get(k) ?? 0;
-          next.set(k, i + 1);
-          await c.query(`update signage_entries set position = $3 where tenant_id = $1 and id = $2`, [tenantId, r.id, i]);
-        }
-        await c.query(`update signage_screens set flow_version = flow_version + 1 where tenant_id = $1 and id = $2`, [tenantId, s]);
-      }
-      return { screens };
+      const screens = await this.dropAssets(c, tenantId, [id]);
+      return screens && { screens };
     });
+  }
+
+  /**
+   * 素材を消し、入っていた流れを詰める（同じトランザクションの中で使う）。
+   *
+   * @returns 外した画面の ID。消すものが無ければ `null`
+   */
+  private async dropAssets(c: pg.PoolClient, tenantId: string, ids: string[]): Promise<string[] | null> {
+    const screens = (await c.query<{ screen_id: string }>(`select distinct screen_id from signage_entries where tenant_id = $1 and asset_id = any($2)`, [tenantId, ids])).rows.map((r) => r.screen_id);
+    const gone = (await c.query(`delete from signage_assets where tenant_id = $1 and id = any($2)`, [tenantId, ids])).rowCount ?? 0;
+    if (!gone) return null;
+    for (const s of screens) {
+      // 外した行の後ろを流れ（いつもの流れと時間帯の流れ）ごとに詰め、流れの版を上げる（画面が読み直す）
+      const rest = (await c.query<{ id: string; band_id: string | null }>(`select id, band_id from signage_entries where tenant_id = $1 and screen_id = $2 order by band_id nulls first, position`, [tenantId, s])).rows;
+      const next = new Map<string, number>();
+      for (const r of rest) {
+        const k = r.band_id ?? '';
+        const i = next.get(k) ?? 0;
+        next.set(k, i + 1);
+        await c.query(`update signage_entries set position = $3 where tenant_id = $1 and id = $2`, [tenantId, r.id, i]);
+      }
+      await c.query(`update signage_screens set flow_version = flow_version + 1 where tenant_id = $1 and id = $2`, [tenantId, s]);
+    }
+    return screens;
   }
 
   async totalBytes(tenantId: string): Promise<number> {
@@ -445,15 +485,15 @@ export class PostgresSignageStore implements SignageStore {
   }
 
   async listEntries(tenantId: string, screenId: string, bandId: string | null = null): Promise<SignageEntry[]> {
-    const rows = await this.q<{ asset_id: string; seconds: number | null; paused: boolean; sound: boolean }>(tenantId,
+    const rows = await this.q<EntryRow>(tenantId,
       `select asset_id, seconds, paused, sound from signage_entries where tenant_id = $1 and screen_id = $2 and band_id is not distinct from $3 order by position`, [tenantId, screenId, bandId]);
-    return rows.map((r) => ({ assetId: r.asset_id, seconds: r.seconds, ...(r.paused ? { paused: true } : {}), ...(r.sound ? { sound: true } : {}) }));
+    return rows.map(toEntry);
   }
 
   async listAllEntries(tenantId: string, screenId: string): Promise<(SignageEntry & { bandId: string | null })[]> {
-    const rows = await this.q<{ asset_id: string; seconds: number | null; band_id: string | null; paused: boolean; sound: boolean }>(tenantId,
+    const rows = await this.q<EntryRow & { band_id: string | null }>(tenantId,
       `select asset_id, seconds, band_id, paused, sound from signage_entries where tenant_id = $1 and screen_id = $2 order by band_id nulls first, position`, [tenantId, screenId]);
-    return rows.map((r) => ({ assetId: r.asset_id, seconds: r.seconds, bandId: r.band_id, ...(r.paused ? { paused: true } : {}), ...(r.sound ? { sound: true } : {}) }));
+    return rows.map((r) => ({ ...toEntry(r), bandId: r.band_id }));
   }
 
   async replaceEntries(tenantId: string, screenId: string, entries: SignageEntry[], expectedVersion: number, by: string, bandId: string | null = null): Promise<number | null> {
@@ -465,13 +505,102 @@ export class PostgresSignageStore implements SignageStore {
       if (bandId && !(await c.query(`select 1 from signage_bands where tenant_id = $1 and id = $2 and screen_id = $3`, [tenantId, bandId, screenId])).rowCount) {
         throw new Error('時間帯が見つかりません');
       }
-      await c.query(`delete from signage_entries where tenant_id = $1 and screen_id = $2 and band_id is not distinct from $3`, [tenantId, screenId, bandId]);
-      for (let i = 0; i < entries.length; i++) {
-        const e = entries[i]!;
-        await c.query(`insert into signage_entries (id, tenant_id, screen_id, asset_id, position, seconds, band_id, paused, sound) values (gen_random_uuid()::text, $1, $2, $3, $4, $5, $6, $7, $8)`,
-          [tenantId, screenId, e.assetId, i, e.seconds, bandId, !!e.paused, !!e.sound]);
-      }
+      await this.writeEntries(c, tenantId, screenId, bandId, entries);
       return up.rows[0].flow_version;
+    });
+  }
+
+  /** 1 つの流れの行を、並びごと書き直す（同じトランザクションの中で使う）。 */
+  private async writeEntries(c: pg.PoolClient, tenantId: string, screenId: string, bandId: string | null, entries: SignageEntry[]): Promise<void> {
+    await c.query(`delete from signage_entries where tenant_id = $1 and screen_id = $2 and band_id is not distinct from $3`, [tenantId, screenId, bandId]);
+    for (let i = 0; i < entries.length; i++) {
+      const e = entries[i]!;
+      await c.query(`insert into signage_entries (id, tenant_id, screen_id, asset_id, position, seconds, band_id, paused, sound) values (gen_random_uuid()::text, $1, $2, $3, $4, $5, $6, $7, $8)`,
+        [tenantId, screenId, e.assetId, i, e.seconds, bandId, !!e.paused, !!e.sound]);
+    }
+  }
+
+  async listSets(tenantId: string): Promise<AssetSetRecord[]> {
+    return (await this.q<SetRow>(tenantId, `${SET_SELECT} where s.tenant_id = $1 order by s.created_at desc`, [tenantId])).map(toSet);
+  }
+
+  async getSet(tenantId: string, id: string): Promise<AssetSetRecord | null> {
+    const rows = await this.q<SetRow>(tenantId, `${SET_SELECT} where s.tenant_id = $1 and s.id = $2`, [tenantId, id]);
+    return rows[0] ? toSet(rows[0]) : null;
+  }
+
+  async createSet(tenantId: string, s: { id: string; kind: SignageAssetSet['kind']; name: string; googleFileId: string | null }, assetIds: string[], by: string): Promise<boolean> {
+    return this.tx(tenantId, async (c) => {
+      if (!(await this.loosePages(c, tenantId, assetIds))) return false;
+      await c.query(`insert into signage_asset_sets (id, tenant_id, kind, name, google_file_id, created_by, updated_by) values ($1, $2, $3, $4, $5, $6, $6)`,
+        [s.id, tenantId, s.kind, s.name, s.googleFileId, by]);
+      await c.query(`update signage_assets a set set_id = $2, page = x.page from unnest($3::text[]) with ordinality as x(id, page) where a.tenant_id = $1 and a.id = x.id`, [tenantId, s.id, assetIds]);
+      return true;
+    });
+  }
+
+  /** 渡した ID が、どれもまだどこにもまとめていない画像か（重なりも断る）。 */
+  private async loosePages(c: pg.PoolClient, tenantId: string, ids: string[]): Promise<boolean> {
+    if (!ids.length) return false;
+    const { rows } = await c.query<{ id: string }>(`select id from signage_assets where tenant_id = $1 and id = any($2) and kind = 'image' and set_id is null for update`, [tenantId, ids]);
+    return rows.length === ids.length;
+  }
+
+  async renameSet(tenantId: string, id: string, name: string, by: string): Promise<boolean> {
+    return (await this.q<{ id: string }>(tenantId, `update signage_asset_sets set name = $3, updated_by = $4 where tenant_id = $1 and id = $2 returning id`, [tenantId, id, name, by])).length > 0;
+  }
+
+  async swapSet(tenantId: string, id: string, assetIds: string[], by: string): Promise<SwapResult | null> {
+    return this.tx(tenantId, async (c) => {
+      const set = (await c.query(`update signage_asset_sets set updated_by = $3, updated_at = now() where tenant_id = $1 and id = $2 returning id`, [tenantId, id, by])).rowCount;
+      if (!set || !(await this.loosePages(c, tenantId, assetIds))) return null;
+      const old = (await c.query<{ id: string; page: number }>(`select id, page from signage_assets where tenant_id = $1 and set_id = $2 order by page`, [tenantId, id])).rows;
+      const pageOf = new Map(old.map((o) => [o.id, o.page]));
+      const oldIds = old.map((o) => o.id);
+      const last = old.at(-1)?.page ?? 0;
+      // 先に版を上げて行をつかむ。人が同時に流れを直していれば、あとの方が「読み直して」と断られる
+      const screens = (await c.query<{ id: string }>(`update signage_screens s set flow_version = flow_version + 1, updated_by = $3, updated_at = now()
+        where s.tenant_id = $1 and exists (select 1 from signage_entries e where e.tenant_id = $1 and e.screen_id = s.id and e.asset_id = any($2)) returning s.id`, [tenantId, oldIds, by])).rows.map((r) => r.id);
+      let left = 0;
+      for (const screenId of screens) {
+        const rows = (await c.query<EntryRow & { band_id: string | null }>(`select asset_id, seconds, band_id, paused, sound from signage_entries where tenant_id = $1 and screen_id = $2 order by band_id nulls first, position`, [tenantId, screenId])).rows;
+        for (const band of new Set(rows.map((r) => r.band_id))) {
+          const flow = rows.filter((r) => r.band_id === band);
+          if (!flow.some((r) => pageOf.has(r.asset_id))) continue;
+          const next = flow.flatMap((r): SignageEntry[] => {
+            const page = pageOf.get(r.asset_id);
+            if (page === undefined) return [toEntry(r)];
+            const ids = [...assetIds.slice(page - 1, page), ...(page === last ? assetIds.slice(last) : [])];
+            return ids.map((assetId) => ({ ...toEntry(r), assetId }));
+          });
+          left += Math.max(0, next.length - SIGNAGE_LIMITS.entries);
+          await this.writeEntries(c, tenantId, screenId, band, next.slice(0, SIGNAGE_LIMITS.entries));
+        }
+      }
+      // 名前と割り込みでの使い方を、同じページの新しい画像に引き継ぐ。縦横の向きが変わったら、字の置き場所と呼び出しの背景は引き継がない
+      // （呼び出しの背景は会社に横と縦で 1 枚ずつなので、前の画像から先に外す）
+      const keep = (await c.query<{ page: number }>(`select page from signage_assets where tenant_id = $1 and set_id = $2 and is_call_back`, [tenantId, id])).rows.map((r) => r.page);
+      await c.query(`update signage_assets set is_call_back = false where tenant_id = $1 and set_id = $2 and is_call_back`, [tenantId, id]);
+      await c.query(`update signage_assets n set name = o.name, is_interrupt = o.is_interrupt, jingle = o.jingle,
+          text_place = case when (n.width >= n.height) = (o.width >= o.height) then o.text_place end,
+          is_call_back = o.page = any($4) and (n.width >= n.height) = (o.width >= o.height)
+        from unnest($3::text[]) with ordinality as x(id, page), signage_assets o
+        where n.tenant_id = $1 and n.id = x.id and o.tenant_id = $1 and o.set_id = $2 and o.page = x.page`, [tenantId, id, assetIds, keep]);
+      // いま出している割り込みと、その履歴も、新しい画像を指す
+      await c.query(`update signage_interrupts i set asset_id = x.id from unnest($3::text[]) with ordinality as x(id, page), signage_assets o
+        where i.tenant_id = $1 and i.asset_id = o.id and o.tenant_id = $1 and o.set_id = $2 and o.page = x.page`, [tenantId, id, assetIds]);
+      await c.query(`delete from signage_assets where tenant_id = $1 and set_id = $2`, [tenantId, id]);
+      await c.query(`update signage_assets a set set_id = $2, page = x.page from unnest($3::text[]) with ordinality as x(id, page) where a.tenant_id = $1 and a.id = x.id`, [tenantId, id, assetIds]);
+      return { screens, removed: oldIds, left };
+    });
+  }
+
+  async deleteSet(tenantId: string, id: string): Promise<{ screens: string[]; removed: string[] } | null> {
+    return this.tx(tenantId, async (c) => {
+      const removed = (await c.query<{ id: string }>(`select id from signage_assets where tenant_id = $1 and set_id = $2`, [tenantId, id])).rows.map((r) => r.id);
+      const screens = (await this.dropAssets(c, tenantId, removed)) ?? [];
+      const gone = (await c.query(`delete from signage_asset_sets where tenant_id = $1 and id = $2`, [tenantId, id])).rowCount;
+      return gone ? { screens, removed } : null;
     });
   }
 

@@ -141,6 +141,8 @@ export interface AssetUpload {
   narration?: boolean;
   /** 生成 AI の絵を使ったものか（素材に「AI で作った」印を付ける。第64.11節）。 */
   aiMade?: boolean;
+  /** PDF か Google スライドのページか。画像だけを受け、同じ中身のページがあっても 1 枚ずつ足す（第31.19.3節）。 */
+  page?: boolean;
 }
 
 /** 再生のページに渡す素材（中身の場所は ID で引く）。 */
@@ -172,7 +174,7 @@ export class SignageService {
     return (await this.deps.repo.getTenantSettings(tenantId)).signage;
   }
 
-  private emit(tenantId: string, screenId: string | '*', kind: 'flow' | 'screen' | 'removed' | 'settings' | 'volume') {
+  emit(tenantId: string, screenId: string | '*', kind: 'flow' | 'screen' | 'removed' | 'settings' | 'volume') {
     this.changes.emit(`${tenantId}:${screenId}`, kind);
   }
 
@@ -205,7 +207,7 @@ export class SignageService {
     };
   }
 
-  private async audit(tenantId: string, userId: string, action: string, targetId: string, detail: Record<string, unknown>): Promise<void> {
+  async audit(tenantId: string, userId: string, action: string, targetId: string, detail: Record<string, unknown>): Promise<void> {
     const ev: AuditEvent = { id: randomUUID(), tenantId, actorType: 'user', actorId: userId, action, targetType: 'signage', targetId, detail, occurredAt: this.now().toISOString() };
     await this.deps.repo.appendAudit(ev);
   }
@@ -389,6 +391,7 @@ export class SignageService {
     try {
       const head = await reader.read(0, 64 * 1024);
       const img = imageSize(head);
+      if (up.page && !img) return drop({ error: 'ページの画像（JPEG・PNG）ではありません', status: 422 });
       if (!img && isHtml(up.mime, head)) {
         // 会社が作った HTML（第31.6.3節）。外への参照が残っていれば受け取らない
         if (up.bytes > SIGNAGE_LIMITS.htmlBytes) return drop({ error: 'HTML が大きすぎます（中に入れた後で 10 MB まで）', status: 413 });
@@ -407,8 +410,8 @@ export class SignageService {
         mime = img.mime;
         width = img.width;
         height = img.height;
-        if (up.bytes > SIGNAGE_LIMITS.imageBytes) return drop({ error: '画像が大きすぎます（縮めた後で 5 MB まで）', status: 413 });
-        if (Math.max(width, height) > 1920) return drop({ error: '画像の長い辺が 1,920 を超えています', status: 422 });
+        if (up.bytes > (up.page ? SIGNAGE_LIMITS.pageBytes : SIGNAGE_LIMITS.imageBytes)) return drop({ error: `画像が大きすぎます（縮めた後で ${up.page ? 10 : 5} MB まで）`, status: 413 });
+        if (Math.max(width, height) > (up.page ? SIGNAGE_LIMITS.pageSide : 1920)) return drop({ error: '画像の長い辺が長すぎます', status: 422 });
       } else {
         const info = await readMp4(reader.read, reader.size);
         if (!info.ok) return drop({ error: info.reason.includes('MP4 の動画ではありません') ? '画像（JPEG・PNG）・動画（MP4）・HTML を選んでください' : info.reason, status: 422 });
@@ -425,7 +428,7 @@ export class SignageService {
     } finally {
       await reader.close();
     }
-    const same = await this.deps.store.findAssetBySha(tenantId, up.sha256);
+    const same = up.page ? null : await this.deps.store.findAssetBySha(tenantId, up.sha256);
     if (same) return drop({ asset: same, existing: true });
     const used = await this.deps.store.totalBytes(tenantId);
     if (used + up.bytes > SIGNAGE_STORAGE_LIMIT) return drop({ error: `素材の置き場がいっぱいです（${fmtBytes(used)} / ${fmtBytes(SIGNAGE_STORAGE_LIMIT)}）。使っていない素材を消してください`, status: 413 });
@@ -441,7 +444,8 @@ export class SignageService {
     // 字幕は動画だけ（2 行・80 字まで）
     const caption = kind === 'video' && up.caption ? up.caption.split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 2).join('\n').slice(0, 80) || null : null;
     await this.deps.store.insertAsset(tenantId, { id, kind, name, mime, bytes: up.bytes, sha256: up.sha256, width, height, durationMs, thumbnail: thumb, caption, narration: kind === 'video' && up.narration === true, aiMade: up.aiMade === true }, userId);
-    await this.audit(tenantId, userId, 'signage.asset.add', id, { name, kind, bytes: up.bytes, sha256: up.sha256 });
+    // ページは、まとまりを作ったときに 1 件だけ残す
+    if (!up.page) await this.audit(tenantId, userId, 'signage.asset.add', id, { name, kind, bytes: up.bytes, sha256: up.sha256 });
     return { asset: (await this.deps.store.getAsset(tenantId, id))!, existing: false };
   }
 
@@ -581,11 +585,12 @@ export class SignageService {
    * 素材を消す。流れに入っていても断らず、流れからも外す（確認を挟まない。第31.6.1節）。
    *
    * @remarks 危険度: 低（会社の素材を消す）
-   * @returns 外した画面の名前
+   * @returns 外した画面の名前。PDF とスライドのページは 1 枚だけ消せない（まとまりごと消す。第31.19.3節）
    */
-  async deleteAsset(tenantId: string, userId: string, id: string): Promise<{ screens: string[] } | null> {
+  async deleteAsset(tenantId: string, userId: string, id: string): Promise<{ screens: string[] } | { error: string } | null> {
     const a = await this.deps.store.getAsset(tenantId, id);
     if (!a) return null;
+    if (a.setId) return { error: 'PDF とスライドは、1 ページだけを削除できません。流したくないページは、スケジュールから削除してください' };
     const r = await this.deps.store.deleteAsset(tenantId, id);
     if (!r) return null;
     await this.deps.files.remove(tenantId, assetKey(id));

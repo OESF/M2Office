@@ -120,10 +120,11 @@ export async function pickDrivePresentation(p: { apiKey: string; appId: string; 
 /**
  * Google スライドのテーマか、文書のテンプレートにするファイルを 1 つ選ぶ（仕様書 第9.4.2節・第9.5.5.2節「文書のテンプレート」）。
  *
+ * @param p.title 選ぶ画面の題名（省けば、テーマかテンプレートを選ぶ題名）
  * @param kind スライド（`slides`）か文書（`doc`）
  * @returns 選んだファイルの ID と名前。やめたら `null`
  */
-export async function pickDriveTemplate(p: { apiKey: string; appId: string; accessToken: string; fileId?: string }, kind: 'slides' | 'doc' | 'sheet'): Promise<{ id: string; name: string } | null> {
+export async function pickDriveTemplate(p: { apiKey: string; appId: string; accessToken: string; fileId?: string; title?: string }, kind: 'slides' | 'doc' | 'sheet'): Promise<{ id: string; name: string } | null> {
   await loadPicker();
   const picker = (window as unknown as { google: { picker: PickerNamespace } }).google.picker;
   const t = {
@@ -138,7 +139,7 @@ export async function pickDriveTemplate(p: { apiKey: string; appId: string; acce
     if (view.setLabel) view = view.setLabel(t.label);
     if (p.fileId && view.setFileIds) view = view.setFileIds(p.fileId);
     let builder = new picker.PickerBuilder();
-    if (builder.setTitle) builder = builder.setTitle(p.fileId ? `会社の${t.what}を使えるようにする（このまま「選択」）` : `${t.what}にする ${t.label} を選択`);
+    if (builder.setTitle) builder = builder.setTitle(p.title ?? (p.fileId ? `会社の${t.what}を使えるようにする（このまま「選択」）` : `${t.what}にする ${t.label} を選択`));
     builder
       .addView(view)
       .setOAuthToken(p.accessToken)

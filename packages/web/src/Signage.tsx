@@ -3,16 +3,18 @@
  * 割り込みの素材とその音・最近の割り込みと消す・スタッフのページの QR。
  *
  * 素材はブラウザで確かめ、画像は長い辺 1,920 に縮めて位置などの情報を捨て、縮小画像を作ってから送る（第31.6.1節）。
- * PowerPoint のファイルは送らず、そのファイルに合わせて動画にする操作を示す（第31.6.4節）。説明文は常に出さない（原則 u11）。
+ * PDF は 1 ページずつ画像にして送り、1 つのまとまりにする（第31.19.3節）。
+ * PowerPoint のファイルは送らず、そのファイルに合わせて PDF か動画に保存する操作を示す（第31.6.4節）。説明文は常に出さない（原則 u11）。
  */
 
-import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import {
-  SIGNAGE_JINGLES, SIGNAGE_LIMITS, SIGNAGE_TEXT_PLACES, SIGNAGE_TRANSITIONS, SIGNAGE_WEEKDAYS, signageBandLabel, signageTextBox, signageTextPlaces,
-  type SignageTextPlace, type SignageTransition,
+  SIGNAGE_JINGLES, SIGNAGE_LIMITS, SIGNAGE_TEXT_PLACES, SIGNAGE_TRANSITIONS, SIGNAGE_WEEKDAYS, signageBandLabel, signageSetNotes, signageTextBox, signageTextPlaces,
+  type SignageAssetSet, type SignageTextPlace, type SignageTransition,
   type SignageBand, type SignageEntry, type SignageInterruptView, type SignageScreen, type SignageSound,
 } from '@m2office/shared';
-import { api, describeError, type SignageAssetView, type SignageOverview } from './api.js';
+import { api, describeError, type SignageAssetView, type SignageOverview, type SignageSetDone } from './api.js';
+import { pickDriveTemplate } from './google-picker.js';
 import { SortableList } from './Sortable.js';
 import { inspectPptx } from './pptx.js';
 import { firstImage, inlineHtml } from './html-inline.js';
@@ -36,7 +38,10 @@ const connectedFor = (iso: string | null) => {
   const h = Math.floor((m % 1440) / 60);
   return `${Math.floor(m / 1440)} 日${h ? ` ${h} 時間` : ''}`;
 };
-/** 素材の一覧からスケジュールへ引くときに渡す種類（中身は素材の ID）。 */
+/** ファイルを選ぶ画面に出す種類。 */
+const ACCEPT = 'image/jpeg,image/png,video/mp4,application/pdf,.pdf,.html,.htm,.zip,.css,.js,.svg,.gif,.webp,.woff,.woff2,.ttf,.otf,.pptx,.ppsx,.ppt';
+const isPdf = (f: File) => f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
+/** 素材の一覧からスケジュールへ引くときに渡す種類（中身は素材の ID。まとまりは、ページの順にコンマでつなぐ）。 */
 const ASSET_DRAG = 'application/x-m2o-signage-asset';
 const at = (iso: string) => new Date(iso).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
@@ -87,11 +92,13 @@ export async function prepare(file: File): Promise<Prepared> {
     const info = await inspectPptx(file).catch(() => null);
     if (!info) return { error: `${file.name}: PowerPoint のファイルとして読めませんでした` };
     const parts = [`スライドが ${info.slides} 枚${info.animations ? 'あり、アニメーションがあります' : 'あります'}`];
-    parts.push('PowerPoint の「ファイル → エクスポート → ビデオの作成」で「フル HD（1080p）」を選んで保存し、できた MP4 を入れてください');
+    parts.push(info.animations
+      ? 'PowerPoint の「ファイル → エクスポート → ビデオの作成」で「フル HD（1080p）」を選んで保存し、できた MP4 を入れてください'
+      : 'PowerPoint の「ファイル → エクスポート」で PDF に保存し、できた PDF を入れてください');
     if (info.orientation === 'portrait') parts.push('スライドは縦です。縦の画面なら画面いっぱいに出ます');
     return { guide: `${file.name}: ${parts.join('。')}` };
   }
-  if (/\.ppt$/i.test(file.name)) return { guide: `${file.name}: PowerPoint で開き、「ファイル → エクスポート → ビデオの作成」で MP4 にして入れてください` };
+  if (/\.ppt$/i.test(file.name)) return { guide: `${file.name}: PowerPoint で開き、「ファイル → エクスポート」で PDF（動きがあれば、ビデオの作成で MP4）に保存して入れてください` };
   if (file.type === 'image/jpeg' || file.type === 'image/png') {
     if (file.size > 20 * 1024 * 1024) return { error: `${file.name}: 画像が大きすぎます（20 MB まで）` };
     let bmp: ImageBitmap;
@@ -132,7 +139,31 @@ export async function prepare(file: File): Promise<Prepared> {
       URL.revokeObjectURL(url);
     }
   }
-  return { error: `${file.name}: 画像（JPEG・PNG）・動画（MP4）・HTML を選んでください` };
+  return { error: `${file.name}: 画像（JPEG・PNG）・動画（MP4）・PDF・HTML を選んでください` };
+}
+
+/**
+ * PDF を 1 ページずつ画像にして入れ、1 つのまとまりにする（第31.19.3節）。途中で失敗したら、入れかけの画像を消す。
+ *
+ * @param replace あれば、そのまとまりのページを差し替える
+ * @param onProgress いま何ページ目か
+ */
+async function addPdf(file: File, replace: SignageAssetSet | null, onProgress: (n: number, total: number) => void): Promise<SignageSetDone> {
+  const { pdfPages } = await import('./pdf-pages.js');
+  const name = replace?.name ?? (file.name.replace(/\.pdf$/i, '').slice(0, 60) || 'PDF');
+  const ids: string[] = [];
+  try {
+    await pdfPages(file, async ({ image, canvas, n, total }) => {
+      onProgress(n, total);
+      const r = await api.signage.upload(image, `${name.slice(0, 55)} ${n}`, undefined, true);
+      ids.push(r.asset.id);
+      await api.signage.setThumbnail(r.asset.id, await thumbnailOf(canvas, canvas.width, canvas.height)).catch(() => undefined);
+    });
+    return await (replace ? api.signage.replaceSet(replace.id, ids) : api.signage.createSet(name, ids));
+  } catch (err) {
+    await Promise.all(ids.map((id) => api.signage.deleteAsset(id).catch(() => undefined)));
+    throw err;
+  }
 }
 
 /** 縮小画像を読み込んでおく（画面を閉じるまで）。 */
@@ -154,6 +185,9 @@ function useThumbs() {
 export function Signage({ onMakeImage }: { /** 「AI で作る」を押したとき（画像と動画の作成を使える人だけ。第64.2節） */ onMakeImage?: () => void } = {}) {
   const [data, setData] = useState<SignageOverview | null>(null);
   const [assets, setAssets] = useState<SignageAssetView[]>([]);
+  const [sets, setSets] = useState<SignageAssetSet[]>([]);
+  /** 見本の会社の Google スライドの一覧と、選んだ後に足す流れ */
+  const [mockSlides, setMockSlides] = useState<{ items: { id: string; name: string }[]; screen: string | null; band: string | null } | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notes, setNotes] = useState<string[]>([]);
@@ -169,7 +203,7 @@ export function Signage({ onMakeImage }: { /** 「AI で作る」を押したと
       setData(d);
       setSelected((s) => (s && d.screens.some((x) => x.id === s) ? s : d.screens[0]?.id ?? null));
     }).catch((e) => setError(describeError(e, '読み込めませんでした')));
-    api.signage.assets().then((r) => setAssets(r.assets)).catch(() => undefined);
+    api.signage.assets().then((r) => { setAssets(r.assets); setSets(r.sets); }).catch(() => undefined);
     api.signage.interrupts().then((r) => setRecent(r.interrupts)).catch(() => undefined);
     api.signage.sounds().then((r) => setSounds(r.sounds)).catch(() => undefined);
   }, []);
@@ -206,7 +240,15 @@ export function Signage({ onMakeImage }: { /** 「AI で作る」を押したと
         } });
       }
     } else {
-      for (const f of files) jobs.push({ name: f.name, run: () => prepare(f) });
+      for (const f of files.filter((x) => !isPdf(x))) jobs.push({ name: f.name, run: () => prepare(f) });
+    }
+    for (const f of files.filter((x) => isPdf(x) && !htmls.length && !zips.length)) {
+      try {
+        const r = await addPdf(f, null, (n, total) => setUploading(`${f.name}（${n} / ${total} ページ）`));
+        added.push(...r.assetIds);
+      } catch (e) {
+        out.push(`${f.name}: ${describeError(e, '入れられませんでした')}`);
+      }
     }
     for (const job of jobs) {
       setUploading(job.name);
@@ -224,13 +266,49 @@ export function Signage({ onMakeImage }: { /** 「AI で作る」を押したと
     }
     setUploading(null);
     setNotes(out);
-    if (toScreen && added.length) {
-      // いま開いている流れ（いつもの流れか時間帯の流れ）の最後に足す
-      const flow = await api.signage.flow(toScreen, toBand);
-      await api.signage.saveFlow(toScreen, flow.version, [...flow.entries, ...added.map((assetId) => ({ assetId, seconds: null }))], toBand).catch((e) => setError(describeError(e, 'スケジュールに追加できませんでした')));
-    }
+    await appendTo(toScreen, toBand, added);
     load();
   };
+
+  /** いま開いている流れ（いつもの流れか時間帯の流れ）の最後に足す。画面を選んでいなければ何もしない。 */
+  const appendTo = async (screenId: string | null, band: string | null, ids: string[]) => {
+    if (!screenId || !ids.length) return;
+    const flow = await api.signage.flow(screenId, band);
+    await api.signage.saveFlow(screenId, flow.version, [...flow.entries, ...ids.map((assetId) => ({ assetId, seconds: null }))], band).catch((e) => setError(describeError(e, 'スケジュールに追加できませんでした')));
+  };
+
+  /** まとまりを入れる・差し替える間、進み具合を出し、終わったら伝えることを出す。 */
+  const withSet = async (label: string, run: (progress: (text: string) => void) => Promise<SignageSetDone>, then?: (r: SignageSetDone) => Promise<void>) => {
+    setError(null);
+    setUploading(label);
+    try {
+      const r = await run(setUploading);
+      setNotes(signageSetNotes(r).map((n) => `${r.set.name}: ${n}`));
+      await then?.(r);
+    } catch (e) {
+      setError(describeError(e, '入れられませんでした'));
+    } finally {
+      setUploading(null);
+      load();
+    }
+  };
+  const addSlides = (fileId: string, screenId: string | null, band: string | null) =>
+    withSet('Google スライド', () => api.signage.addSlides(fileId), (r) => appendTo(screenId, band, r.assetIds));
+  /** 「Google スライドから」。本人が選んだファイルだけが M2Office から見える。 */
+  const pickSlides = async (screenId: string | null, band: string | null) => {
+    setError(null);
+    try {
+      const p = await api.signage.slidesPicker();
+      if (p.kind === 'mock') { setMockSlides({ items: p.items, screen: screenId, band }); return; }
+      const picked = await pickDriveTemplate({ ...p, title: 'サイネージに流す Google スライドを選択' }, 'slides');
+      if (picked) await addSlides(picked.id, screenId, band);
+    } catch (e) {
+      setError(describeError(e, 'Google スライドを選べませんでした'));
+    }
+  };
+  const replacePdf = (set: SignageAssetSet, f: File) =>
+    withSet(f.name, (progress) => addPdf(f, set, (n, total) => progress(`${f.name}（${n} / ${total} ページ）`)));
+  const reread = (set: SignageAssetSet) => withSet(`「${set.name}」の Google スライド`, () => api.signage.rereadSlides(set.id));
 
   const claim = () => {
     api.admin.claimSignageScreen(code).then((r) => { setCode(''); setSelected(r.screen.id); load(); }).catch((e) => setError(describeError(e, '登録できませんでした')));
@@ -271,7 +349,16 @@ export function Signage({ onMakeImage }: { /** 「AI で作る」を押したと
           </div>
         )}
       </div>
-      {screen && <FlowEditor key={screen.id} screen={screen} screens={data.screens} assets={assets} thumbs={thumbs} defaultSeconds={data.settings.imageSeconds} onFiles={(fs, band) => void addFiles(fs, screen.id, band)} onError={setError} onChanged={load} />}
+      {screen && <FlowEditor key={screen.id} screen={screen} screens={data.screens} assets={assets} sets={sets} onSlides={data.slides ? (band) => void pickSlides(screen.id, band) : undefined} thumbs={thumbs} defaultSeconds={data.settings.imageSeconds} onFiles={(fs, band) => void addFiles(fs, screen.id, band)} onError={setError} onChanged={load} />}
+      {mockSlides && (
+        <div className="slide-theme-mock card">
+          {mockSlides.items.length === 0 && <p className="muted small">見本のドライブにスライドがありません</p>}
+          {mockSlides.items.map((f) => (
+            <button key={f.id} type="button" className="btn ghost small" onClick={() => { const m = mockSlides; setMockSlides(null); void addSlides(f.id, m.screen, m.band); }}>{f.name}</button>
+          ))}
+          <button type="button" className="btn ghost small" onClick={() => setMockSlides(null)}>閉じる</button>
+        </div>
+      )}
       {uploading && <p className="muted small">{uploading} を入れています…</p>}
       {notes.length > 0 && (
         <div className="card signage-notes">
@@ -280,7 +367,7 @@ export function Signage({ onMakeImage }: { /** 「AI で作る」を押したと
         </div>
       )}
       <RecentInterrupts recent={recent} screens={data.screens} assets={assets} onChanged={load} onError={setError} />
-      <AssetList admin={data.admin} color={data.color} assets={assets} screens={data.screens} usage={data.usage} sounds={sounds} thumbs={thumbs} onFiles={(fs) => void addFiles(fs, null)} onChanged={load} onError={setError} onMakeImage={onMakeImage} />
+      <AssetList admin={data.admin} color={data.color} assets={assets} sets={sets} onSlides={data.slides ? () => void pickSlides(null, null) : undefined} onReplace={replacePdf} onReread={reread} busy={!!uploading} screens={data.screens} usage={data.usage} sounds={sounds} thumbs={thumbs} onFiles={(fs) => void addFiles(fs, null)} onChanged={load} onError={setError} onMakeImage={onMakeImage} />
     </div>
   );
 }
@@ -369,8 +456,10 @@ function ScreenCard({ s, active, admin, thumb, assets, wantThumb, onSelect, onCh
  * 画面の流れ（並べ替え・秒数・外す・素材を足す・ほかの画面からコピー）。直したらすぐ保存する。
  * 上の切り替えで、いつもの流れと時間帯の流れ（3 つまで。第31.6.6節）を選ぶ。
  */
-function FlowEditor({ screen, screens, assets, thumbs, defaultSeconds, onFiles, onError, onChanged }: {
-  screen: SignageScreen; screens: SignageScreen[]; assets: SignageAssetView[]; thumbs: ReturnType<typeof useThumbs>;
+function FlowEditor({ screen, screens, assets, sets, onSlides, thumbs, defaultSeconds, onFiles, onError, onChanged }: {
+  screen: SignageScreen; screens: SignageScreen[]; assets: SignageAssetView[]; sets: SignageAssetSet[]; thumbs: ReturnType<typeof useThumbs>;
+  /** 「Google スライドから」（選べない会社と人には出さない） */
+  onSlides: ((band: string | null) => void) | undefined;
   /** 拡張機能の設定の画像表示時間（秒）。行の秒数が決まっていなければ、この秒数で表示する */
   defaultSeconds: number;
   onFiles: (files: File[], band: string | null) => void; onError: (m: string) => void; onChanged: () => void;
@@ -398,6 +487,8 @@ function FlowEditor({ screen, screens, assets, thumbs, defaultSeconds, onFiles, 
     api.signage.saveFlow(screen.id, flow.version, entries, band).then((r) => { setFlow({ ...flow, version: r.version, entries }); onChanged(); })
       .catch((e) => { onError(describeError(e, 'スケジュールを直せませんでした')); reload(); });
   };
+  /** 足す行（ナレーション付きの素材は、はじめから音あり。第32.18.6節 段 3、Q-233）。 */
+  const entryOf = (assetId: string): SignageEntry => ({ assetId, seconds: null, ...(byId.get(assetId)?.narration ? { sound: true } : {}) });
   /** 引いている位置から、入る場所（行と行の間）を決める。 */
   const dropPlace = (clientY: number): { at: number; top: number } => {
     const el = box.current!;
@@ -420,13 +511,12 @@ function FlowEditor({ screen, screens, assets, thumbs, defaultSeconds, onFiles, 
   };
   const onDrop = (e: DragEvent) => {
     e.preventDefault();
-    const assetId = e.dataTransfer.getData(ASSET_DRAG);
-    if (assetId && flow) {
-      // 素材の一覧から引いてきた素材を、離した位置に足す（ナレーション付きの素材は、はじめから音あり。Q-233）
+    const ids = e.dataTransfer.getData(ASSET_DRAG).split(',').filter(Boolean);
+    if (ids.length && flow) {
+      // 素材の一覧から引いてきた素材を、離した位置に足す
       const at = dropLine?.at ?? flow.entries.length;
       setDropLine(null);
-      const entry: SignageEntry = { assetId, seconds: null, ...(byId.get(assetId)?.narration ? { sound: true } : {}) };
-      save([...flow.entries.slice(0, at), entry, ...flow.entries.slice(at)]);
+      save([...flow.entries.slice(0, at), ...ids.map(entryOf), ...flow.entries.slice(at)]);
       return;
     }
     setDropLine(null);
@@ -541,13 +631,22 @@ function FlowEditor({ screen, screens, assets, thumbs, defaultSeconds, onFiles, 
           );
         }} />
       <div className="row wrap">
-        {/* ナレーション付きの素材は、はじめから音ありで足す（第32.18.6節 段 3、Q-233） */}
-        <select value="" onChange={(e) => { const id = e.target.value; if (id) save([...flow.entries, { assetId: id, seconds: null, ...(byId.get(id)?.narration ? { sound: true } : {}) }]); }} aria-label="素材を足す">
+        <select value="" onChange={(e) => { const v = e.target.value; if (v) save([...flow.entries, ...v.split(',').map(entryOf)]); }} aria-label="素材を足す">
           <option value="">素材を追加</option>
-          {assets.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+          {sets.map((s) => {
+            const pages = pagesOf(assets, s.id);
+            return (
+              <optgroup key={s.id} label={s.name}>
+                <option value={pages.map((a) => a.id).join(',')}>{s.name}（{pages.length} ページ）</option>
+                {pages.map((a) => <option key={a.id} value={a.id}>{a.page} ページ目</option>)}
+              </optgroup>
+            );
+          })}
+          {assets.filter((a) => !a.setId).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
         </select>
         <button className="btn ghost small" onClick={() => file.current?.click()}>ファイルを選ぶ</button>
-        <input ref={file} type="file" multiple hidden accept="image/jpeg,image/png,video/mp4,.html,.htm,.zip,.css,.js,.svg,.gif,.webp,.woff,.woff2,.ttf,.otf,.pptx,.ppsx,.ppt"
+        {onSlides && <button className="btn ghost small" onClick={() => onSlides(band)}>Google スライドから</button>}
+        <input ref={file} type="file" multiple hidden accept={ACCEPT}
           onChange={(e) => { const fs = Array.from(e.target.files ?? []); e.target.value = ''; if (fs.length) onFiles(fs, band); }} />
       </div>
     </div>
@@ -570,70 +669,124 @@ function TextPlaceMark({ asset, color }: { asset: SignageAssetView; color: strin
   );
 }
 
+/** まとまりのページの素材（ページの順）。 */
+const pagesOf = (assets: SignageAssetView[], setId: string) => assets.filter((a) => a.setId === setId).sort((a, b) => (a.page ?? 0) - (b.page ?? 0));
+
+/** PDF か Google スライドのまとまりのカード（第31.19.3節）。引くとすべてのページが、開くと 1 枚ずつが、スケジュールに足せる。 */
+function SetCard({ set, pages, cover, usedIn, open, busy, onOpen, onReplace, onReread, onChanged, onError }: {
+  set: SignageAssetSet; pages: SignageAssetView[]; cover: string | undefined; usedIn: string; open: boolean; busy: boolean;
+  onOpen: () => void; onReplace: (f: File) => void; onReread: () => void; onChanged: () => void; onError: (m: string) => void;
+}) {
+  const file = useRef<HTMLInputElement>(null);
+  return (
+    <div className="signage-asset signage-set" draggable
+      onDragStart={(e) => { e.dataTransfer.setData(ASSET_DRAG, pages.map((a) => a.id).join(',')); e.dataTransfer.setData('text/plain', set.name); e.dataTransfer.effectAllowed = 'copy'; }}>
+      {/* 表紙もつかんで引けるよう、ボタンにしない（Firefox はボタンの上から引けない）。キーボードでは下の「ページ」で開く */}
+      <span className="signage-thumb large" onClick={onOpen}>{cover ? <img src={cover} alt="" draggable={false} /> : null}</span>
+      <input className="signage-asset-name" defaultValue={set.name} key={set.name} maxLength={60} aria-label="素材の名前" draggable={false}
+        onDragStart={(e) => { e.preventDefault(); e.stopPropagation(); }}
+        onBlur={(e) => { const v = e.target.value.trim(); if (v && v !== set.name) void api.signage.renameSet(set.id, v).then(onChanged).catch((er) => onError(describeError(er, '直せませんでした'))); }} />
+      <span className="small muted">{set.kind === 'pdf' ? 'PDF' : 'Google スライド'} {pages.length} ページ・{fmtBytes(pages.reduce((n, a) => n + a.bytes, 0))}{usedIn ? `・${usedIn}` : ''}</span>
+      <div className="row wrap">
+        <button className="btn ghost small" aria-expanded={open} onClick={onOpen}>{open ? '閉じる' : 'ページ'}</button>
+        {set.kind === 'pdf'
+          ? <button className="btn ghost small" disabled={busy} onClick={() => file.current?.click()}>差し替える</button>
+          : <button className="btn ghost small" disabled={busy} onClick={onReread}>読み直す</button>}
+        <input ref={file} type="file" hidden accept="application/pdf,.pdf" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) onReplace(f); }} />
+        <button className="btn ghost small danger" disabled={busy} onClick={() => void api.signage.deleteSet(set.id).then(onChanged).catch((e) => onError(describeError(e, '削除できませんでした')))}>削除</button>
+      </div>
+    </div>
+  );
+}
+
 /** 会社の素材の一覧と、使っている容量。 */
-function AssetList({ assets, screens, usage, sounds, thumbs, admin, color, onFiles, onChanged, onError, onMakeImage }: {
+function AssetList({ assets, sets, onSlides, onReplace, onReread, busy, screens, usage, sounds, thumbs, admin, color, onFiles, onChanged, onError, onMakeImage }: {
   /** 管理者か（呼び出しの背景を変えられる）と、字の板の色 */ admin: boolean; color: string;
+  /** PDF と Google スライドのまとまりと、入れる・差し替える・読み直す操作（第31.19.3節） */
+  sets: SignageAssetSet[]; onSlides: (() => void) | undefined; onReplace: (set: SignageAssetSet, file: File) => void; onReread: (set: SignageAssetSet) => void; busy: boolean;
   assets: SignageAssetView[]; screens: SignageScreen[]; usage: { bytes: number; limit: number }; sounds: SignageSound[]; thumbs: ReturnType<typeof useThumbs>;
   onFiles: (files: File[]) => void; onChanged: () => void; onError: (m: string) => void; onMakeImage: (() => void) | undefined;
 }) {
   const file = useRef<HTMLInputElement>(null);
-  useEffect(() => { for (const a of assets) thumbs.want(a.id); }, [assets, thumbs]);
+  /** 開いているまとまり（ページを 1 枚ずつ並べる） */
+  const [open, setOpen] = useState<string | null>(null);
+  // まとまりのページの縮小画像は、表紙と、開いているものだけを読む
+  useEffect(() => { for (const a of assets) if (!a.setId || a.page === 1 || a.setId === open) thumbs.want(a.id); }, [assets, thumbs, open]);
   const names = (ids: string[]) => ids.map((id) => screens.find((s) => s.id === id)?.name).filter(Boolean).join('・');
+  /** 素材 1 つのカード。 */
+  const card = (a: SignageAssetView) => (
+    // スケジュールへ引いて足せる（離した位置に入る。第31.9.4節）
+    <div key={a.id} className="signage-asset" draggable
+      onDragStart={(e) => { e.dataTransfer.setData(ASSET_DRAG, a.id); e.dataTransfer.setData('text/plain', a.name); e.dataTransfer.effectAllowed = 'copy'; }}>
+      {/* 動画は一覧のまま再生して確かめる（押すまで読み込まない。縮小画像を表紙にする） */}
+      <span className="signage-thumb large">
+        {a.kind === 'video'
+          ? <video src={api.signage.contentUrl(a.id)} poster={thumbs.urls[a.id]} controls preload="none" playsInline aria-label={`${a.name}を再生`} />
+          : thumbs.urls[a.id] ? <img src={thumbs.urls[a.id]} alt="" /> : null}
+        {a.kind === 'image' && (a.isInterrupt || a.isCallBack) && <TextPlaceMark asset={a} color={color} />}
+      </span>
+      <input className="signage-asset-name" defaultValue={a.name} maxLength={60} aria-label="素材の名前" draggable={false}
+        onDragStart={(e) => { e.preventDefault(); e.stopPropagation(); }}
+        onBlur={(e) => { const v = e.target.value.trim(); if (v && v !== a.name) void api.signage.renameAsset(a.id, v).then(onChanged).catch((er) => onError(describeError(er, '直せませんでした'))); }} />
+      <span className="small muted">{a.kind === 'video' ? `動画 ${a.durationMs ? fmtDuration(a.durationMs) : ''}` : a.kind === 'html' ? 'HTML' : '画像'}・{fmtBytes(a.bytes)}{a.screens.length ? `・${names(a.screens)}` : ''}{a.aiMade ? '・AI で作った' : ''}</span>
+      {a.kind !== 'video' && (
+        <label className="check small"><input type="checkbox" checked={a.isInterrupt}
+          onChange={(e) => void api.signage.setAssetInterrupt(a.id, { isInterrupt: e.target.checked }).then(onChanged).catch((er) => onError(describeError(er, '変えられませんでした')))} /> 割り込みに使う</label>
+      )}
+      {a.kind === 'image' && admin && (
+        <label className="check small"><input type="checkbox" checked={a.isCallBack}
+          onChange={(e) => void api.signage.setAssetInterrupt(a.id, { isCallBack: e.target.checked }).then(onChanged).catch((er) => onError(describeError(er, '変えられませんでした')))} /> 呼び出しの背景に使う</label>
+      )}
+      {a.kind === 'image' && (a.isInterrupt || a.isCallBack) && (
+        <select className="small" value={a.textPlace ?? 'bottom'} aria-label="字の置き場所" disabled={a.isCallBack && !admin}
+          onChange={(e) => void api.signage.setAssetInterrupt(a.id, { textPlace: e.target.value as SignageTextPlace }).then(onChanged).catch((er) => onError(describeError(er, '変えられませんでした')))}>
+          {signageTextPlaces(a.width, a.height).map((p) => <option key={p} value={p}>字: {SIGNAGE_TEXT_PLACES[p]}</option>)}
+        </select>
+      )}
+      {a.isInterrupt && (
+        <select className="small" value={a.jingle ?? ''} aria-label="割り込みの音"
+          onChange={(e) => void api.signage.setAssetInterrupt(a.id, { jingle: e.target.value || null }).then(onChanged).catch((er) => onError(describeError(er, '変えられませんでした')))}>
+          <option value="">音: 会社の既定</option>
+          {SIGNAGE_JINGLES.map((j) => <option key={j.id} value={j.id}>音: {j.label}</option>)}
+          {sounds.map((x) => <option key={x.id} value={x.id}>音: {x.name}</option>)}
+        </select>
+      )}
+      {!a.setId && <button className="btn ghost small danger" onClick={() => void api.signage.deleteAsset(a.id).then(onChanged).catch((e) => onError(describeError(e, '削除できませんでした')))}>削除</button>}
+    </div>
+  );
+  // ふつうの素材とまとまりを、入れた順（新しい順）に混ぜて並べる。まとまりは、先頭のページの所に出す
+  const items = useMemo(() => {
+    const seen = new Set<string>();
+    return assets.flatMap((asset): ({ asset: SignageAssetView } | { set: SignageAssetSet; pages: SignageAssetView[] })[] => {
+      if (!asset.setId) return [{ asset }];
+      const set = sets.find((s) => s.id === asset.setId);
+      if (!set || seen.has(set.id)) return [];
+      seen.add(set.id);
+      return [{ set, pages: pagesOf(assets, set.id) }];
+    });
+  }, [assets, sets]);
   return (
     <div className="card signage-assets" onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); const fs = Array.from(e.dataTransfer.files); if (fs.length) onFiles(fs); }}>
       <div className="row"><strong className="grow">素材</strong>
         <span className="small muted">{fmtBytes(usage.bytes)} / {fmtBytes(usage.limit)}</span>
         {onMakeImage && <button className="btn ghost small" onClick={onMakeImage}>AI で作る</button>}
         <button className="btn ghost small" onClick={() => file.current?.click()}>ファイルを選ぶ</button>
-        <input ref={file} type="file" multiple hidden accept="image/jpeg,image/png,video/mp4,.html,.htm,.zip,.css,.js,.svg,.gif,.webp,.woff,.woff2,.ttf,.otf,.pptx,.ppsx,.ppt"
+        {onSlides && <button className="btn ghost small" disabled={busy} onClick={onSlides}>Google スライドから</button>}
+        <input ref={file} type="file" multiple hidden accept={ACCEPT}
           onChange={(e) => { const fs = Array.from(e.target.files ?? []); e.target.value = ''; if (fs.length) onFiles(fs); }} />
       </div>
       <div className="signage-asset-grid">
-        {assets.map((a) => (
-          // スケジュールへ引いて足せる（離した位置に入る。第31.9.4節）
-          <div key={a.id} className="signage-asset" draggable
-            onDragStart={(e) => { e.dataTransfer.setData(ASSET_DRAG, a.id); e.dataTransfer.setData('text/plain', a.name); e.dataTransfer.effectAllowed = 'copy'; }}>
-            {/* 動画は一覧のまま再生して確かめる（押すまで読み込まない。縮小画像を表紙にする） */}
-            <span className="signage-thumb large">
-              {a.kind === 'video'
-                ? <video src={api.signage.contentUrl(a.id)} poster={thumbs.urls[a.id]} controls preload="none" playsInline aria-label={`${a.name}を再生`} />
-                : thumbs.urls[a.id] ? <img src={thumbs.urls[a.id]} alt="" /> : null}
-              {a.kind === 'image' && (a.isInterrupt || a.isCallBack) && <TextPlaceMark asset={a} color={color} />}
-            </span>
-            <input className="signage-asset-name" defaultValue={a.name} maxLength={60} aria-label="素材の名前" draggable={false}
-              onDragStart={(e) => { e.preventDefault(); e.stopPropagation(); }}
-              onBlur={(e) => { const v = e.target.value.trim(); if (v && v !== a.name) void api.signage.renameAsset(a.id, v).then(onChanged).catch((er) => onError(describeError(er, '直せませんでした'))); }} />
-            <span className="small muted">{a.kind === 'video' ? `動画 ${a.durationMs ? fmtDuration(a.durationMs) : ''}` : a.kind === 'html' ? 'HTML' : '画像'}・{fmtBytes(a.bytes)}{a.screens.length ? `・${names(a.screens)}` : ''}{a.aiMade ? '・AI で作った' : ''}</span>
-            {a.kind !== 'video' && (
-              <label className="check small"><input type="checkbox" checked={a.isInterrupt}
-                onChange={(e) => void api.signage.setAssetInterrupt(a.id, { isInterrupt: e.target.checked }).then(onChanged).catch((er) => onError(describeError(er, '変えられませんでした')))} /> 割り込みに使う</label>
-            )}
-            {a.kind === 'image' && admin && (
-              <label className="check small"><input type="checkbox" checked={a.isCallBack}
-                onChange={(e) => void api.signage.setAssetInterrupt(a.id, { isCallBack: e.target.checked }).then(onChanged).catch((er) => onError(describeError(er, '変えられませんでした')))} /> 呼び出しの背景に使う</label>
-            )}
-            {a.kind === 'image' && (a.isInterrupt || a.isCallBack) && (
-              <select className="small" value={a.textPlace ?? 'bottom'} aria-label="字の置き場所" disabled={a.isCallBack && !admin}
-                onChange={(e) => void api.signage.setAssetInterrupt(a.id, { textPlace: e.target.value as SignageTextPlace }).then(onChanged).catch((er) => onError(describeError(er, '変えられませんでした')))}>
-                {signageTextPlaces(a.width, a.height).map((p) => <option key={p} value={p}>字: {SIGNAGE_TEXT_PLACES[p]}</option>)}
-              </select>
-            )}
-            {a.isInterrupt && (
-              <select className="small" value={a.jingle ?? ''} aria-label="割り込みの音"
-                onChange={(e) => void api.signage.setAssetInterrupt(a.id, { jingle: e.target.value || null }).then(onChanged).catch((er) => onError(describeError(er, '変えられませんでした')))}>
-                <option value="">音: 会社の既定</option>
-                {SIGNAGE_JINGLES.map((j) => <option key={j.id} value={j.id}>音: {j.label}</option>)}
-                {sounds.map((x) => <option key={x.id} value={x.id}>音: {x.name}</option>)}
-              </select>
-            )}
-            <button className="btn ghost small danger" onClick={() => void api.signage.deleteAsset(a.id).then(onChanged).catch((e) => onError(describeError(e, '削除できませんでした')))}>削除</button>
-          </div>
-        ))}
+        {items.map((x) => ('asset' in x ? card(x.asset) : (
+          <Fragment key={x.set.id}>
+            <SetCard set={x.set} pages={x.pages} cover={thumbs.urls[x.pages[0]?.id ?? '']} usedIn={names([...new Set(x.pages.flatMap((a) => a.screens))])} open={open === x.set.id} busy={busy}
+              onOpen={() => setOpen(open === x.set.id ? null : x.set.id)} onReplace={(f) => onReplace(x.set, f)} onReread={() => onReread(x.set)} onChanged={onChanged} onError={onError} />
+            {open === x.set.id && <div className="signage-set-pages">{x.pages.map(card)}</div>}
+          </Fragment>
+        )))}
       </div>
     </div>
   );
 }
-
 /** 最近 24 時間の割り込み（時刻・出す先・出どころ・状態。文は 24 時間の間だけ）と「消す」「すべて消す」。 */
 function RecentInterrupts({ recent, screens, assets, onChanged, onError }: {
   recent: SignageInterruptView[]; screens: SignageScreen[]; assets: SignageAssetView[]; onChanged: () => void; onError: (m: string) => void;

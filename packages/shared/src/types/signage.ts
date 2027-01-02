@@ -48,6 +48,11 @@ export const SIGNAGE_LIMITS = {
   sounds: 10,
   /** 画面ごとの流れの行の数。 */
   entries: 100,
+  /** 1 つのファイル（PDF・Google スライド）から入れるページの数。流れの行の数と同じにして、まとめて足せるようにする（第31.19.3節）。 */
+  pages: 100,
+  /** ページの画像の長い辺と大きさ（Google スライドは幅 2,000 画素の PNG で返る。第31.19.3節）。 */
+  pageSide: 2000,
+  pageBytes: 10 * 1024 * 1024,
   /** 画像表示時間の範囲。 */
   minSeconds: 3,
   maxSeconds: 120,
@@ -250,7 +255,29 @@ export interface SignageAsset {
   narration: boolean;
   /** 生成 AI の絵を使ったものか（画像と動画の作成から送った素材。第64.11節）。 */
   aiMade: boolean;
+  /** PDF か Google スライドのページなら、そのまとまりの ID と何ページ目か。ふつうの素材は `null`（第31.19.3節）。 */
+  setId: string | null;
+  page: number | null;
   createdAt: string;
+}
+
+/** 1 つのファイル（PDF・Google スライド）から入れた、ページの画像のまとまり（第31.19.3節）。 */
+export interface SignageAssetSet {
+  id: string;
+  kind: 'pdf' | 'slides';
+  name: string;
+  /** ページの数。 */
+  pages: number;
+  /** 中身を入れたか差し替えた時刻。 */
+  updatedAt: string;
+}
+
+/** PDF か Google スライドを入れた後に伝えること（動画のあるページ・スケジュールの上限で入らなかったページ。第31.19.3節）。無ければ空。 */
+export function signageSetNotes(r: { videos?: number[]; left: number }): string[] {
+  return [
+    ...(r.videos?.length ? [`${r.videos.join('・')} ページ目の動画は、絵だけが流れます`] : []),
+    ...(r.left ? [`スケジュールの上限（${SIGNAGE_LIMITS.entries} 行）のため、${r.left} ページが入りませんでした`] : []),
+  ];
 }
 
 /** 流れの 1 行（第31.6.2節）。 */

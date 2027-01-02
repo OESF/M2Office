@@ -717,6 +717,21 @@ export interface SlidesConnector {
   share(p: ConnectorPrincipal, presentationId: string, domain: string | null): Promise<boolean>;
 
   /**
+   * プレゼンテーションのページの並びを読む（サイネージに流す。第31.19.3節）。「スキップ」にしたスライドは入れず、数だけを返す。
+   *
+   * @returns 題名と、流すページ（動画を貼ったページは `video`）。開けなければ `null`
+   * @remarks アニメーションの有無は、Google の口では分からない
+   */
+  readPages(p: ConnectorPrincipal, presentationId: string): Promise<{ name: string; pages: { id: string; video: boolean }[]; skipped: number } | null>;
+
+  /**
+   * ページ 1 枚の画像（PNG、幅 2,000 画素）。Google が出す絵の URL は画面に渡さず、ここで受け取る。
+   *
+   * @returns 中身。受け取れなければ `null`
+   */
+  pageImage(p: ConnectorPrincipal, presentationId: string, pageId: string): Promise<Uint8Array | null>;
+
+  /**
    * テーマにするプレゼンテーションを確かめる（本人が選んだもの）。名前・レイアウトの数・見本の縮小の絵（1 枚目）を返す。
    *
    * @returns 開けない・見本の接続口では `null`

@@ -2091,6 +2091,11 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
 .signage-asset-grid { max-height: clamp(380px, 60vh, 560px); overflow-y: auto; padding-right: 4px; overscroll-behavior: contain; }
 .signage-asset { display: flex; flex-direction: column; gap: 4px; }
 .signage-asset-name { width: 100%; }
+/* PDF と Google スライドのまとまり（第31.19.3節）。重ねた紙に見せ、開くと下にページを並べる */
+.signage-set { position: relative; }
+.signage-set > .signage-thumb { cursor: pointer; box-shadow: 3px 3px 0 var(--panel), 4px 4px 0 1px var(--line); margin-bottom: 4px; }
+.signage-set > .row { gap: 4px; }
+.signage-set-pages { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; }
 .signage-asset .btn { align-self: flex-start; }
 .signage-notes { padding: calc(10px * var(--space-scale)); }
 .signage-pair-body { display: flex; flex-direction: column; gap: 12px; padding: 16px; }

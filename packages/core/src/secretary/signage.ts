@@ -1,6 +1,6 @@
 /**
  * @file 秘書からサイネージを使う（仕様書 第31.11.1節・第31.11.2節）。割り込みを出す・消す、画面の状態、割り込みの素材の音、呼び出しの言い回し、画面を切断する、
- * 渡された画像を流れに足す、呼び出しの背景の画像と字の置き場所、時間帯を作る・消す、画像表示時間・割り込み表示時間・背景色・ジングルを変える。
+ * 渡された画像を流れに足す、Google スライドを読み直す、呼び出しの背景の画像と字の置き場所、時間帯を作る・消す、画像表示時間・割り込み表示時間・背景色・ジングルを変える。
  *
  * **秘書の欄で本人が話した回（音声を含む）にだけ使う。** 決まった言い方で見分けてその場で行い、業務の実行・定時実行・ブリーフ・
  * 会話から学ぶ処理・メールや文書を読んだ結果からは呼ばれない（秘書の返事の処理だけが呼ぶ。第31.14節）。推論に選ばせない。
@@ -12,17 +12,20 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  ANNOUNCEMENT_BAND_COLORS, SIGNAGE_JINGLES, SIGNAGE_LIMITS, SIGNAGE_TEXT_PLACES, SIGNAGE_TRANSITIONS, SIGNAGE_WEEKDAYS, signageBandLabel, signageShape,
+  ANNOUNCEMENT_BAND_COLORS, SIGNAGE_JINGLES, SIGNAGE_LIMITS, SIGNAGE_TEXT_PLACES, SIGNAGE_TRANSITIONS, SIGNAGE_WEEKDAYS, signageBandLabel, signageSetNotes, signageShape,
   type SignageAsset, type SignageSettings, type SignageTextPlace, type SignageTransition,
 } from '@m2office/shared';
 import type { SignageService } from '../signage/service.js';
 import type { SignageInterrupts } from '../signage/interrupts.js';
+import type { SignageSets } from '../signage/sets.js';
 import { thumbnailMime, thumbnailPng } from '../signage/thumbnail.js';
 
 /** 秘書がサイネージを使うのに要るもの。 */
 export interface SignageSecretaryDeps {
   service: SignageService;
   interrupts: SignageInterrupts;
+  /** PDF と Google スライドのまとまり（第31.19.3節） */
+  sets: SignageSets;
   /** サイネージを使っていて、利用範囲に入っているか。 */
   access(tenantId: string, userId: string): Promise<unknown>;
   /** 秘書に渡されたファイル（本人のものだけ。無ければ `null`）。流れに足す画像に使う（第31.11.2節） */
@@ -38,6 +41,8 @@ export type SignageRequest =
   | { kind: 'template'; template: string }
   | { kind: 'remove'; screen: string }
   | { kind: 'add-file'; screens: string[]; bandStart?: string }
+  /** Google スライドを読み直す（第31.19.3節）。`hint` はまとまりの名前 */
+  | { kind: 'reread'; hint: string }
   /** 呼び出しの背景にする・やめる（第31.19.2節）。`assetHint` が無く `off` でなければ、渡された画像 */
   | { kind: 'call-back'; assetHint?: string; off?: boolean }
   /** 呼び出しの背景（`assetHint` があればその素材）の、字の置き場所 */
@@ -91,9 +96,31 @@ const CALL_BACK = /^(?:サイネージの)?(.+?)を(?:サイネージの)?(?:呼
 /** 「呼び出しの字を左に出して」「焼き上がりの案内の字を上にして」。 */
 // @wordlist 定型（第49.4節）
 const TEXT_PLACE = /^(?:サイネージの)?(?:呼び出し(?:の背景)?|割り込み|(.+?)の案内)の(?:字|文字|番号)を(上|下|左|右|真ん中|中央)に/;
-/** 「焼き上がりの画像に、食パン 10 時と出して」「焼き上がりの画像に「食パン 10 時」を出して」。 */
+/** 「〇〇の画像に」と、その後の「〜と出して」の目印。 */
 // @wordlist 定型（第49.4節）
-const ON_IMAGE = /^(?:サイネージの)?(.+?)の(?:画像|写真|案内)に[、,\s]*(?:[「『"](.+?)[」』"]|(.+?)(?=と(?:出して|表示して)|って(?:出して|表示して)))(?:と|って|を)?[^「『]*?(?:出して|表示して)/;
+const ONTO_IMAGE = /の(?:画像|写真|案内)に[、,\s]*/;
+// @wordlist 定型（第49.4節）
+const SAID_SHOW = /(?:と|って)(?:出して|表示して)/;
+/**
+ * 「焼き上がりの画像に、食パン 10 時と出して」「焼き上がりの画像に「食パン 10 時」を出して」から、素材の名前と文を取り出す。
+ *
+ * @remarks 目印の位置で前から順に切る。1 つの正規表現にまとめると、長い文で遅くなる
+ */
+function onImage(raw: string): { hint: string; text: string } | null {
+  const at = ONTO_IMAGE.exec(raw);
+  const hint = at ? raw.slice(0, at.index).replace(/^サイネージの/, '') : '';
+  if (!at || !hint) return null;
+  const rest = raw.slice(at.index + at[0].length);
+  const close = { '「': '」', '『': '』', '"': '"' }[rest[0] ?? ''];
+  const end = close ? rest.indexOf(close, 1) : SAID_SHOW.exec(rest)?.index ?? -1;
+  if (end < 1 || (close && !/^[^「『]*(?:出して|表示して)/.test(rest.slice(end + 1)))) return null;
+  const text = rest.slice(close ? 1 : 0, end).trim();
+  return text ? { hint, text } : null;
+}
+
+/** 「店内の案内のスライドを読み直して」。 */
+// @wordlist 定型（第49.4節）
+const REREAD = /^(?:サイネージの)?(.+?)の?(?:google)?スライドを(?:読み直して|読みなおして|更新して|最新にして)/i;
 
 /**
  * 画像を渡したときの、流れに足す依頼と、呼び出しの背景にする依頼を見分ける（第31.11.2節・第31.19.2節）。
@@ -186,6 +213,9 @@ export function signageRequest(message: string): SignageRequest | null {
     const place = (Object.keys(SIGNAGE_TEXT_PLACES) as SignageTextPlace[]).find((p) => SIGNAGE_TEXT_PLACES[p] === tp[2]) ?? 'center';
     return { kind: 'text-place', ...(tp[1] ? { assetHint: tp[1] } : {}), place };
   }
+  // Google スライドを読み直す（第31.19.3節）。合う素材が無ければ、ふつうの会話に回す
+  const reread = REREAD.exec(m);
+  if (reread) return { kind: 'reread', hint: reread[1]! };
   // 割り込みを消す（「呼び出しを消して」「全部消して」）
   if (/(呼び出し|割り込み|案内|サイネージ|画面の表示).*(消して|止めて|取り消して|下げて)|^(全部|すべて)消して/.test(m)) {
     return { kind: 'clear', all: /(全部|すべて|全て)/.test(m), screens: screensIn(raw) };
@@ -207,8 +237,8 @@ export function signageRequest(message: string): SignageRequest | null {
     if (j) return { kind: 'asset-jingle', assetHint: jg[1]!, jingle: j.id };
   }
   // 画像の上に文をのせて出す（第31.19.2節）。合う素材が無ければ、ふつうの会話に回す
-  const on = ON_IMAGE.exec(raw);
-  if (on) return { kind: 'show', assetHint: on[1]!, text: (on[2] ?? on[3]!).trim(), screens: [], seconds, chime };
+  const on = onImage(raw);
+  if (on) return { kind: 'show', assetHint: on.hint, text: on.text, screens: [], seconds, chime };
   const screens = screensIn(raw);
   // 呼び出しの文そのもの（「12番の方、第2診療室へお入りください。」）は、その文をそのまま出す（すべての画面。第31.11.1節）
   if (!QUOTED.test(raw) && CALL_SENTENCE.test(m)) {
@@ -238,7 +268,7 @@ export function signageRequest(message: string): SignageRequest | null {
 
 const norm = (s: string) => s.normalize('NFKC').toLowerCase().replace(/\s+/g, '');
 /** 名前の合う素材（ぴったりを先に、無ければ片方がもう片方を含むもの）。 */
-const findByName = (assets: SignageAsset[], hint: string): SignageAsset | undefined => {
+const findByName = <T extends { name: string }>(assets: T[], hint: string): T | undefined => {
   const h = norm(hint);
   return assets.find((a) => norm(a.name) === h) ?? assets.find((a) => norm(a.name).includes(h) || h.includes(norm(a.name)));
 };
@@ -289,7 +319,7 @@ export async function answerSignage(deps: SignageSecretaryDeps, tenantId: string
     const f = deps.file && fileId ? await deps.file(tenantId, userId, fileId).catch(() => null) : null;
     if (!f) return '渡されたファイルが見つかりませんでした。';
     const mime = thumbnailMime(f.bytes);
-    if (!mime) return 'サイネージに入れられるのは、JPEG か PNG の画像です。動画や PowerPoint は、サイネージの画面から追加してください。';
+    if (!mime) return 'サイネージに入れられるのは、JPEG か PNG の画像です。動画・PDF・PowerPoint は、サイネージの画面から追加してください。';
     if (f.bytes.length > SIGNAGE_LIMITS.imageBytes) return '画像が大きすぎます（5 MB まで）。サイネージの画面から足すと、縮めてから入れます。';
     const dir = await mkdtemp(join(tmpdir(), 'm2o-sec-'));
     try {
@@ -345,6 +375,13 @@ export async function answerSignage(deps: SignageSecretaryDeps, tenantId: string
       if (!('error' in r)) return `「${target.name}」の${band ? `時間帯（${signageBandLabel(band)}）の` : 'いつもの'}スケジュールの最後に「${asset.name}」を追加しました。`;
     }
     return '素材には入れましたが、スケジュールに追加できませんでした。サイネージの画面から追加してください。';
+  }
+  if (req.kind === 'reread') {
+    const set = findByName((await deps.sets.list(tenantId)).filter((s) => s.kind === 'slides'), req.hint);
+    if (!set) return null;
+    const r = await deps.sets.readSlides({ tenantId, userId }, { setId: set.id });
+    if ('error' in r) return `「${set.name}」を読み直せませんでした（${r.error}）。いま流しているものは、そのままです。`;
+    return `「${set.name}」を読み直しました（${r.set.pages} ページ）。${signageSetNotes(r).map((n) => `${n}。`).join('')}`;
   }
   if (req.kind === 'band-add') {
     const target = oneScreen(req.screens);

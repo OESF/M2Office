@@ -23,6 +23,9 @@ export type FileInfo = DriveMeta & { thumbnailLink?: string };
 /** シート 1 枚の指し方。REST は名前で、MCP は番号で書くため、両方を渡す。 */
 export interface SheetRef { sheetId: number; title: string }
 
+/** ページの絵の大きさの、Google での名前（REST と MCP で同じ）。 */
+export const THUMBNAIL_SIZES = { small: 'SMALL', large: 'WIDTH2000_PX' } as const;
+
 /** 受け取った中身。 */
 export type FileBytes = { bytes: Uint8Array } | { tooLarge: true };
 
@@ -65,8 +68,8 @@ export interface GoogleFilesIo {
   newSlides(p: ConnectorPrincipal, title: string): Promise<Json | null>;
   slides(p: ConnectorPrincipal, id: string, fields: string): Promise<Json | null>;
   updateSlides(p: ConnectorPrincipal, id: string, requests: GoogleRequest[]): Promise<Json | null>;
-  /** ページの縮小の絵の URL。 */
-  pagePicture(p: ConnectorPrincipal, id: string, pageId: string): Promise<string | null>;
+  /** ページの絵の URL（`small` は幅 200 画素の見本、`large` は幅 2,000 画素）。 */
+  pagePicture(p: ConnectorPrincipal, id: string, pageId: string, size: 'small' | 'large'): Promise<string | null>;
   /** 画像を、本人のドライブで一時的に共有して渡す手段。持たない口では省く。 */
   tempImage?(p: ConnectorPrincipal): PublishImage;
   /** 会社のドメインへの共有を切り替える（`null` なら外す）。見つからなければ `false`。できない口では、わけを添えて断る。 */
@@ -162,8 +165,8 @@ export function restFilesIo(ctx: Ctx): GoogleFilesIo {
     newSlides: (p, title) => slides(p, '/presentations', { method: 'POST', body: { title } }),
     slides: (p, id, fields) => slides(p, `/presentations/${esc(id)}?fields=${esc(fields)}`),
     updateSlides: batch(slides, 'presentations'),
-    pagePicture: async (p, id, pageId) => {
-      const t = await slides(p, `/presentations/${esc(id)}/pages/${esc(pageId)}/thumbnail?thumbnailProperties.mimeType=PNG&thumbnailProperties.thumbnailSize=SMALL`);
+    pagePicture: async (p, id, pageId, size) => {
+      const t = await slides(p, `/presentations/${esc(id)}/pages/${esc(pageId)}/thumbnail?thumbnailProperties.mimeType=PNG&thumbnailProperties.thumbnailSize=${THUMBNAIL_SIZES[size]}`);
       return typeof t?.['contentUrl'] === 'string' ? t['contentUrl'] : null;
     },
     /**

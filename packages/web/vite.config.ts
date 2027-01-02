@@ -8,9 +8,11 @@
  * @see 仕様書 第20.4.1節 ローカル開発環境
  */
 
-import { existsSync, readFileSync } from 'node:fs';
+import { createReadStream, existsSync, readdirSync, readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { defineConfig, loadEnv } from 'vite';
+import { defineConfig, loadEnv, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 
 /** リポジトリ直下の `.env`（シェルの環境変数が先）。 */
@@ -45,6 +47,32 @@ function devHttps(): { key: Buffer; cert: Buffer } | undefined {
 const appVersion = (JSON.parse(readFileSync(fileURLToPath(new URL('../../package.json', import.meta.url)), 'utf-8')) as { version: string }).version;
 
 /**
+ * pdf.js が読むファイル（日本語の字の表・標準の字体・画像を読む部品・色の表）を、`/assets/pdfjs-<版>/` で配る（仕様書 第31.19.3節）。
+ *
+ * @remarks 外の配り先（CDN）に頼らない。道に版を入れるので、ほかの `/assets/` と同じく長く取り置いてよい。PDF のスクリプトを動かす部品（QuickJS）は配らない
+ */
+function pdfjsFiles(): Plugin {
+  const root = dirname(createRequire(import.meta.url).resolve('pdfjs-dist/package.json'));
+  const base = `assets/pdfjs-${(JSON.parse(readFileSync(join(root, 'package.json'), 'utf-8')) as { version: string }).version}/`;
+  const files = new Map(['cmaps', 'standard_fonts', 'wasm', 'iccs'].flatMap((d) => readdirSync(join(root, d))
+    .filter((f) => !f.startsWith('quickjs')).map((f) => [`${base}${d}/${f}`, join(root, d, f)] as const)));
+  return {
+    name: 'pdfjs-files',
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const path = files.get((req.url ?? '').slice(1).split('?')[0]!);
+        if (!path) { next(); return; }
+        res.setHeader('content-type', path.endsWith('.js') ? 'text/javascript' : path.endsWith('.wasm') ? 'application/wasm' : 'application/octet-stream');
+        createReadStream(path).pipe(res);
+      });
+    },
+    generateBundle() {
+      for (const [fileName, path] of files) this.emitFile({ type: 'asset', fileName, source: readFileSync(path) });
+    },
+  };
+}
+
+/**
  * API への転送。**WebSocket も通す**（音声の中継。仕様書 第10.5.5節）。
  * `/v1/ops` はマスター管理画面の API（別のプロセス。仕様書 第23.8.15節）へ送る。より長い道を先に書く。
  */
@@ -77,7 +105,7 @@ const apiProxy = {
  * （仕様書 第20.4.1節）。
  */
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), pdfjsFiles()],
   // 画面の版を埋め込む（仕様書 第6.1.1.1節）
   define: { __APP_VERSION__: JSON.stringify(appVersion) },
   server: {

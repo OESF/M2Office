@@ -29,7 +29,7 @@ import type { RuntimeEnvironment, RuntimeNetTotal, RuntimeSampleDays, RuntimeSam
   InventoryCount, InventoryCountRow, InventoryCountScope, InventoryCountView, InventorySupplier,
   InventoryBooking, InventoryBookingMapping, InventoryBookingSource, InventoryPublication, InventoryPublicationScope, InventoryPublicSnapshot,
   InventoryCatalogScope, InventorySaleUnmatched, ExternalApp, AppFunctionId, AppFunctionInfo, AppSettings, AppSettingOptions, AppBindingView,
-  SignageAsset, SignageBand, SignageEntry, SignageScreen, SignageSettings, SignageTextPlace, SignageTransition, SignageInterruptInput, SignageInterruptView, SignagePhrase, SignageSound,
+  SignageAsset, SignageAssetSet, SignageBand, SignageEntry, SignageScreen, SignageSettings, SignageTextPlace, SignageTransition, SignageInterruptInput, SignageInterruptView, SignagePhrase, SignageSound,
   ColumnWordPress, WebColumn, WebColumnSettings, WebColumnVersion, WebColumnTheme, ColumnPlanSlot, ColumnSignageSet, ColumnImageStyle, ColumnNarrationVoice, ColumnBgmTrack,
   Inquiry, InquiryDetail, InquiryParty, InquiryTask, InquiryReply, InquiryMailSkipped, InquiryMonthStats, InquirySettings, InquiryFaqTopic,
   CompetitorOverview, CompetitorFact, CompetitorReport, CompetitorSettings,
@@ -1679,7 +1679,12 @@ export interface SignageOverview {
   maxScreens: number;
   settings: SignageSettings;
   admin: boolean;
+  /** Google スライドを選べるか（会社のファイル選びの設定と、本人の Google の接続） */
+  slides: boolean;
 }
+
+/** PDF か Google スライドを入れた・差し替えた結果（第31.19.3節）。 */
+export interface SignageSetDone { set: SignageAssetSet; assetIds: string[]; left: number; videos?: number[] }
 
 /** サイネージの素材（どの画面の流れに入っているかつき）。 */
 export type SignageAssetView = SignageAsset & { screens: string[] };
@@ -3588,16 +3593,24 @@ export const api = {
     updateBand: (bandId: string, patch: Partial<Omit<SignageBand, 'id'>>) =>
       call<{ band: SignageBand }>(`/signage/bands/${encodeURIComponent(bandId)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
     deleteBand: (bandId: string) => call<{ ok: true }>(`/signage/bands/${encodeURIComponent(bandId)}`, { method: 'DELETE' }),
-    assets: () => call<{ assets: SignageAssetView[] }>('/signage/assets'),
-    /** 素材を足す（画面で縮めた画像か MP4 そのもの）。同じ中身なら前の素材が返る。 */
-    upload: (file: Blob, name: string, size?: { width: number; height: number }) =>
+    assets: () => call<{ assets: SignageAssetView[]; sets: SignageAssetSet[] }>('/signage/assets'),
+    /** 素材を足す（画面で縮めた画像か MP4 そのもの）。同じ中身なら前の素材が返る。`page` は PDF のページ（あとでまとめる）。 */
+    upload: (file: Blob, name: string, size?: { width: number; height: number }, page = false) =>
       sendRaw<{ asset: SignageAsset; existing: boolean }>('POST', '/signage/assets', file, {
-        'x-file-name': encodeURIComponent(name), ...(size ? { 'x-width': String(size.width), 'x-height': String(size.height) } : {}),
+        'x-file-name': encodeURIComponent(name), ...(size ? { 'x-width': String(size.width), 'x-height': String(size.height) } : {}), ...(page ? { 'x-page': '1' } : {}),
       }),
     setThumbnail: (id: string, jpeg: Blob) => sendRaw<{ ok: true }>('PUT', `/signage/assets/${encodeURIComponent(id)}/thumbnail`, jpeg),
     renameAsset: (id: string, name: string) => call<{ asset: SignageAsset }>(`/signage/assets/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ name }) }),
     /** 素材を消す（流れに入っていても外す）。外した画面の名前が返る。 */
     deleteAsset: (id: string) => call<{ screens: string[] }>(`/signage/assets/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    /** PDF のページの画像をまとめる・差し替える。Google スライドを入れる・読み直す（第31.19.3節）。 */
+    createSet: (name: string, assetIds: string[]) => call<SignageSetDone>('/signage/sets', { method: 'POST', body: JSON.stringify({ name, assetIds }) }),
+    replaceSet: (id: string, assetIds: string[]) => call<SignageSetDone>(`/signage/sets/${encodeURIComponent(id)}/pages`, { method: 'PUT', body: JSON.stringify({ assetIds }) }),
+    renameSet: (id: string, name: string) => call<{ ok: true }>(`/signage/sets/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ name }) }),
+    deleteSet: (id: string) => call<{ ok: true }>(`/signage/sets/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    slidesPicker: () => call<{ kind: 'google'; apiKey: string; appId: string; accessToken: string } | { kind: 'mock'; items: { id: string; name: string }[] }>('/signage/slides-picker'),
+    addSlides: (fileId: string) => call<SignageSetDone>('/signage/sets/slides', { method: 'POST', body: JSON.stringify({ fileId }) }),
+    rereadSlides: (setId: string) => call<SignageSetDone>(`/signage/sets/${encodeURIComponent(setId)}/reread`, { method: 'POST', body: '{}' }),
     /** 縮小画像（無ければ `null`）。 */
     thumbnail: (id: string) => fetchBlob(`/signage/assets/${encodeURIComponent(id)}/thumbnail`),
     /** 素材の中身（HTML の見本に使う。無ければ `null`）。 */

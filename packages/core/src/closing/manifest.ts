@@ -239,6 +239,7 @@ export const EXPORT_SHEETS: readonly ExportSheet[] = [
   company('media_versions', '画像と動画の版', { stored: ['landscape', 'portrait'].flatMap((side) => ['', '-s'].map((small) => ({ key: (id: string) => `media-${id}-${side}${small}` }))) }),
   company('media_parts', '画像と動画の部品', { stored: [{ key: (id) => `media-part-${id}` }] }),
   company('signage_screens', 'サイネージの画面'),
+  company('signage_asset_sets', 'サイネージの PDF とスライド'),
   company('signage_assets', 'サイネージの素材', { stored: [{ key: (id) => `signage-${id}`, name: 'name' }] }),
   company('signage_entries', 'サイネージの流れ'),
   company('signage_bands', 'サイネージの時間帯'),

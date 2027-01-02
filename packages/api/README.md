@@ -200,11 +200,13 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `POST /v1/cards/card/:cardId/attach` | 表の見つからなかった裏の名刺を、選んだ連絡先（`contactId`）の名刺の裏にする（仕様書 第27.5.1節） |
 | `POST /v1/cards/card/:cardId/detach-back` | 名刺の裏を外す（組を間違えたとき） |
 | `POST /v1/cards/:id/back` | 後から裏を足す（multipart の `file`。連絡先の最新の名刺の裏にして読み取り、英語の表記と裏の文を足す） |
-| `GET /v1/signage` ／ `PATCH /v1/signage/screens/:id` | サイネージ（仕様書 第31章）: 画面の一覧と状態・使っている容量と上限・管理者か ／ 画面の名前・向き・回し方・音の大きさ（`volume` 0〜100）を直す。サイネージを切っている会社と利用範囲の外の人には、`/v1/signage` のどの口も 403 |
+| `GET /v1/signage` ／ `PATCH /v1/signage/screens/:id` | サイネージ（仕様書 第31章）: 画面の一覧と状態・使っている容量と上限・管理者か・Google スライドを選べるか（`slides`） ／ 画面の名前・向き・回し方・音の大きさ（`volume` 0〜100）を直す。サイネージを切っている会社と利用範囲の外の人には、`/v1/signage` のどの口も 403 |
 | `GET` ／ `PUT /v1/signage/screens/:id/entries` | 画面の流れと版（`band` で時間帯の流れ。答えに時間帯の一覧）／ 並びごと置き換える（`version` が違えば 409） |
 | `POST /v1/signage/screens/:id/bands` ／ `PATCH`・`DELETE /v1/signage/bands/:bandId` | 時間帯を足す（`start`・`end`・`days`。画面ごとに 3 つまで、重なれば 409）／ 直す ／ 削除（その流れも。仕様書 第31.6.6節） |
-| `GET` ／ `POST /v1/signage/assets` | 素材の一覧（どの画面の流れに入っているかつき）／ 足す（本文はファイルの中身そのもの。`x-file-name`・`x-width`・`x-height`。形式・縦横・長さをサーバーでも確かめ、H.264 でない動画は 422。HTML は 10 MB・UTF-8 で、外への参照（`http:`・`https:`・`//`）が残れば 422、`<title>` を名前にする。同じ中身は 200 と前の素材） |
-| `PUT /v1/signage/assets/:id/thumbnail` ／ `PATCH` ／ `DELETE /v1/signage/assets/:id` | 縮小画像（JPEG・100 KB まで）／ 名前・割り込みの素材にするか（`isInterrupt`。画像と HTML だけ。50 個まで）・鳴らす音（`jingle`）・呼び出しの背景にするか（`isCallBack`。画像だけ・管理者だけ）・字の置き場所（`textPlace`）を直す ／ 消す（流れからも外し、外した画面の名前を返す） |
+| `GET` ／ `POST /v1/signage/assets` | 素材の一覧（どの画面の流れに入っているかつき）と PDF・Google スライドのまとまり（`sets`）／ 足す（本文はファイルの中身そのもの。`x-file-name`・`x-width`・`x-height`。形式・縦横・長さをサーバーでも確かめ、H.264 でない動画は 422。HTML は 10 MB・UTF-8 で、外への参照（`http:`・`https:`・`//`）が残れば 422、`<title>` を名前にする。同じ中身は 200 と前の素材。PDF のページの画像は `x-page: 1` で送り、次の口でまとめる） |
+| `POST /v1/signage/sets` ／ `PUT /v1/signage/sets/:id/pages` ／ `PATCH`・`DELETE /v1/signage/sets/:id` | PDF のページの画像（`assetIds`。ページの順に 100 枚まで）を 1 つにまとめる（`name`）／ 差し替える（スケジュールの並びと秒数は残る。`left` は行の上限で入らなかった数）／ 名前を直す ／ ページごと消す（仕様書 第31.19.3節） |
+| `GET /v1/signage/slides-picker` ／ `POST /v1/signage/sets/slides` ／ `POST /v1/signage/sets/:id/reread` | Google スライドを選ぶ画面の材料（`drive.file` だけのトークン）／ 選んだスライド（`fileId`）を、本人の Google で読んで入れる（`videos` は動画を貼ったページ）／ 読み直して差し替える |
+| `PUT /v1/signage/assets/:id/thumbnail` ／ `PATCH` ／ `DELETE /v1/signage/assets/:id` | 縮小画像（JPEG・100 KB まで）／ 名前・割り込みの素材にするか（`isInterrupt`。画像と HTML だけ。50 個まで）・鳴らす音（`jingle`）・呼び出しの背景にするか（`isCallBack`。画像だけ・管理者だけ）・字の置き場所（`textPlace`）を直す ／ 消す（流れからも外し、外した画面の名前を返す。まとまりのページ 1 枚だけは 409） |
 | `GET /v1/signage/assets/:id/content` ／ `/thumbnail` | 素材の中身（`Range` に応じる。HTML には外と通信させない `content-security-policy` を付ける）／ 縮小画像 |
 | `POST` ／ `GET /v1/signage/interrupts` | 割り込みを出す（`text` か `number`・`place` か `assetId`。文と画像の `assetId` を一緒に送ると、画像の上に文を出す。ほかに `screens`・`seconds`・`chime`・`jingle`。文は 80 字まで。同じ中身が待っているか出している画面にはまとめる。201 と足した画面・まとめた画面）／ 最近 24 時間の割り込みと画面ごとの状態 |
 | `POST /v1/signage/interrupts/:id/clear` ／ `POST /v1/signage/clear` | その割り込みを消す ／ すべて消す（`screens` で画面を選べる） |

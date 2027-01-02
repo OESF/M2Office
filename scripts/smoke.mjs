@@ -4936,6 +4936,7 @@ console.log('\n■ 63. サイネージ（内蔵の拡張。第31章の段 1・�
   const clean = async () => {
     await owner.query(`delete from signage_screens where tenant_id in ('t-alpha', 't-beta')`);
     await owner.query(`delete from signage_assets where tenant_id in ('t-alpha', 't-beta')`);
+    await owner.query(`delete from signage_asset_sets where tenant_id in ('t-alpha', 't-beta')`);
     await owner.query(`delete from signage_pairings where tenant_id in ('t-alpha', 't-beta')`);
     for (const t of ['signage_interrupts', 'signage_phrases', 'signage_sources', 'signage_sounds']) await owner.query(`delete from ${t} where tenant_id in ('t-alpha', 't-beta')`);
   };
@@ -5111,6 +5112,31 @@ console.log('\n■ 63. サイネージ（内蔵の拡張。第31章の段 1・�
       && memberUse.status === 200 && ov.usage?.limit === 2 * 1024 ** 3
       ? ok('サイネージの画面の鍵はその会社でだけ効き、生きている知らせで状態が出る（割り込みの文は受けない）')
       : ng('サイネージの鍵と状態が合わない', JSON.stringify({ noKey: noKey.status, other: otherTenant.status, beat: beat.body, scr, member: memberUse.status }).slice(0, 600));
+
+    // PDF と Google スライドのまとまり（第31.19.3節）: 差し替えても並びと秒数が残る。ほかの会社からは触れない
+    const page = async (salt) => (await (await fetch(`${API}/v1/signage/assets`, { method: 'POST', body: png(1920, 1080, salt), headers: { 'x-tenant': 'a', 'x-user': 'admin@alpha.example.jp', 'x-file-name': encodeURIComponent(`案内 ${salt}`), 'x-page': '1' } })).json()).asset?.id;
+    const post = (t, path, body, method = 'POST') => call(t, `/v1/signage${path}`, { method, body: JSON.stringify(body) });
+    const madeSet = await post('a', '/sets', { name: '店内の案内', assetIds: [await page(21), await page(21)] });
+    const setId = madeSet.body?.set?.id;
+    const flowNow = (await call('a', `/v1/signage/screens/${sid}/entries`)).body;
+    await call('a', `/v1/signage/screens/${sid}/entries`, { method: 'PUT', body: JSON.stringify({ version: flowNow.version, entries: [{ assetId: madeSet.body.assetIds[1], seconds: 33 }, ...flowNow.entries] }) });
+    const swapped = await post('a', `/sets/${setId}/pages`, { assetIds: [await page(22), await page(23), await page(24)] }, 'PUT');
+    const flowSwapped = (await call('a', `/v1/signage/screens/${sid}/entries`)).body.entries;
+    await setEnabled('b', true);
+    const otherSet = [await post('b', `/sets/${setId}`, { name: '他社' }, 'PATCH'), await call('b', `/v1/signage/sets/${setId}`, { method: 'DELETE' }), await post('b', `/sets/${setId}/reread`, {})].map((r) => r.status);
+    await setEnabled('b', false);
+    const onePage = await call('a', `/v1/signage/assets/${swapped.body.assetIds?.[0]}`, { method: 'DELETE' });
+    const picker = await call('a', '/v1/signage/slides-picker');
+    const deck = picker.body.items?.[0];
+    const slides = await post('a', '/sets/slides', { fileId: deck?.id });
+    const reread = await post('a', `/sets/${slides.body?.set?.id}/reread`, {});
+    const setsNow = (await call('a', '/v1/signage/assets')).body.sets ?? [];
+    madeSet.status === 201 && madeSet.body.set.pages === 2 && swapped.status === 200 && flowSwapped[0]?.assetId === swapped.body.assetIds[1] && flowSwapped[1]?.assetId === swapped.body.assetIds[2]
+      && flowSwapped[0].seconds === 33 && flowSwapped[1].seconds === 33 && flowSwapped.length === flowNow.entries.length + 2 && otherSet.every((x) => x === 404) && onePage.status === 409
+      && slides.status === 201 && slides.body.set.pages === 3 && slides.body.videos?.[0] === 3 && reread.status === 200 && reread.body.assetIds[0] !== slides.body.assetIds[0] && setsNow.length === 2
+      ? ok('サイネージの PDF と Google スライドは 1 つにまとまり、差し替えても並びと秒数が残る。ほかの会社からは触れない')
+      : ng('サイネージのまとまりが合わない', JSON.stringify({ made: madeSet.body, swapped: swapped.body, flowSwapped, otherSet, onePage: onePage.status, picker: picker.body, slides: slides.body, reread: reread.body, sets: setsNow.length }).slice(0, 1200));
+    for (const x of setsNow) await call('a', `/v1/signage/sets/${x.id}`, { method: 'DELETE' });
 
     // 素材を消すと流れからも外れる。画面を外すと鍵はその場で効かない。切った会社では画面は 404（第31.5.1節・第31.9.1節）
     const del = await call('a', `/v1/signage/assets/${img.body.asset.id}`, { method: 'DELETE' });

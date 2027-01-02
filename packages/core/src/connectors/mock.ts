@@ -16,6 +16,12 @@ import type {
   BusySlot, CalendarEvent, ConnectorPrincipal, DriveFile, DrivePermission, SheetReportLayout, MailAttachment, MailAttachmentList, MailAttachmentQuery, MailHead, MailMessage, TaskItem, WorkspaceConnector, EndedMeeting, PeoplePerson
 } from './types.js';
 
+/** 見本のスライドのページ（横長の PNG。ページの数だけ丸を並べる）。 */
+function mockPage(n: number): Uint8Array {
+  const dots = Array.from({ length: n }, (_, i) => `<circle cx="${(800 * (i + 1)) / (n + 1)}" cy="225" r="60" fill="#ffffff"/>`).join('');
+  return renderSvgPng(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 450"><rect width="800" height="450" fill="${['#1f4e79', '#2e7d5b', '#8a4b2a'][(n - 1) % 3]}"/>${dots}</svg>`, 1600);
+}
+
 /**
  * 開発用のダミー接続。
  *
@@ -255,6 +261,12 @@ export class MockWorkspaceConnector implements WorkspaceConnector {
       return f ? { name: f.name.replace(/\.[a-z0-9]+$/i, ''), layouts: 0, thumbnail: null } : null;
     },
     exportPptx: async () => null,
+    // サイネージに流す見本（3 ページ。最後のページに動画があり、ほかに 1 枚を「スキップ」にしたことにする）
+    readPages: async (p: ConnectorPrincipal, id: string) => {
+      const f = (await this.drive.search(p, { query: '', limit: 100 })).find((x) => x.id === id);
+      return f ? { name: f.name.replace(/\.[a-z0-9]+$/i, ''), pages: [1, 2, 3].map((n) => ({ id: `page-${n}`, video: n === 3 })), skipped: 1 } : null;
+    },
+    pageImage: async (_p: ConnectorPrincipal, _id: string, pageId: string) => mockPage(Number(pageId.split('-')[1]) || 1),
     share: async () => true,
     trash: async () => true,
   };
