@@ -70,10 +70,12 @@ test('片付けに失敗したら手続きを残し、次の回でやり直す�
   const f = fake([user('boss', ['admin']), user('a', ['member']), user('b', ['member'])], [due('a'), due('b')], {
     purgeGoogle: async (_t, id) => { if (fail && id === 'a') throw new Error('つながらない'); },
   });
-  assert.equal((await f.people.sweep(NOW)).stopped, 1);
+  assert.equal((await f.people.sweep(NOW)).stopped, 2, '片付けに失敗しても、利用は止まっている');
   assert.deepEqual(f.log.done, ['task-b']);
+  assert.deepEqual(f.log.audits.map((a) => [a.targetId, a.detail]), [['a', {}], ['b', { stoppedRuns: 1 }]], '止めたことは、片付けの失敗にかかわらず残す');
   fail = false;
   await f.people.sweep(NOW);
+  assert.deepEqual(f.log.notices.map((n) => n.title), ['aさんの利用を止めました', 'bさんの利用を止めました'], '知らせは 1 人に 1 度だけ');
   assert.deepEqual(f.log.done, ['task-b', 'task-a']);
   assert.ok(f.log.cleaned.filter((x) => x === 'a').length === 2, 'もう止まっていても、片付けはやり直す');
 });

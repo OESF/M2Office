@@ -5,7 +5,7 @@
  * 業務の中身は出さない（件数・金額・状態だけ。第23.8.4節）。権限の判定は運営の API が行い、画面の出し分けは利便のため。
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { startAuthentication, startRegistration } from '@simplewebauthn/browser';
 import { copyText } from './clipboard.js';
 import { SystemLogs, type LogSource } from './SystemLogs.js';
@@ -24,6 +24,9 @@ import { HealthNotes, HealthPanel, healthAnchor, type HealthViewRow } from './he
 import { EdgeTrend } from './edge-trend.js';
 import { LawWatchCard } from './ops-law-watch.js';
 import { ResultNote, SaveButton } from './save.js';
+import { rememberReturnPath, takeReturnPath } from './Login.js';
+import { syncUrl } from './route.js';
+import { opsPath, parseOpsRoute, type OpsPage, type OpsRoute } from './ops-route.js';
 
 const STATUS_LABEL: Record<TenantRow['status'], string> = { trial: '試用', active: '稼働中', suspended: '停止', locked: '緊急停止', cancelled: '解約済み' };
 const ROLE_LABEL: Record<OperatorRole, string> = { admin: '運営管理者', support: 'サポート', monitor: '監視' };
@@ -79,7 +82,13 @@ export function OpsRoot() {
   const [me, setMe] = useState<OpsMe | null>(null);
   const [state, setState] = useState<'loading' | 'login' | 'ready'>('loading');
   const load = useCallback(() => {
-    opsApi.me().then((m) => { setMe(m); setState('ready'); }).catch(() => { setMe(null); setState('login'); });
+    opsApi.me().then((m) => {
+      // Google のログインは最初の画面に戻るので、ログインの前に開いていた画面へ戻す
+      const back = takeReturnPath();
+      if (back && location.pathname === '/') history.replaceState(null, '', back);
+      setMe(m);
+      setState('ready');
+    }).catch(() => { setMe(null); setState('login'); });
   }, []);
   useEffect(() => { document.title = 'M2Office マスター管理'; load(); }, [load]);
   // 読み直しの途中でログインが切れたら、ログインの状態を確かめ直す（ログインかパスキーの画面に戻り、運営の画面の読み直しも止まる）
@@ -112,6 +121,7 @@ function OpsLogin({ onLoggedIn }: { onLoggedIn: () => void }) {
   }, [onLoggedIn]);
   const google = async () => {
     setBusy(true);
+    rememberReturnPath();
     try { location.href = (await opsApi.googleLoginUrl()).url; } catch (e) { setError(errText(e, 'ログインを始められませんでした')); setBusy(false); }
   };
   const dev = async (email: string) => {
@@ -141,7 +151,6 @@ function OpsLogin({ onLoggedIn }: { onLoggedIn: () => void }) {
   );
 }
 
-type OpsPage = 'tenants' | 'signup' | 'demos' | 'requests' | 'server' | 'incidents' | 'logs' | 'operators' | 'audit' | 'law' | 'learning' | 'templates' | 'tool-gaps' | 'settings' | 'help';
 const PAGES: { id: OpsPage; label: string; icon: IconName }[] = [
   { id: 'tenants', label: '会社一覧', icon: 'company' },
   { id: 'signup', label: '申し込み', icon: 'report' },
@@ -213,10 +222,23 @@ function useHealthAlert(): string | null {
 
 /** 運営の画面の枠。 */
 function OpsConsole({ me, onLogout }: { me: OpsMe; onLogout: () => void }) {
-  const [page, setPage] = useState<OpsPage>('tenants');
-  const [helpChapter, setHelpChapter] = useState<string | null>(null);
+  // 画面ごとに URL を持つ（第23.8.2節）。読み直しても、同じ画面に戻る
+  const [{ page, item }, setRoute] = useState<OpsRoute>(() => parseOpsRoute(location.pathname));
+  const open = useCallback((to: OpsPage, id: string | null = null) => setRoute({ page: to, item: id }), []);
+  // 次に URL を合わせるとき、履歴に積まずに置き換える（最初に開いたとき・戻る・進むのあと）
+  const replaceNext = useRef(true);
+  useEffect(() => { syncUrl(opsPath({ page, item }), replaceNext.current); replaceNext.current = false; }, [page, item]);
+  useEffect(() => {
+    const onPop = () => {
+      const r = parseOpsRoute(location.pathname);
+      // 同じ画面なら描き直しが起きず、印だけが残って次の移動を置き換えてしまうので、印を付けない
+      setRoute((now) => { if (now.page === r.page && now.item === r.item) return now; replaceNext.current = true; return r; });
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
   // 画面の「？」の「詳しく見る」で、その画面の章を開く（第23.8.16節）
-  useOpenHelp(useCallback((id: string | null) => { setHelpChapter(id); setPage('help'); }, []));
+  useOpenHelp(useCallback((id: string | null) => open('help', id), [open]));
   const aiAlert = usePlatformAiAlert();
   const healthAlert = useHealthAlert();
   const [requests, setRequests] = useState<StatusRequestRow[]>([]);
@@ -236,31 +258,31 @@ function OpsConsole({ me, onLogout }: { me: OpsMe; onLogout: () => void }) {
         <span className="badge">{me.operator.displayName}（{ROLE_LABEL[me.operator.role]}）</span>
         <button className="btn ghost small" onClick={onLogout}>ログアウト</button>
       </header>
-      <SideNavLayout extraClass="no-talk" nav={<>{PAGES.map((p) => <NavItem key={p.id} icon={p.icon} label={p.label} hint={p.id === 'requests' && todo ? `要対応 ${todo}` : ''} active={page === p.id} onClick={() => { if (p.id === 'help') setHelpChapter(null); setPage(p.id); }} />)}</>}>
+      <SideNavLayout extraClass="no-talk" nav={<>{PAGES.map((p) => <NavItem key={p.id} icon={p.icon} label={p.label} hint={p.id === 'requests' && todo ? `要対応 ${todo}` : ''} active={page === p.id} onClick={() => open(p.id)} />)}</>}>
         <main className="canvas">
           {unconfirmed.length > 0 && (
             <div className="suspended-banner" role="alert">
               <strong>確認待ちの緊急停止: {unconfirmed.map((r) => `${r.tenantName ?? r.tenantId}（${when(r.requestedAt)}）`).join('、')}</strong>
-              {' '}<button className="link-btn" onClick={() => setPage('requests')}>確かめる</button>
+              {' '}<button className="link-btn" onClick={() => open('requests')}>確かめる</button>
             </div>
           )}
           {/* 稼働状況を開いているときは、その画面の帯で分かるので出さない */}
           {healthAlert && page !== 'server' && (
             <div className="suspended-banner danger" role="alert">
               <strong>{healthAlert}</strong>
-              {' '}<button className="link-btn" onClick={() => setPage('server')}>稼働状況を開く</button>
+              {' '}<button className="link-btn" onClick={() => open('server')}>稼働状況を開く</button>
             </div>
           )}
           {aiAlert && (
             <div className="suspended-banner" role="alert">
               <strong>{aiAlert}</strong>
-              {' '}<button className="link-btn" onClick={() => setPage('settings')}>設定を開く</button>
+              {' '}<button className="link-btn" onClick={() => open('settings')}>設定を開く</button>
             </div>
           )}
-          {page === 'tenants' && <Tenants me={me} onChanged={loadRequests} />}
+          {page === 'tenants' && <Tenants me={me} openId={item} onOpen={(id) => open('tenants', id)} onChanged={loadRequests} />}
           {page === 'demos' && <OpsDemos me={me} />}
           {page === 'requests' && <Requests me={me} rows={requests} solo={solo} onChanged={loadRequests} />}
-          {page === 'server' && <Server onOpenPage={setPage} />}
+          {page === 'server' && <Server onOpenPage={open} />}
           {page === 'incidents' && <Incidents />}
           {page === 'logs' && <OpsLogs me={me} />}
           {page === 'settings' && <Settings me={me} />}
@@ -271,7 +293,7 @@ function OpsConsole({ me, onLogout }: { me: OpsMe; onLogout: () => void }) {
           {page === 'operators' && <Operators me={me} />}
           {page === 'audit' && <Audit />}
           {page === 'signup' && <OpsSignup me={me} />}
-          {page === 'help' && <OpsHelp chapter={helpChapter} onChapter={setHelpChapter} />}
+          {page === 'help' && <OpsHelp chapter={item} onChapter={(id) => open('help', id)} />}
         </main>
       </SideNavLayout>
     </div>
@@ -280,9 +302,12 @@ function OpsConsole({ me, onLogout }: { me: OpsMe; onLogout: () => void }) {
 
 type SortKey = 'name' | 'subdomain' | 'status' | 'createdAt' | 'lastUsedAt' | 'runs30d' | 'aiCostMonth' | 'filesBytes';
 
-/** 会社一覧（要約・検索・状態の絞り込み・並べ替え）と、会社を作る。 */
-function Tenants({ me, onChanged }: { me: OpsMe; onChanged: () => void }) {
-  const [openId, setOpenId] = useState<string | null>(null);
+/**
+ * 会社一覧（要約・検索・状態の絞り込み・並べ替え）と、会社を作る。
+ *
+ * @param openId 詳細を開いている会社。一覧なら `null`
+ */
+function Tenants({ me, openId, onOpen, onChanged }: { me: OpsMe; openId: string | null; onOpen: (id: string | null) => void; onChanged: () => void }) {
   const [rows, setRows] = useState<TenantRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [q, setQ] = useState('');
@@ -290,7 +315,8 @@ function Tenants({ me, onChanged }: { me: OpsMe; onChanged: () => void }) {
   const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: 'createdAt', desc: true });
   const [creating, setCreating] = useState(false);
   const load = useCallback(() => { opsApi.tenants().then((r) => setRows(r.tenants)).catch((e) => setError(errText(e, '読み込めませんでした'))); }, []);
-  useEffect(() => { load(); }, [load]);
+  // 詳細から戻ったときも読み直す
+  useEffect(() => { if (!openId) load(); }, [load, openId]);
 
   const shown = useMemo(() => {
     const words = q.trim().toLowerCase();
@@ -323,7 +349,7 @@ function Tenants({ me, onChanged }: { me: OpsMe; onChanged: () => void }) {
     opsApi.setTenantStatus(t.id, to).then(load).catch((e) => setError(errText(e, '変えられませんでした')));
   };
 
-  if (openId) return <TenantDetail id={openId} me={me} onBack={() => { setOpenId(null); load(); }} onChanged={onChanged} />;
+  if (openId) return <TenantDetail id={openId} me={me} onBack={() => onOpen(null)} onChanged={onChanged} />;
   return (
     <>
       <OpsTitle title="会社一覧" help={{ chapter: '03-tenants', text: '会社ごとの使われ方と注意の印を見て、会社を作ります。' }} />
@@ -360,7 +386,7 @@ function Tenants({ me, onChanged }: { me: OpsMe; onChanged: () => void }) {
             <tbody>
               {shown.map((t) => (
                 <tr key={t.id}>
-                  <td><a className="link" href="#" onClick={(e) => { e.preventDefault(); setOpenId(t.id); }}>{t.name}</a></td>
+                  <td><a className="link" href="#" onClick={(e) => { e.preventDefault(); onOpen(t.id); }}>{t.name}</a></td>
                   <td><a className="link" href={`${location.protocol}//${location.host.replace(/^ops\./, `${t.subdomain}.`)}/`} target="_blank" rel="noreferrer">{t.subdomain}</a></td>
                   <td><span className={`badge ${t.status === 'active' ? 'ok' : t.status === 'trial' ? '' : 'warn'}`}>{STATUS_LABEL[t.status]}</span>{t.purgeAt && <div className="small muted">{when(t.purgeAt)} に削除</div>}</td>
                   <td className="num">{t.usersActive} ／ {t.usersInvited}</td>

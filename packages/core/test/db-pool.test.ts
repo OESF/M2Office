@@ -9,6 +9,8 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import pg from 'pg';
 import { createLogger, createPool, describePoolError, installPoolLogger, watchPool, type Logger } from '../src/index.js';
+import { openConnections, SHARED_MAX } from '../src/repository/pool.js';
+import { dbTest } from './db.js';
 
 /** 書いたログの行を手元に貯めるロガー。 */
 function capture(): { log: Logger; lines: string[] } {
@@ -121,6 +123,44 @@ test('ロガーを渡さなければ、installPoolLogger で置いたロガー�
     await pool.end();
   } finally {
     installPoolLogger(null);
+  }
+});
+
+const APP = process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office';
+
+dbTest('ストアの置き場がいくつあっても、接続は共有の上限を超えず、すべての問い合わせが答える', { url: APP, migration: 1, ready: async () => true }, async () => {
+  const pools = Array.from({ length: 30 }, (_, i) => createPool(APP, { max: 4, name: `store-${i}` }));
+  let most = 0;
+  const ask = async (p: pg.Pool, i: number) => { const r = await p.query<{ n: number }>('select $1::int as n, pg_sleep(0.01)', [i]); most = Math.max(most, openConnections()); return r.rows[0]!.n; };
+  const got = await Promise.all(Array.from({ length: 300 }, (_, i) => ask(pools[i % 30]!, i)));
+  assert.deepEqual(got, Array.from({ length: 300 }, (_, i) => i));
+  assert.ok(most > 1 && most <= SHARED_MAX, `開いた接続は最大 ${most}`);
+  await Promise.all(pools.slice(1).map((p) => p.end()));
+  assert.equal((await pools[0]!.query('select 1 as n')).rows[0].n, 1, 'ほかの置き場を閉じても使える');
+  await pools[0]!.end();
+  await assert.rejects(pools[0]!.query('select 1'), /after calling end/);
+});
+
+dbTest('1 つの置き場は自分の上限までしか使わない。取引の中だけの会社の ID は、次に借りた人に残らない', { url: APP, migration: 1, ready: async () => true }, async () => {
+  const one = createPool(APP, { max: 1, name: 'one' });
+  const two = createPool(APP, { max: 1, name: 'two' });
+  try {
+    const held = await one.connect();
+    let second = false;
+    const later = one.query('select 1').then(() => { second = true; });
+    await two.query('select pg_sleep(0.05)');
+    assert.equal(second, false, '返すまで、同じ置き場の次は待つ。ほかの置き場は使える');
+    await held.query('begin');
+    await held.query(`select set_config('app.tenant_id', 't-held', true)`);
+    await held.query('commit');
+    held.release();
+    await later;
+    for (const p of [one, two, one, two]) assert.equal((await p.query(`select current_setting('app.tenant_id', true) as t`)).rows[0].t || '', '');
+    // 失敗した問い合わせのあとも使える
+    await assert.rejects(one.query('select no_such_column'));
+    assert.equal((await one.query('select 2 as n')).rows[0].n, 2);
+  } finally {
+    await Promise.all([one.end(), two.end()]);
   }
 });
 

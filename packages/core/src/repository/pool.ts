@@ -6,15 +6,19 @@
  * （データベースのコンテナを起動し直したときに起きた）。ここで受け止めて警告を残し、置き場はそのまま使い続ける。
  * 切れた接続は node-postgres が置き場から外すので、次の問い合わせで新しくつなぎ直す。
  *
+ * ストアごとの置き場は 90 を超えるので、別々に接続を抱えると、合わせてデータベースの上限に届く。
+ * 接続そのものは、つなぐ先ごとに 1 つの置き場にまとめ、プロセス全体の数を {@link SHARED_MAX} までに抑える（仕様書 第20.4.6節「資源の配分」）。
+ *
  * @see 開発規約 第7章 ログ
  */
 
+import { EventEmitter } from 'node:events';
 import pg from 'pg';
 import { silentLogger, type Logger } from '../log/logger.js';
 
 /** 置き場を作るときの指定。 */
 export interface PoolOptions {
-  /** 同時に持つ接続の数の上限。 */
+  /** この置き場が、同時に使ってよい接続の数の上限。1 つの機能が、共有の接続を使い切らないため。 */
   max: number;
   /** ログに出す置き場の名前（例: `inquiries`）。どの置き場の接続が切れたかを見分けるため。 */
   name: string;
@@ -36,16 +40,96 @@ export function installPoolLogger(logger: Logger | null): void {
   defaultLogger = logger ?? silentLogger;
 }
 
+/** 1 つのプロセスが、つなぐ先 1 つに対して開く接続の上限。API とワーカーを足しても、PostgreSQL の既定の上限（100）に届かない数にする。 */
+export const SHARED_MAX = 35;
+/** 空きを待つ時間の上限（ミリ秒）。待ち合って動かなくなったときに、黙って止まらず、失敗として返すため。 */
+const WAIT_MS = 30_000;
+
+/** つなぐ先ごとの、本物の置き場。使っている {@link StorePool} が無くなったら閉じる。 */
+const shared = new Map<string, { pool: pg.Pool; users: number }>();
+
+/** このプロセスが、いま開いている接続の数（使っていないものも含む）。 */
+export function openConnections(): number {
+  return [...shared.values()].reduce((n, s) => n + s.pool.totalCount, 0);
+}
+
+/**
+ * ストア 1 つぶんの置き場。自分では接続を持たず、共有の置き場から借りる。
+ *
+ * @remarks 使い方は `pg.Pool` の `query`・`connect`・`end` と同じ。同時に使う数だけを、ここで数えて抑える。
+ * 接続はほかのストアと使い回すので、**接続に残る設定（`set_config(…, false)`・`set role`・一時の表）を使わない。** 会社の ID は、取引の中だけで効く形で入れる
+ */
+class StorePool extends EventEmitter {
+  private busy = 0;
+  private readonly waiting: (() => void)[] = [];
+  private closed = false;
+
+  constructor(private readonly key: string, private readonly max: number) {
+    super();
+    const s = shared.get(key) ?? { pool: newShared(key), users: 0 };
+    s.users++;
+    shared.set(key, s);
+  }
+
+  async connect(): Promise<pg.PoolClient> {
+    if (this.closed) throw new Error('Cannot use a pool after calling end on the pool');
+    const { pool } = shared.get(this.key)!;
+    if (this.busy >= this.max) await new Promise<void>((go) => { this.waiting.push(go); });
+    else this.busy++;
+    let client: pg.PoolClient;
+    try { client = await pool.connect(); } catch (err) { this.free(); throw err; }
+    const give = client.release;
+    client.release = (err) => { client.release = give; give.call(client, err); this.free(); };
+    return client;
+  }
+
+  /** 使い終わった 1 つぶんを、待っている先頭に渡す。 */
+  private free(): void {
+    const next = this.waiting.shift();
+    if (next) next(); else this.busy--;
+  }
+
+  async query(text: string | pg.QueryConfig, values?: unknown[]): Promise<pg.QueryResult> {
+    const client = await this.connect();
+    let failed: Error | undefined;
+    try {
+      return await client.query(text as string, values);
+    } catch (err) {
+      failed = err as Error;
+      throw err;
+    } finally {
+      // 失敗した接続は使い回さない（node-postgres の置き場の query と同じ）
+      client.release(failed);
+    }
+  }
+
+  async end(): Promise<void> {
+    if (this.closed) throw new Error('Called end on pool more than once');
+    this.closed = true;
+    const s = shared.get(this.key)!;
+    if (--s.users > 0) return;
+    shared.delete(this.key);
+    await s.pool.end();
+  }
+}
+
+function newShared(connectionString: string): pg.Pool {
+  const pool = new pg.Pool({ connectionString, max: SHARED_MAX, connectionTimeoutMillis: WAIT_MS });
+  watchPool(pool, 'shared');
+  return pool;
+}
+
 /**
  * 接続の置き場を作り、切れた接続の `'error'` を受け止める見張りを付ける。
  *
  * @param connectionString 接続文字列。ログには残さない
- * @param opts 接続の数の上限・置き場の名前・ロガー
- * @returns 見張りの付いた置き場
+ * @param opts 同時に使う数の上限・置き場の名前・ロガー
+ * @returns 見張りの付いた置き場。接続は、同じ先につなぐほかの置き場と共有する（{@link SHARED_MAX}）
  *
  * @remarks
  * `new pg.Pool(...)` を直接書かず、必ずこの関数を通す。見張りの無い置き場は、
  * データベースの起動し直しでプロセスを落とす。
+ * 借りている間に、ほかの置き場を待たない（互いに待ち合うと、{@link WAIT_MS} で失敗する）。
  *
  * @example
  * ```ts
@@ -53,7 +137,7 @@ export function installPoolLogger(logger: Logger | null): void {
  * ```
  */
 export function createPool(connectionString: string, opts: PoolOptions): pg.Pool {
-  const pool = new pg.Pool({ connectionString, max: opts.max });
+  const pool = new StorePool(connectionString, opts.max) as unknown as pg.Pool;
   watchPool(pool, opts.name, opts.logger);
   return pool;
 }

@@ -61,13 +61,17 @@ export async function cleanUpSuspended(deps: SuspendDeps, tenantId: string, user
  * @throws {@link LastAdminError} 利用中の管理者がいなくなるとき。何も変えない
  */
 export async function suspendUser(deps: SuspendDeps, user: User, now: Date): Promise<{ changed: boolean; stoppedRuns: number }> {
-  const changed = user.status !== 'disabled';
-  if (changed) {
-    const rest = (await deps.repo.listUsers(user.tenantId)).filter((u) => u.id !== user.id && u.status === 'active' && u.roles.includes('admin'));
-    if (rest.length === 0) throw new LastAdminError();
-    await deps.repo.updateUser({ ...user, status: 'disabled' });
-  }
+  const changed = await disable(deps, user);
   return { changed, ...(await cleanUpSuspended(deps, user.tenantId, user.id, now)) };
+}
+
+/** 利用を止める（片付けはしない）。 @returns いま止めたか */
+async function disable(deps: SuspendDeps, user: User): Promise<boolean> {
+  if (user.status === 'disabled') return false;
+  const rest = (await deps.repo.listUsers(user.tenantId)).filter((u) => u.id !== user.id && u.status === 'active' && u.roles.includes('admin'));
+  if (rest.length === 0) throw new LastAdminError();
+  await deps.repo.updateUser({ ...user, status: 'disabled' });
+  return true;
 }
 
 /** 本人の記憶などを消す置き場。 */
@@ -205,12 +209,16 @@ export class LeftPeople {
       const user = await this.deps.repo.findUserById(tenantId, due.userId);
       if (!user) continue;
       try {
-        const { changed, stoppedRuns } = await suspendUser(this.deps, user, now);
+        const changed = await disable(this.deps, user);
+        // 片付けに失敗しても、止めたことは先に残して知らせる（やり直す回では、もう止まっているので知らせない）
+        const cleaned = await cleanUpSuspended(this.deps, tenantId, user.id, now).then((r) => ({ ...r, err: null }), (err: unknown) => ({ stoppedRuns: null, err }));
+        if (changed) {
+          n++;
+          await this.audit(tenantId, 'user.auto-disable', user.id, cleaned.stoppedRuns === null ? {} : { stoppedRuns: cleaned.stoppedRuns }, now);
+          await this.tellAdmins(tenantId, user, now);
+        }
+        if (cleaned.err !== null) throw cleaned.err;
         await this.deps.hr.markLoginStopped(tenantId, due.taskId);
-        if (!changed) continue;
-        n++;
-        await this.audit(tenantId, 'user.auto-disable', user.id, { stoppedRuns }, now);
-        await this.tellAdmins(tenantId, user, now);
       } catch (err) {
         if (err instanceof LastAdminError) await this.deps.hr.noticeCannotStop(tenantId, due, user.displayName);
         // 手続きは済んだにしないので、次の回でやり直す

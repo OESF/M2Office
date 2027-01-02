@@ -75,13 +75,14 @@ export type Route =
 const ID = /^[A-Za-z0-9_.:-]{1,128}$/;
 
 /** 道を区切って、読める形にする。読めない区切りは空にする。 */
-function segments(pathname: string): string[] {
+export function segments(pathname: string): string[] {
   return pathname.split('/').filter(Boolean).map((s) => {
     try { return decodeURIComponent(s); } catch { return ''; }
   });
 }
 
-const id = (v: string | undefined) => (v !== undefined && ID.test(v) ? v : null);
+/** URL の区切りを ID として読む。載せてよい形でなければ `null`。 */
+export const id = (v: string | undefined) => (v !== undefined && ID.test(v) ? v : null);
 
 /** 個人事業会計のタブ（第61.3節）。 */
 export const SOLE_ACCOUNTING_TABS = ['slip', 'review', 'close', 'closing', 'statement', 'income', 'forecast', 'return', 'books', 'rentals', 'shares', 'outlook', 'advice', 'export', 'settings'] as const;

@@ -670,10 +670,10 @@ export class PostgresRepository implements Repository {
     return { hits, rewrites: rewritesOf(concepts, ranked.filter((r) => r.matchedBy !== 'meaning')) };
   }
 
-  /** データベースに埋め込みの列があるか（pgvector があるときだけ作る。移行 109）。一度だけ確かめる。 */
+  /** データベースに埋め込みの列があるか（pgvector があるときだけ作る。移行 109）。一度だけ確かめる。取引の中では、借りている接続を渡す（もう 1 つ借りない）。 */
   private vectorReady: Promise<boolean> | null = null;
-  private hasVectors(): Promise<boolean> {
-    this.vectorReady ??= this.pool.query<{ ok: boolean }>(
+  private hasVectors(db: pg.Pool | pg.PoolClient = this.pool): Promise<boolean> {
+    this.vectorReady ??= db.query<{ ok: boolean }>(
       `select exists (select 1 from information_schema.columns where table_name = 'knowledge_sections' and column_name = 'embedding') as ok`,
     ).then((r) => !!r.rows[0]?.ok).catch(() => { this.vectorReady = null; return false; });
     return this.vectorReady;
@@ -843,7 +843,7 @@ export class PostgresRepository implements Repository {
   ): Promise<void> {
     const sections = splitKnowledge(k.body);
     // 本文（題名と見出しの経路を含む）が変わらない節は、前の埋め込みを使い回す（第11.7.6.1節「作り直しを減らす」）
-    const vectors = await this.hasVectors();
+    const vectors = await this.hasVectors(client);
     const kept = vectors ? (await client.query<{ h: string; e: string; m: string; at: string }>(
       `select body_hash as h, embedding::text as e, embedding_model as m, embedded_at as at from knowledge_sections
         where tenant_id = $1 and item_id = $2 and embedding is not null and body_hash is not null`, [tenantId, k.id])).rows : [];
