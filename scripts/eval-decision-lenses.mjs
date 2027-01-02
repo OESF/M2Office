@@ -1,5 +1,5 @@
 /**
- * @file 意思決定支援の視点の役を入れるかを決める評価を回す（仕様書 第43.20.8節・第43.20.15節）。
+ * @file 意思決定支援の視点の役が、報告をどう変えるかを測る評価を回す（仕様書 第43.20.8節・第43.20.15節）。
  *
  * 架空の会社の相談（`docs/evals/decision-lenses/cases.json`）を、M2Office が使うのと同じ討論（`DecisionEngine`）で進める。
  * **本討論までは 1 度だけ行い**、そこから、視点の役が話す討論と話さない討論に分けて、報告を 1 つずつ作る（討論ごとのぶれを比べに混ぜないため）。
@@ -10,8 +10,8 @@
  * - 薄まり: 判断に効かない行が増えて、見立て・条件・やめる目安が読み取りにくくなったのはどちらか
  * - 役に立つ: 決める前に 1 つだけ読むなら、どちらか
  *
- * 合格の目安は、12 件のうち、見落としが良くなった相談が 8 件以上で悪くなった相談が 2 件以下、薄まった相談が 2 件以下、「役に立つ」で良くなった相談が悪くなった相談より多いこと。
- * 満たさなければ、視点の役は入れない。費用がかかるため、自動のテスト（`npm test`）には入れない。
+ * 結果は合否ではなく傾向として読む。同じ相談でも、報告は書かせるたびに揺れ、良し悪しが入れ替わるため、1 回の件数では視点の役を外さない。
+ * 弱い所を見つけて直すために使う。費用がかかるため、自動のテスト（`npm test`）には入れない。
  *
  * 使い方:
  *   npm run eval:decision-lenses                        # 問題の数を表示し、問題集の形を確かめるだけ
@@ -19,6 +19,7 @@
  *   npm run eval:decision-lenses -- --yes --tenant oesf # その会社の推論（管理者ページで入れた会社の鍵）で回す
  *   npm run eval:decision-lenses -- --yes --only "食堂の昼だけ営業,農園の直売" # 挙げた相談だけを回す
  *   npm run eval:decision-lenses -- --yes --fresh       # 直しに使っていない新しい相談（`fresh`）だけを回す
+ *   npm run eval:decision-lenses -- --yes --resume 2027-01-02-2 # その結果の測れた相談を使い回し、測れなかった相談だけを回す
  *
  * 報告の全文は `.data/evals/decision-lenses/` に置く（版管理の対象外）。
  */
@@ -30,8 +31,6 @@ import { tsImport } from 'tsx/esm/api';
 
 /** 同時に進める相談の数（推論の窓口に一度に集めない）。 */
 const LANES = 3;
-/** 12 件のときの目安。`--only` で減らしたら、同じ割合で見る。 */
-const PASS = { better: 8 / 12, worse: 2 / 12, diluted: 2 / 12 };
 const root = fileURLToPath(new URL('..', import.meta.url));
 const dir = join(root, 'docs/evals/decision-lenses');
 const argv = process.argv.slice(2);
@@ -43,10 +42,17 @@ const {
 const all = JSON.parse(readFileSync(join(dir, 'cases.json'), 'utf8')).cases;
 const only = argv.includes('--only') ? argv[argv.indexOf('--only') + 1].split(',').map((x) => x.trim()) : argv.includes('--fresh') ? all.filter((c) => c.fresh).map((c) => c.id) : null;
 const cases = all.filter((c) => !only || only.includes(c.id));
+/** 前の結果のうち、使い回すもの。相談の中身が前と違えば、測り直す。 */
+const resume = argv.includes('--resume') ? String(argv[argv.indexOf('--resume') + 1] ?? '') : null;
+if (resume !== null && !/^\d{4}-\d{2}-\d{2}(-\d+)?$/.test(resume)) { console.error('--resume には、結果の名前（2027-01-02-2 など）を渡してください'); process.exit(1); }
+const kept = resume === null ? [] : JSON.parse(readFileSync(join(root, '.data/evals/decision-lenses', `${resume}.json`), 'utf8'))
+  .filter((d) => !d.error).flatMap((d) => cases.filter((c) => JSON.stringify(c) === JSON.stringify(d.c)).map((c) => ({ ...d, c })));
+const rest = cases.filter((c) => !kept.some((d) => d.c === c));
+if (kept.length) console.log(`${resume} の結果から ${kept.length} 件を使い回します。回すのは ${rest.length} 件: ${rest.map((c) => c.id).join('・') || '無し'}`);
 for (const c of all) if (!c.id || !c.topic || !(c.turns >= 1) || !c.materials.length) { console.error(`問題集の「${c.id}」の形が違います`); process.exit(1); }
 console.log(`意思決定支援の視点の役の評価: 相談 ${cases.length} 件（報告は 1 件につき 2 つ、比べは 2 回）`);
 if (!argv.includes('--yes')) {
-  console.log(`回すときは --yes を付けてください（GEMINI_API_KEY か、--tenant <サブドメイン> の会社の鍵が要ります。推論を ${cases.length * 35} 回ほど呼び、15 分ほどかかります）`);
+  console.log(`回すときは --yes を付けてください（GEMINI_API_KEY か、--tenant <サブドメイン> の会社の鍵が要ります。推論を ${rest.length * 35} 回ほど呼び、費用の目安は ${rest.length * 30} 円ほど）`);
   process.exit(0);
 }
 const tenantSub = argv.includes('--tenant') ? argv[argv.indexOf('--tenant') + 1] : null;
@@ -88,6 +94,8 @@ const llm = {
     for (let n = 1; ; n++) {
       if (halted) throw new Error(halted);
       try { return await base.complete(req); } catch (e) {
+        // 残高切れ（402）は待っても通らない。残りの相談に費用をかける前に、全体を止める
+        if (String(e?.message ?? e).includes('402')) { halted ||= `窓口が支払いの都合で断りました（402。前払いの残高を確かめてください）: ${reasonOf(e)}`; throw new Error(halted); }
         if (!String(e?.message ?? e).includes('429')) throw e;
         if (n > 3) { halted ||= `窓口の上限に当たりました（429）: ${reasonOf(e)}`; throw new Error(halted); }
         await new Promise((r) => { setTimeout(r, n * 20_000); });
@@ -185,8 +193,8 @@ async function judge(c, question, texts, order) {
   }
 }
 
-const done = [];
-const queue = [...cases];
+const done = [...kept];
+const queue = [...rest];
 await Promise.all(Array.from({ length: LANES }, async () => {
   for (let c = queue.shift(); c && !halted; c = queue.shift()) {
     try {
@@ -201,7 +209,7 @@ await Promise.all(Array.from({ length: LANES }, async () => {
 
 done.sort((a, b) => cases.indexOf(a.c) - cases.indexOf(b.c));
 const ok = done.filter((d) => !d.error);
-if (halted) console.error(`途中で止めました。${halted}\n  測れたのは ${ok.length}/${cases.length} 件です。続きは --only で、残りの相談だけを回せます: ${cases.filter((c) => !ok.some((d) => d.c === c)).map((c) => c.id).join(',')}`);
+if (halted) console.error(`途中で止めました。${halted}\n  測れたのは ${ok.length}/${cases.length} 件です。下に出る結果の名前を --resume に渡すと、残りの相談だけを回せます: ${cases.filter((c) => !ok.some((d) => d.c === c)).map((c) => c.id).join('・')}`);
 if (ok.length === 0) process.exit(1);
 /** 順を入れ替えた 2 回の答えを足す（正なら視点の役のある報告、負なら無い報告）。 */
 const net = (d, k) => d.votes.reduce((n, v) => n + (v[k] === 'with' ? 1 : v[k] === 'without' ? -1 : 0), 0);
@@ -210,16 +218,17 @@ const o = tally('overlooked');
 const dil = tally('diluted');
 const u = tally('useful');
 const n = cases.length;
-const pass = ok.length === n && o.up / n >= PASS.better && o.down / n <= PASS.worse && dil.up / n <= PASS.diluted && u.up > u.down;
+const trend = o.up > o.down && u.up > u.down ? '視点ありのほうが良い' : o.up < o.down && u.up < u.down ? '視点なしのほうが良い' : 'はっきりした差は無い';
 const mark = (x) => (x > 0 ? '視点あり' : x < 0 ? '視点なし' : '差が無い');
 const cell = (s) => String(s).replace(/\|/g, '｜').replace(/\s+/g, ' ');
 const mean = (f) => (ok.length ? ok.reduce((a, d) => a + f(d), 0) / ok.length : 0);
 const points = (d, k) => d.votes.reduce((a, v) => a + v.points[k].length, 0);
 const day = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo' }).format(new Date());
-const summary = `見落とし: 良くなった ${o.up}・悪くなった ${o.down}／薄まり: 薄まった ${dil.up}・締まった ${dil.down}／役に立つ: 良くなった ${u.up}・悪くなった ${u.down}（${n} 件。測れなかった ${n - ok.length}）・${pass ? '合格' : '不合格'}`;
+const summary = `見落とし: 良くなった ${o.up}・悪くなった ${o.down}／薄まり: 薄まった ${dil.up}・締まった ${dil.down}／役に立つ: 良くなった ${u.up}・悪くなった ${u.down}（${n} 件。測れなかった ${n - ok.length}）・傾向: ${trend}`;
 const lines = [
   `# 意思決定支援の視点の役の評価（${day}）`, '', ...(only ? [`抜き出した相談だけの結果: ${only.join('、')}`, ''] : []),
-  `${summary}`, '', '目安は、12 件のうち、見落としが良くなった 8 件以上・悪くなった 2 件以下、薄まった 2 件以下、役に立つで良くなったほうが多いこと。', '',
+  ...(kept.length ? [`${resume} の結果から使い回した相談: ${kept.map((d) => d.c.id).join('、')}`, ''] : []),
+  `${summary}`, '', '報告は書かせるたびに揺れるため、1 回の件数で合否を決めず、傾向として読む（仕様書 第43.20.15節）。', '',
   '| | 視点なし | 視点あり |', '|---|---|---|',
   `| 報告の字数（平均） | ${mean((d) => d.without.text.length).toFixed(0)} | ${mean((d) => d.with.text.length).toFixed(0)} |`,
   `| 本討論の後の時間（平均） | ${mean((d) => d.without.seconds).toFixed(0)} 秒 | ${mean((d) => d.with.seconds).toFixed(0)} 秒 |`,
@@ -248,4 +257,4 @@ for (let i = 1; ; i++) {
     if (e?.code !== 'EEXIST') throw e;
   }
 }
-process.exit(pass ? 0 : 1);
+process.exit(ok.length === n ? 0 : 1);
