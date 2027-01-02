@@ -34,7 +34,7 @@ import type { RuntimeEnvironment, RuntimeNetTotal, RuntimeSampleDays, RuntimeSam
   Inquiry, InquiryDetail, InquiryParty, InquiryTask, InquiryReply, InquiryMailSkipped, InquiryMonthStats, InquirySettings, InquiryFaqTopic,
   CompetitorOverview, CompetitorFact, CompetitorReport, CompetitorSettings,
   Announcement, AnnouncementDetail, AnnouncementPreview, AnnouncementRecipient, AnnouncementRecipientsRefined, AnnouncementSettings, AnnouncementTexts,
-  Contract, ContractSettings, SalesDocsSettings, SalesDocument, SalesOrder, SalesSuggestions, TaxRateEntry, ReservableItem, ReservableKind, Reservation, ReservationRule, ReservationSeries, Subsidy, SubsidyContact, SubsidyProfile, SubsidyStatus, Member, MemberPoint, MemberRank, MemberReward, MemberSettings, MemberAudience, MemberMessage,
+  Contract, ContractSettings, SalesDocsSettings, SalesDocument, SalesOrder, SalesSuggestions, TaxRateEntry, ReservableItem, ReservableKind, Reservation, ReservationRule, ReservationSeries, ReservationSeriesChange, ReservationSeriesChanged, Subsidy, SubsidyContact, SubsidyProfile, SubsidyStatus, Member, MemberPoint, MemberRank, MemberReward, MemberSettings, MemberAudience, MemberMessage,
   WebReviewApis, WebReviewCandidates, WebReviewEvent, WebReviewReport, WebReviewReportBrief, WebReviewSettings, WebReviewStatus, WebReviewFinding, WebReviewFindingStatus, WebPageMetrics,
   EffectFigures, EffectPeriod, EffectReport, EffectReportBrief, SlideDeckFormat, SlideDeckKind, SlideDeckSharing, SlideDeckSummary, SlideThemeSummary,
   DecisionChoice, DecisionDetail, DecisionMaterial, DecisionPerson, DecisionStreamEvent, DecisionSummary, TextSize,
@@ -3406,6 +3406,9 @@ export const api = {
     createSeries: (input: { itemId: string; rule: ReservationRule; startsOn: string; startTime: string; endTime: string; endsOn: string | null; purpose: string }) =>
       call<{ series: ReservationSeries; item: ReservableItem; booked: number; skipped: string[] }>('/reservations/series', { method: 'POST', body: JSON.stringify(input) }),
     series: (id: string) => call<{ series: ReservationSeries & { ruleText: string; itemName: string; userName: string } }>(`/reservations/series/${encodeURIComponent(id)}`),
+    /** 繰り返しの、これからの回をまとめて変える（`from` の回から後。第37.19.2節）。 */
+    changeSeries: (id: string, input: ReservationSeriesChange) =>
+      call<ReservationSeriesChanged>(`/reservations/series/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(input) }),
     /** 繰り返しを止める（これからの回をまとめて取り消す）。 */
     stopSeries: (id: string) => call<{ ok: true }>(`/reservations/series/${encodeURIComponent(id)}`, { method: 'DELETE' }),
     finish: (id: string) => call<{ ok: true }>(`/reservations/${encodeURIComponent(id)}/finish`, { method: 'POST', body: '{}' }),

@@ -99,6 +99,7 @@
     "eval:income-proofs": "node --env-file-if-exists=.env scripts/eval-income-proofs.mjs",
     "eval:owner-taxes": "node --env-file-if-exists=.env scripts/eval-owner-taxes.mjs",
     "eval:inventory-events": "node --env-file-if-exists=.env scripts/eval-inventory-events.mjs",
+    "eval:reservation-series": "node --env-file-if-exists=.env scripts/eval-reservation-series.mjs",
     "eval:signage-place": "node --env-file-if-exists=.env scripts/eval-signage-place.mjs",
     "eval:prior-return": "node --env-file-if-exists=.env scripts/eval-prior-return.mjs",
     "publish:check": "node scripts/check-publish.mjs",

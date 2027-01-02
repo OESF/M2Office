@@ -1,7 +1,7 @@
 /**
  * @file 会議室・社用車・備品の予約の処理（仕様書 第37章）。予約できるものを足す・直す・止める（管理者）、
  * 予約する（重なりを断り、空いている時間とほかのものを示す）・空いているものを選んで予約する・変える・取り消す・終わった、
- * 予約した人の Google カレンダーに予定を入れる・直す・消す、終わった予約を 1 年で消す（ワーカーの {@link ReservationService.tick}）。
+ * 繰り返しを作る・これからの回だけまとめて変える・止める、予約した人の Google カレンダーに予定を入れる・直す・消す、終わった予約を 1 年で消す（ワーカーの {@link ReservationService.tick}）。
  *
  * 承認は挟まない（社内の共有のものの取り合いで、社外に出るものでもお金の確定でもない。Q-181、ADR-0028）。
  * 予約の正は M2Office で、カレンダーの予定を直しても予約は変わらない（第37.6節）。空きの計算はプログラムが行い、予約の一覧を推論に渡さない。
@@ -9,8 +9,9 @@
 
 import { randomUUID } from 'node:crypto';
 import {
-  RESERVABLE_KIND_LABELS, RESERVATIONS_EXTENSION_ID, RESERVATION_LIMITS, canUseAgent, reservationRuleText,
-  type ReservableItem, type ReservableKind, type Reservation, type ReservationConflict, type ReservationRule, type ReservationSeries, type ReservationSettings,
+  RESERVABLE_KIND_LABELS, RESERVATIONS_EXTENSION_ID, RESERVATION_LIMITS, canUseAgent, reservationRuleText, reservationSeriesChangedText,
+  type ReservableItem, type ReservableKind, type Reservation, type ReservationConflict, type KeptOccurrence, type ReservationRule, type ReservationSeries,
+  type ReservationSeriesChange, type ReservationSeriesChanged, type ReservationSettings,
 } from '@m2office/shared';
 import type { Repository } from '../repository/types.js';
 import type { LlmProvider } from '../llm/provider.js';
@@ -18,6 +19,7 @@ import { aiAvailable } from '../llm/unconfigured.js';
 import { ConnectorUnavailableError, type CalendarConnector, type ConnectorPrincipal } from '../connectors/types.js';
 import { silentLogger, type Logger } from '../log/logger.js';
 import { noticeList } from '../notify/list.js';
+import { addDaysTo, nthOf, planSeriesChange, seriesDates, weekdayOf } from './series.js';
 import { ItemNameTakenError, ReservationOverlapError, type ItemPatch, type ReservationStore, type StoredReservation } from './store.js';
 
 /** 操作する人。 */
@@ -111,6 +113,8 @@ export interface BookOptions {
   calendar?: boolean;
   /** 繰り返しの 1 回なら、その繰り返し */
   seriesId?: string;
+  /** 繰り返しの決まりの上の日 */
+  seriesDay?: string;
 }
 
 /** 繰り返しの予約を作った結果。 */
@@ -123,36 +127,14 @@ export interface SeriesResult {
   skipped: string[];
 }
 
-const DAY_MS = 86_400_000;
-const isoDay = (d: Date) => d.toISOString().slice(0, 10);
-const addDaysTo = (day: string, n: number) => isoDay(new Date(Date.parse(`${day}T00:00:00Z`) + n * DAY_MS));
-const weekdayOf = (day: string) => new Date(`${day}T00:00:00Z`).getUTCDay();
-/** その月の第 n 何曜か（1〜5）。 */
-const nthOf = (day: string): number => Math.ceil(new Date(`${day}T00:00:00Z`).getUTCDate() / 7);
-
-/**
- * 繰り返しの回の日を数える（`from` から `to` まで。どちらも含む）。
- *
- * @param s 繰り返しの決まり。隔週は、始めの日から数えた最初の回から 2 週ごと
- */
-export function seriesDates(s: Pick<ReservationSeries, 'rule' | 'weekday' | 'nth' | 'startsOn' | 'endsOn'>, from: string, to: string): string[] {
-  const last = s.endsOn && s.endsOn < to ? s.endsOn : to;
-  let first = s.startsOn;
-  while (weekdayOf(first) !== s.weekday) first = addDaysTo(first, 1);
-  const out: string[] = [];
-  for (let d = first; d <= last && out.length < 400; d = addDaysTo(d, 7)) {
-    if (d < from) continue;
-    if (s.rule === 'biweekly' && Math.round((Date.parse(d) - Date.parse(first)) / DAY_MS / 7) % 2 !== 0) continue;
-    if (s.rule === 'monthly') {
-      const nth = s.nth ?? 1;
-      const n = Math.ceil(new Date(`${d}T00:00:00Z`).getUTCDate() / 7);
-      const isLast = new Date(Date.parse(`${d}T00:00:00Z`) + 7 * DAY_MS).getUTCMonth() !== new Date(`${d}T00:00:00Z`).getUTCMonth();
-      if (nth === 5 ? !isLast : n !== nth) continue;
-    }
-    out.push(d);
-  }
-  return out;
-}
+/** 始めと終わりの時刻（HH:MM）が、同じ日の中で正しい順か。 */
+const sameDayTimes = (start: string, end: string) => {
+  const hm = /^([01]\d|2[0-3]):[0-5]\d$/;
+  return hm.test(start) && (hm.test(end) || end === '24:00') && end > start;
+};
+const isDay = (v: string) => /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v));
+/** 日本時間の日付と時刻（`24:00` は翌日の 0 時）を ISO に。 */
+const isoAt = (day: string, t: string) => new Date(t === '24:00' ? `${addDaysTo(day, 1)}T00:00:00+09:00` : `${day}T${t}:00+09:00`).toISOString();
 
 /** 予定の題（「会議室 A」「社用車 プリウス」と用件）。 */
 export function eventTitle(item: Pick<ReservableItem, 'name' | 'kind'>, purpose: string): string {
@@ -424,7 +406,7 @@ export class ReservationService {
     }
     let id: string;
     try {
-      id = await this.deps.store.create(who.tenantId, { itemId: item.id, startAt, endAt, purpose, userId: who.userId, createdBy: who.userId, seriesId: opts.seriesId ?? null });
+      id = await this.deps.store.create(who.tenantId, { itemId: item.id, startAt, endAt, purpose, userId: who.userId, createdBy: who.userId, seriesId: opts.seriesId ?? null, seriesDay: opts.seriesDay ?? null });
     } catch (err) {
       // 確かめた後に、ほかの人が同時に取った
       if (err instanceof ReservationOverlapError) return { conflict: await this.conflict(who.tenantId, item, startAt, endAt, null), item };
@@ -501,7 +483,7 @@ export class ReservationService {
       return { conflict: await this.conflict(who.tenantId, item, startAt, endAt, id), item };
     }
     try {
-      await this.deps.store.update(who.tenantId, id, { itemId: item.id, startAt, endAt, purpose }, who.userId);
+      await this.deps.store.update(who.tenantId, id, { itemId: item.id, startAt, endAt, purpose, ...(cur.seriesId ? { byHand: true } : {}) }, who.userId);
     } catch (err) {
       if (err instanceof ReservationOverlapError) return { conflict: await this.conflict(who.tenantId, item, startAt, endAt, id), item };
       throw err;
@@ -520,7 +502,7 @@ export class ReservationService {
     if (!cur || cur.status !== 'booked') return '予約が見つかりません';
     const may = await this.mayChange(who, cur);
     if (typeof may === 'string') return may;
-    await this.deps.store.update(who.tenantId, id, { status: 'cancelled' }, who.userId);
+    await this.deps.store.update(who.tenantId, id, { status: 'cancelled', ...(cur.seriesId ? { byHand: true } : {}) }, who.userId);
     if (cur.calendarEventId) {
       await this.deps.calendar.cancel(ownerOf(who, cur.userId), { eventId: cur.calendarEventId }).catch(() => null);
     }
@@ -562,9 +544,8 @@ export class ReservationService {
     endsOn?: string | null; purpose?: string; weekday?: number; nth?: number | null;
   }): Promise<SeriesResult | { error: string }> {
     if (!['weekly', 'biweekly', 'monthly'].includes(input.rule)) return { error: '繰り返しの決まりが違います' };
-    const hm = /^([01]\d|2[0-3]):[0-5]\d$/;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(input.startsOn) || Number.isNaN(Date.parse(input.startsOn))) return { error: '始めの日を YYYY-MM-DD で入れてください' };
-    if (!hm.test(input.startTime) || !(hm.test(input.endTime) || input.endTime === '24:00') || input.endTime <= input.startTime) return { error: '始めと終わりの時刻を入れてください（同じ日の中で）' };
+    if (!sameDayTimes(input.startTime, input.endTime)) return { error: '始めと終わりの時刻を入れてください（同じ日の中で）' };
     const today = jstDayOf(this.now());
     if (input.startsOn < today) return { error: '過ぎた日からは繰り返せません' };
     if (input.endsOn && (input.endsOn < input.startsOn || !/^\d{4}-\d{2}-\d{2}$/.test(input.endsOn))) return { error: '終わりの日は始めの日より後にしてください' };
@@ -575,7 +556,6 @@ export class ReservationService {
     const rule = { rule: input.rule, weekday, nth, startsOn: input.startsOn, endsOn: input.endsOn ?? null };
     const first = seriesDates(rule, input.startsOn, addDaysTo(input.startsOn, 62))[0];
     if (!first) return { error: '繰り返しの回がありません' };
-    const at = (d: string, t: string) => new Date(t === '24:00' ? `${addDaysTo(d, 1)}T00:00:00+09:00` : `${d}T${t}:00+09:00`).toISOString();
     // どれを取るか（言われなければ、はじめの回に空いているもの）
     let item: ReservableItem | null = null;
     if (input.itemId) {
@@ -585,7 +565,7 @@ export class ReservationService {
     } else {
       const items = (await this.deps.store.listItems(who.tenantId)).filter((i) => i.status === 'active' && (!input.kind || i.kind === input.kind));
       if (!items.length) return { error: input.kind ? `予約できる${RESERVABLE_KIND_LABELS[input.kind]}がありません（管理者が足します）` : '予約できるものがありません（管理者が足します）' };
-      const busy = new Set((await this.deps.store.list(who.tenantId, { from: at(first, input.startTime), to: at(first, input.endTime) })).map((r) => r.itemId));
+      const busy = new Set((await this.deps.store.list(who.tenantId, { from: isoAt(first, input.startTime), to: isoAt(first, input.endTime) })).map((r) => r.itemId));
       const people = input.people ?? null;
       const rank = (i: ReservableItem) => (!people ? 0 : i.capacity === null ? 1_000 : i.capacity >= people ? i.capacity - people : 10_000 + (people - i.capacity));
       item = items.filter((i) => !busy.has(i.id)).sort((a, b) => rank(a) - rank(b) || a.sortOrder - b.sortOrder)[0] ?? items.sort((a, b) => rank(a) - rank(b) || a.sortOrder - b.sortOrder)[0]!;
@@ -605,13 +585,12 @@ export class ReservationService {
     const until = addDaysTo(today, RESERVATION_LIMITS.aheadDays - 1);
     const from = s.materializedUntil ? addDaysTo(s.materializedUntil, 1) : s.startsOn;
     if (from > until) return { booked: 0, skipped: [] };
-    const at = (d: string, t: string) => new Date(t === '24:00' ? `${addDaysTo(d, 1)}T00:00:00+09:00` : `${d}T${t}:00+09:00`).toISOString();
     const who = { tenantId, userId: s.userId };
     let booked = 0;
     const skipped: string[] = [];
     for (const d of seriesDates(s, from, until)) {
-      if (Date.parse(at(d, s.endTime)) <= now.getTime()) continue;
-      const r = await this.book(who, { itemId: s.itemId, startAt: at(d, s.startTime), endAt: at(d, s.endTime), purpose: s.purpose }, { seriesId: s.id });
+      if (Date.parse(isoAt(d, s.endTime)) <= now.getTime()) continue;
+      const r = await this.book(who, { itemId: s.itemId, startAt: isoAt(d, s.startTime), endAt: isoAt(d, s.endTime), purpose: s.purpose }, { seriesId: s.id, seriesDay: d });
       if ('reservation' in r) booked += 1;
       else skipped.push(d);
     }
@@ -630,6 +609,115 @@ export class ReservationService {
   }
 
   /**
+   * 繰り返しの予約を、これからの回だけまとめて変える（第37.19.2節。本人と管理者だけ）。過ぎた回は変えない。
+   *
+   * 回ごとに、いまの予約を新しい時間へ**その場で移す**。取り消してから取り直すことはしないので、変えている間にほかの人に取られない。
+   * 変えた先が重なる回・1 回だけ直してある回は前のまま残し、結果で伝える（確かめを挟まない。Q-795・Q-796）。
+   * 管理者がほかの人の繰り返しを変えたら、予約した人に 1 回だけ知らせて監査ログに残す。
+   */
+  async changeSeries(who: ReservationViewer, id: string, input: ReservationSeriesChange): Promise<ReservationSeriesChanged | { error: string }> {
+    const { store } = this.deps;
+    const s = await store.getSeries(who.tenantId, id);
+    if (!s) return { error: '繰り返しが見つかりません' };
+    const admin = s.userId !== who.userId;
+    if (admin && !(await this.isAdmin(who))) return { error: '繰り返しを変えられるのは、予約した本人と管理者だけです' };
+    const now = this.now();
+    const today = jstDayOf(now);
+    for (const d of [input.from, input.startsOn, input.endsOn]) if (d && !isDay(d)) return { error: '日付を YYYY-MM-DD で入れてください' };
+    if (input.startsOn && input.startsOn < today) return { error: '過ぎた日からは繰り返せません' };
+    if (input.startsOn && input.startsOn > addDaysTo(today, RESERVATION_LIMITS.aheadDays)) return { error: `予約は ${RESERVATION_LIMITS.aheadDays} 日先までです` };
+    if (input.endsOn && input.endsOn < today) return { error: '終わりの日は今日より後にしてください' };
+    if (input.endsOn && input.startsOn && input.endsOn < input.startsOn) return { error: '終わりの日は始めの日より後にしてください' };
+    const rule = input.rule ?? s.rule;
+    if (!['weekly', 'biweekly', 'monthly'].includes(rule)) return { error: '繰り返しの決まりが違います' };
+    const startTime = input.startTime ?? s.startTime;
+    const endTime = input.endTime ?? s.endTime;
+    if (!sameDayTimes(startTime, endTime)) return { error: '始めと終わりの時刻を入れてください（同じ日の中で）' };
+    const item = await store.getItem(who.tenantId, input.itemId ?? s.itemId);
+    if (!item) return { error: '予約できるものが見つかりません' };
+    if (item.id !== s.itemId && item.status !== 'active') return { error: `「${item.name}」はいま予約できません（管理者が止めています）` };
+    const purpose = input.purpose !== undefined ? input.purpose.trim().replace(/\s+/g, ' ').slice(0, RESERVATION_LIMITS.purposeMax) : s.purpose;
+
+    const from = input.from && input.from > today ? input.from : today;
+    const all = await store.listOccurrences(who.tenantId, id, from);
+    // まだ始まっていない回だけを扱う。最初の回より前の、取り消した回は見ない
+    const first = all.find((r) => r.status === 'booked' && Date.parse(r.startAt) > now.getTime());
+    if (!first) return { error: 'これからの回がありません' };
+    const rows = all.filter((r) => r.seriesDay! >= first.seriesDay! && Date.parse(r.startAt) > now.getTime());
+    const weekday = input.startsOn ? weekdayOf(input.startsOn) : input.weekday ?? s.weekday;
+    if (!Number.isInteger(weekday) || weekday < 0 || weekday > 6) return { error: '曜日が違います' };
+    // 日も繰り返し方も変えていなければ、「最後の金曜」を「第 4 金曜」にしない
+    const sameDay = !input.startsOn || input.startsOn === first.seriesDay;
+    const nth = rule !== 'monthly' ? null : input.nth ?? (s.rule === 'monthly' && sameDay ? s.nth : nthOf(input.startsOn ?? first.seriesDay!));
+    if (nth !== null && (!Number.isInteger(nth) || nth < 1 || nth > 5)) return { error: '第何週かが違います' };
+
+    const plan = planSeriesChange(s.rule, rows.map((r) => ({ id: r.id, day: r.seriesDay!, status: r.status, byHand: r.byHand })), {
+      rule, weekday, nth, endsOn: input.endsOn !== undefined ? input.endsOn : s.endsOn, ...(input.startsOn ? { startsOn: input.startsOn } : {}),
+    }, addDaysTo(today, RESERVATION_LIMITS.aheadDays - 1));
+    const { endsOn } = plan.rule;
+    // 先に決まりを置き換える（途中で見張りが動いても、前の決まりの回を足さないように）
+    const ended = !!endsOn && endsOn <= plan.until;
+    await store.updateSeries(who.tenantId, id, {
+      ...plan.rule, startTime, endTime, itemId: item.id, purpose, status: ended ? 'stopped' : 'active', materializedUntil: ended ? endsOn : plan.until,
+    });
+
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    const owner: ReservationViewer = { tenantId: who.tenantId, userId: s.userId, ...(who.by ? { by: who.by } : {}) };
+    const kept: KeptOccurrence[] = plan.keep.map((k) => ({ startAt: byId.get(k)!.startAt, reason: 'by_hand' }));
+    let calendar: ReservationSeriesChanged['calendar'] = 'added';
+    const note = (c: CalendarResult) => { if (c === 'not-connected' || c === 'failed') calendar = c; };
+    for (const rid of plan.cancel) {
+      await store.update(who.tenantId, rid, { status: 'cancelled' }, who.userId);
+      const ev = byId.get(rid)!.calendarEventId;
+      if (ev) await this.deps.calendar.cancel(ownerOf(who, s.userId), { eventId: ev }).catch(() => null);
+    }
+    const done: string[] = [];
+    // 後ろの回から移す（日を後ろへずらすとき、自分の次の回とぶつからないように）。前へずらすときは前から
+    const moves = plan.move.map((m) => ({ ...m, row: byId.get(m.id)! }));
+    if (moves[0] && moves[0].to > moves[0].row.seriesDay!) moves.reverse();
+    for (const { to, row } of moves) {
+      const startAt = isoAt(to, startTime);
+      const endAt = isoAt(to, endTime);
+      if (row.itemId === item.id && row.startAt === startAt && row.endAt === endAt && row.purpose === purpose) { done.push(to); continue; }
+      if (Date.parse(startAt) <= now.getTime()) { kept.push({ startAt: row.startAt, reason: 'past' }); continue; }
+      try {
+        await store.update(who.tenantId, row.id, { itemId: item.id, startAt, endAt, purpose, seriesDay: to }, who.userId);
+      } catch (err) {
+        if (!(err instanceof ReservationOverlapError)) throw err;
+        kept.push({ startAt: row.startAt, reason: 'taken' });
+        continue;
+      }
+      done.push(to);
+      note(await this.syncEvent(owner, row.id, item));
+    }
+    const skipped: string[] = [];
+    for (const d of plan.add) {
+      if (Date.parse(isoAt(d, startTime)) <= now.getTime()) continue;
+      const r = await this.book(owner, { itemId: item.id, startAt: isoAt(d, startTime), endAt: isoAt(d, endTime), purpose }, { seriesId: id, seriesDay: d });
+      if ('reservation' in r) { done.push(d); note(r.calendar); } else skipped.push(d);
+    }
+    const booked = done.length;
+    await store.updateSeries(who.tenantId, id, { skipped: [...s.skipped.filter((d) => d < first.seriesDay!), ...skipped].slice(-100) });
+    const result: ReservationSeriesChanged = {
+      series: (await store.getSeries(who.tenantId, id))!, item, booked, firstDay: done.sort()[0] ?? null, cancelled: plan.cancel.length,
+      kept: kept.sort((a, b) => a.startAt.localeCompare(b.startAt)), skipped, calendar,
+    };
+    if (admin) {
+      await this.audit(who, 'reservation.admin_change', id, { change: 'change-series', count: booked });
+      await this.notify(who.tenantId, s.userId, '繰り返しの予約を管理者が変えました', reservationSeriesChangedText(result));
+    }
+    return result;
+  }
+
+  /** 本人の、これからの回がある繰り返し（秘書が「定例」を引くため。始まりの早い順）。 */
+  async mySeries(who: ReservationViewer): Promise<(ReservationSeries & { itemName: string })[]> {
+    const ids = [...new Set((await this.mine(who)).filter((r) => r.seriesId && Date.parse(r.startAt) > this.now().getTime()).map((r) => r.seriesId!))];
+    const names = new Map((await this.deps.store.listItems(who.tenantId)).map((i) => [i.id, i.name]));
+    const list = await Promise.all(ids.map((x) => this.deps.store.getSeries(who.tenantId, x)));
+    return list.filter((x): x is ReservationSeries => !!x).map((x) => ({ ...x, itemName: names.get(x.itemId) ?? '' }));
+  }
+
+  /**
    * 繰り返しを止める（本人と管理者だけ）。これからの回をまとめて取り消す（カレンダーの予定も消す）。
    * 管理者がほかの人の繰り返しを止めたら、予約した人に 1 回だけ知らせて監査ログに残す。
    *
@@ -641,7 +729,7 @@ export class ReservationService {
     const admin = s.userId !== who.userId;
     if (admin && !(await this.isAdmin(who))) return '繰り返しを止められるのは、予約した本人と管理者だけです';
     await this.deps.store.updateSeries(who.tenantId, id, { status: 'stopped' });
-    const future = await this.deps.store.list(who.tenantId, { from: this.now().toISOString(), to: new Date(this.now().getTime() + (RESERVATION_LIMITS.aheadDays + 1) * DAY_MS).toISOString() });
+    const future = await this.deps.store.list(who.tenantId, { from: this.now().toISOString(), to: new Date(this.now().getTime() + (RESERVATION_LIMITS.aheadDays + 1) * DAY).toISOString() });
     let n = 0;
     for (const r of future.filter((x) => x.seriesId === id && Date.parse(x.startAt) > this.now().getTime())) {
       await this.deps.store.update(who.tenantId, r.id, { status: 'cancelled' }, who.userId);

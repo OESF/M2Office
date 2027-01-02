@@ -4,4 +4,5 @@
 
 export * from './store.js';
 export * from './service.js';
+export { planSeriesChange, seriesDates, type SeriesChangePlan, type SeriesOccurrence, type SeriesRule } from './series.js';
 export * from './package.js';

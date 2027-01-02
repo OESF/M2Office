@@ -14,16 +14,17 @@ import type { ReservableItem, ReservableKind, Reservation, ReservationSeries } f
 export type StoredReservation = Omit<Reservation, 'userName'>;
 
 /** 新しく入れる予約。 */
-export type NewReservation = Pick<StoredReservation, 'itemId' | 'startAt' | 'endAt' | 'purpose' | 'userId' | 'createdBy'> & { seriesId?: string | null };
+export type NewReservation = Pick<StoredReservation, 'itemId' | 'startAt' | 'endAt' | 'purpose' | 'userId' | 'createdBy'> & { seriesId?: string | null; seriesDay?: string | null };
 
 /** 新しく作る繰り返し。 */
 export type NewSeries = Pick<ReservationSeries, 'itemId' | 'userId' | 'purpose' | 'rule' | 'weekday' | 'nth' | 'startTime' | 'endTime' | 'startsOn' | 'endsOn' | 'createdBy'>;
 
 /** 直せる繰り返しの項目。 */
-export type SeriesPatch = Partial<Pick<ReservationSeries, 'status' | 'materializedUntil' | 'skipped' | 'endsOn'>>;
+export type SeriesPatch = Partial<Pick<ReservationSeries,
+  'status' | 'materializedUntil' | 'skipped' | 'itemId' | 'purpose' | 'rule' | 'weekday' | 'nth' | 'startTime' | 'endTime' | 'startsOn' | 'endsOn'>>;
 
 /** 直せる予約の項目。 */
-export type ReservationPatch = Partial<Pick<StoredReservation, 'itemId' | 'startAt' | 'endAt' | 'purpose' | 'calendarEventId' | 'status'>>;
+export type ReservationPatch = Partial<Pick<StoredReservation, 'itemId' | 'startAt' | 'endAt' | 'purpose' | 'calendarEventId' | 'status' | 'seriesDay' | 'byHand'>>;
 
 /** 新しく足す予約できるもの。 */
 export type NewItem = Pick<ReservableItem, 'name' | 'kind' | 'capacity' | 'location' | 'sortOrder' | 'createdBy'>;
@@ -64,6 +65,8 @@ export interface ReservationStore {
   purge(tenantId: string, before: string): Promise<number>;
   /** 繰り返しの、`from` より後に始まる取り消していない予約（始めの順）。 */
   listBySeries(tenantId: string, seriesId: string, from: string): Promise<StoredReservation[]>;
+  /** 繰り返しの、決まりの上の日が `fromDay` から後の回（日の順）。人が 1 回だけ取り消した回も返す（第37.19.2節）。 */
+  listOccurrences(tenantId: string, seriesId: string, fromDay: string): Promise<StoredReservation[]>;
   createSeries(tenantId: string, s: NewSeries): Promise<string>;
   getSeries(tenantId: string, id: string): Promise<ReservationSeries | null>;
   /** 続いている繰り返し（会社ごと）。 */
@@ -79,7 +82,7 @@ interface ItemRow {
 }
 interface Row {
   id: string; item_id: string; start_at: unknown; end_at: unknown; purpose: string; user_id: string; calendar_event_id: string | null;
-  status: 'booked' | 'cancelled'; series_id: string | null; created_by: string; created_at: unknown; updated_by: string; updated_at: unknown;
+  status: 'booked' | 'cancelled'; series_id: string | null; series_day: unknown; by_hand: boolean; created_by: string; created_at: unknown; updated_by: string; updated_at: unknown;
 }
 interface SeriesRow {
   id: string; item_id: string; user_id: string; purpose: string; rule: ReservationSeries['rule']; weekday: number; nth: number | null;
@@ -103,7 +106,7 @@ const toItem = (r: ItemRow): ReservableItem => ({
 });
 const toReservation = (r: Row): StoredReservation => ({
   id: r.id, itemId: r.item_id, startAt: iso(r.start_at), endAt: iso(r.end_at), purpose: r.purpose, userId: r.user_id,
-  calendarEventId: r.calendar_event_id, status: r.status, seriesId: r.series_id ?? null, createdBy: r.created_by, createdAt: iso(r.created_at),
+  calendarEventId: r.calendar_event_id, status: r.status, seriesId: r.series_id ?? null, seriesDay: day(r.series_day), byHand: !!r.by_hand, createdBy: r.created_by, createdAt: iso(r.created_at),
   updatedBy: r.updated_by, updatedAt: iso(r.updated_at),
 });
 const byItemOrder = (a: ReservableItem, b: ReservableItem) => a.sortOrder - b.sortOrder || a.createdAt.localeCompare(b.createdAt);
@@ -114,6 +117,7 @@ const ITEM_COLUMNS: Record<keyof ItemPatch, string> = {
 };
 const COLUMNS: Record<keyof ReservationPatch, string> = {
   itemId: 'item_id', startAt: 'start_at', endAt: 'end_at', purpose: 'purpose', calendarEventId: 'calendar_event_id', status: 'status',
+  seriesDay: 'series_day', byHand: 'by_hand',
 };
 
 /** PostgreSQL の置き場。会社ごとに `app.tenant_id` を入れて行単位の制限を効かせる。 */
@@ -122,6 +126,11 @@ export class PostgresReservationStore implements ReservationStore {
 
   constructor(connectionString: string) {
     this.pool = createPool(connectionString, { max: 4, name: 'reservations' });
+  }
+
+  /** 接続を閉じる（テストの後始末）。 */
+  async close(): Promise<void> {
+    await this.pool.end();
   }
 
   private async q<T extends pg.QueryResultRow>(tenantId: string, text: string, params: unknown[] = []): Promise<T[]> {
@@ -191,8 +200,8 @@ export class PostgresReservationStore implements ReservationStore {
   async create(tenantId: string, r: NewReservation): Promise<string> {
     const id = `rsv-${randomUUID()}`;
     await this.q(tenantId,
-      `insert into reservations (id, tenant_id, item_id, start_at, end_at, purpose, user_id, series_id, created_by, updated_by) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9)`,
-      [id, tenantId, r.itemId, r.startAt, r.endAt, r.purpose, r.userId, r.seriesId ?? null, r.createdBy]);
+      `insert into reservations (id, tenant_id, item_id, start_at, end_at, purpose, user_id, series_id, series_day, created_by, updated_by) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10)`,
+      [id, tenantId, r.itemId, r.startAt, r.endAt, r.purpose, r.userId, r.seriesId ?? null, r.seriesDay ?? null, r.createdBy]);
     return id;
   }
 
@@ -220,6 +229,13 @@ export class PostgresReservationStore implements ReservationStore {
     return rows.map(toReservation);
   }
 
+  async listOccurrences(tenantId: string, seriesId: string, fromDay: string): Promise<StoredReservation[]> {
+    const rows = await this.q<Row>(tenantId,
+      `select * from reservations where tenant_id = $1 and series_id = $2 and series_day >= $3 and (status = 'booked' or by_hand) order by series_day, created_at limit 500`,
+      [tenantId, seriesId, fromDay]);
+    return rows.map(toReservation);
+  }
+
   async createSeries(tenantId: string, s: NewSeries): Promise<string> {
     const id = `rss-${randomUUID()}`;
     await this.q(tenantId,
@@ -239,10 +255,13 @@ export class PostgresReservationStore implements ReservationStore {
   }
 
   async updateSeries(tenantId: string, id: string, patch: SeriesPatch): Promise<void> {
-    const cols: Record<string, string> = { status: 'status', materializedUntil: 'materialized_until', skipped: 'skipped', endsOn: 'ends_on' };
+    const cols: Record<keyof SeriesPatch, string> = {
+      status: 'status', materializedUntil: 'materialized_until', skipped: 'skipped', itemId: 'item_id', purpose: 'purpose', rule: 'rule', weekday: 'weekday', nth: 'nth',
+      startTime: 'start_time', endTime: 'end_time', startsOn: 'starts_on', endsOn: 'ends_on',
+    };
     const sets: string[] = [];
     const params: unknown[] = [tenantId, id];
-    for (const [k, v] of Object.entries(patch)) {
+    for (const [k, v] of Object.entries(patch) as [keyof SeriesPatch, unknown][]) {
       if (v === undefined || !cols[k]) continue;
       params.push(v);
       sets.push(`${cols[k]} = $${params.length}`);
@@ -312,7 +331,7 @@ export class MemoryReservationStore implements ReservationStore {
     const id = `rsv-${randomUUID()}`;
     const at = new Date().toISOString();
     this.rows.set(id, {
-      ...r, startAt, endAt, id, tenantId, calendarEventId: null, status: 'booked', seriesId: r.seriesId ?? null, updatedBy: r.createdBy, createdAt: at, updatedAt: at,
+      ...r, startAt, endAt, id, tenantId, calendarEventId: null, status: 'booked', seriesId: r.seriesId ?? null, seriesDay: r.seriesDay ?? null, byHand: false, updatedBy: r.createdBy, createdAt: at, updatedAt: at,
     });
     return id;
   }
@@ -340,6 +359,11 @@ export class MemoryReservationStore implements ReservationStore {
   async listBySeries(tenantId: string, seriesId: string, from: string): Promise<StoredReservation[]> {
     return [...this.rows.values()].filter((r) => r.tenantId === tenantId && r.seriesId === seriesId && r.status === 'booked' && Date.parse(r.startAt) >= Date.parse(from))
       .map(({ tenantId: _t, ...r }) => ({ ...r })).sort((a, b) => a.startAt.localeCompare(b.startAt));
+  }
+
+  async listOccurrences(tenantId: string, seriesId: string, fromDay: string): Promise<StoredReservation[]> {
+    return [...this.rows.values()].filter((r) => r.tenantId === tenantId && r.seriesId === seriesId && !!r.seriesDay && r.seriesDay >= fromDay && (r.status === 'booked' || r.byHand))
+      .map(({ tenantId: _t, ...r }) => ({ ...r })).sort((a, b) => a.seriesDay!.localeCompare(b.seriesDay!));
   }
 
   async createSeries(tenantId: string, s: NewSeries): Promise<string> {

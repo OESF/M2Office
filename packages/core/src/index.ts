@@ -291,7 +291,7 @@ export * from './brief/index.js';
 export { NOTICE_KINDS, answerNotice, type NoticeAnswer, type NoticeKind } from './secretary/notices.js';
 export { signageRequest, signageFileRequest, answerSignage, signageConfirmText, SIGNAGE_YES, SIGNAGE_NO, type SignageSecretaryDeps, type SignageRequest } from './secretary/signage.js';
 export { securityRequest, answerSecurity, type SecurityRequest, type SecuritySecretaryDeps } from './secretary/security.js';
-export { answerReservation, parseReservation, timesOf, itemIn, seriesOf, type ReservationSecretaryDeps, type ReservationAsk, type SeriesAsk } from './secretary/reservations.js';
+export { answerReservation, answerSeriesPending, type SeriesPending, parseReservation, readSeriesChange, timesOf, itemIn, seriesOf, type SeriesReading, type ReservationSecretaryDeps, type ReservationAsk, type SeriesAsk } from './secretary/reservations.js';
 export * from './chat/group-share.js';
 export * from './chat/inbound.js';
 export {

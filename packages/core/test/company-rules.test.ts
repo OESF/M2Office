@@ -291,7 +291,8 @@ test('始める → 答える → 決める。決めるまで社内規程に入�
   assert.equal(w.items[0]!.title, '旅費・経費規程');
   assert.match(w.items[0]!.body, /9,000 円/);
   assert.deepEqual(w.audits.map((a) => a.action), ['company_rule.start', 'company_rule.decide']);
-  assert.doesNotMatch(JSON.stringify(w.audits), /9,000|9000|宿泊/);
+  // ID は乱数なので、その中にたまたま出る「9000」は見ない
+  assert.doesNotMatch(JSON.stringify(w.audits).replace(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, 'ID'), /9,000|9000|宿泊/);
   // 決めたものは直せない。もう一度始めると、前の答えを元に、同じ規程の次の版になる
   assert.ok(isRuleError(await w.service.answer(w.who, d.id, 'items', LATER)));
   const again = await w.service.start(w.who, 'expense');

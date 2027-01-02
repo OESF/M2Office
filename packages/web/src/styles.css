@@ -2666,7 +2666,7 @@ fieldset.law-eyes legend { padding: 0 0 4px; }
 .rsv-form, .rsv-detail, .rsv-items { margin-bottom: 0; }
 .rsv-items { overflow-x: auto; }
 .rsv-form .row, .rsv-detail .row, .rsv-items .row { align-items: center; margin-top: 0; }
-.rsv-form .row + *, .rsv-detail .row + .row { margin-top: calc(8px * var(--space-scale)); }
+.rsv-form .row + *, .rsv-form .seg + .row, .rsv-detail .row + .row { margin-top: calc(8px * var(--space-scale)); }
 .rsv-purpose { flex: 1; min-width: 140px; }
 .rsv-conflict { display: flex; flex-wrap: wrap; align-items: center; gap: calc(6px * var(--space-scale)); font-size: calc(13px * var(--font-scale)); }
 /* 予約できるものの行（つかんで動かす一覧。幅が足りなければ折り返す） */

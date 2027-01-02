@@ -49,7 +49,7 @@ const jst = (day, time) => new Date(`${day}T${time}:00+09:00`).toISOString();
 const PEOPLE = [['u1', '田中 一郎'], ['u2', '鈴木 美咲'], ['u3', '高橋 健'], ['u4', '小川 さやか']].map(([id, name]) => ({ id, name }));
 const ROOMS = [['r1', '会議室 A', 'room', 8, '3 階'], ['r2', '会議室 B', 'room', 4, '3 階'], ['r3', '社用車 1 号', 'car', 5, '裏の駐車場'], ['r4', 'プロジェクター', 'equipment', null, '総務の棚']]
   .map(([id, name, kind, capacity, location], i) => ({ id, name, kind, capacity, location, sortOrder: i, status: 'active', createdBy: 'u1', createdAt: NOW }));
-const book = (n, itemId, start, end, who, purpose, day = '2026-12-21', seriesId = null) => ({ id: `b${n}`, itemId, startAt: jst(day, start), endAt: jst(day, end), purpose, userId: PEOPLE[who].id, userName: PEOPLE[who].name, calendarEventId: 'c', status: 'booked', seriesId, createdBy: PEOPLE[who].id, updatedBy: PEOPLE[who].id, createdAt: NOW, updatedAt: NOW });
+const book = (n, itemId, start, end, who, purpose, day = '2026-12-21', seriesId = null) => ({ id: `b${n}`, itemId, startAt: jst(day, start), endAt: jst(day, end), purpose, userId: PEOPLE[who].id, userName: PEOPLE[who].name, calendarEventId: 'c', status: 'booked', seriesId, seriesDay: seriesId ? day : null, byHand: false, createdBy: PEOPLE[who].id, updatedBy: PEOPLE[who].id, createdAt: NOW, updatedAt: NOW });
 const BOOKINGS = [
   book(1, 'r1', '09:00', '10:00', 1, '朝の打ち合わせ', '2026-12-21', 's1'), book(2, 'r1', '10:30', '12:00', 0, '見本食品さまと打ち合わせ'), book(3, 'r1', '14:00', '15:30', 2, '新しい店の相談'), book(4, 'r2', '09:30', '10:30', 3, '採用の面接'), book(5, 'r2', '13:00', '14:00', 0, '来月の売り場の相談'),
   book(6, 'r3', '09:00', '12:00', 2, '配達と集金'), book(7, 'r3', '13:30', '16:30', 1, '見本工房へ訪問'), book(8, 'r4', '10:30', '12:00', 0, '会議室 A で使う'),
@@ -61,7 +61,7 @@ const reservationAnswer = ({ path, method }) => {
   if (p === '/reservations' && method === 'POST') return json({ error: '重なっています', conflict: { taken: { startAt: jst('2026-12-21', '14:00'), endAt: jst('2026-12-21', '15:30'), userName: '高橋 健' }, nextFree: { startAt: jst('2026-12-21', '15:30'), endAt: jst('2026-12-21', '16:30') }, others: [ROOMS[1]] } }, 409);
   if (p === '/reservations') return json({ items: ROOMS, reservations: inRange(path), me: 'u1', admin: true });
   if (p === '/reservations/mine') return json({ reservations: BOOKINGS.filter((b) => b.userId === 'u1') });
-  if (p === '/reservations/series/s1') return json({ series: { id: 's1', status: 'active', ruleText: '毎週月曜 9:00〜10:00', itemName: '会議室 A', userName: '鈴木 美咲' } });
+  if (p === '/reservations/series/s1') return json({ series: { id: 's1', itemId: 'r1', purpose: '朝の打ち合わせ', rule: 'weekly', weekday: 1, nth: null, startTime: '09:00', endTime: '10:00', startsOn: '2026-10-05', endsOn: null, status: 'active', ruleText: '毎週月曜 9:00〜10:00', itemName: '会議室 A', userName: '鈴木 美咲' } });
   return json({ error: `見本の答えがありません: ${p}` }, 404);
 };
 const reservations = mount('予約', '/src/Reservations.tsx', 'Reservations', null, { userId: 'u1' });
@@ -73,8 +73,9 @@ await take(reservationAnswer, [
     "document.querySelectorAll('.rsv-bar, .rsv-day, .rsv-mine').forEach((x) => { x.style.display = 'none'; })", marks([[1, 'select[aria-label="予約するもの"]'], [2, 'select[aria-label="繰り返し"]', '', 'top'], [3, 'button', '予約する', 'top'], [4, '.rsv-conflict']])],
   ['rs-week', reservations, "click('週')", wait(), "document.querySelectorAll('.rsv-mine').forEach((x) => { x.style.display = 'none'; })"],
   ['rs-view', reservations, "document.querySelector('.rsv-block').click()", wait(), "document.querySelectorAll('.rsv-bar, .rsv-day, .rsv-mine').forEach((x) => { x.style.display = 'none'; })", marks([[1, '.rsv-detail .badge', '', 'after'], [2, 'button', '変える'], [3, 'button', 'この回だけ取り消す', 'bottom'], [4, 'button', 'これから全部', 'bottom']])],
+  ['rs-repeat', reservations, "document.querySelector('.rsv-block').click()", wait(), "click('変える')", wait(300), "click('この回から後をすべて')", wait(300), "document.querySelectorAll('.rsv-bar, .rsv-day, .rsv-mine').forEach((x) => { x.style.display = 'none'; })", marks([[1, '.rsv-form .seg', '', 'after'], [2, 'select[aria-label="繰り返し"]', '', 'top'], [3, 'input[aria-label="繰り返しの終わり"]', '', 'top'], [4, 'button', '変える', 'top']])],
   ['rs-items', reservations, "click('予約できるもの')", wait(300), "document.querySelectorAll('.rsv-bar, .rsv-day, .rsv-mine').forEach((x) => { x.style.display = 'none'; })", marks([[1, 'input[aria-label="足すものの名前"]'], [2, '.rsv-items-list li, .rsv-items-list > *'], [3, 'button[role=switch]', '', 'after']])],
-], NOW, { 'rs-form': 1180, 'rs-week': 1160 });
+], NOW, { 'rs-form': 1180, 'rs-week': 1160, 'rs-repeat': 1180 });
 
 // ---- お知らせの作成 ----
 const HOLIDAY = { headline: '年末年始の休み', period: '12 月 29 日（火）〜 1 月 4 日（月）', detail: '新年は 1 月 5 日（火）の 10 時から開けます。', note: 'どうぞよいお年をお迎えください', color: '#1f6f5c' };

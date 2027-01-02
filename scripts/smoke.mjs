@@ -6707,6 +6707,16 @@ console.log('\n■ 78. 予約（入り切り・予約できるもの・重なり
     const seriesInfo = series.body.series ? await call('a', `/v1/reservations/series/${series.body.series.id}`, {}, 'member') : { status: 0, body: {} };
     series.status === 201 && series.body.booked >= 12 && /毎週.曜 18:00〜19:00/.test(seriesInfo.body.series?.ruleText ?? '')
       ? ok(`毎週の繰り返しの予約は、90 日先までの回を作る（${series.body.booked} 回）`) : ng('繰り返しの予約が違う', JSON.stringify({ s: series.status, body: series.body, info: seriesInfo.body }).slice(0, 400));
+    // これからの回だけまとめて変える（第37.19.2節）。2 回目の枠は、変えた先をほかの人が先に取っている
+    const nextWeek = new Date(Date.parse(at('19:30')) + 7 * 86_400_000).toISOString();
+    await call('a', '/v1/reservations', { method: 'POST', body: JSON.stringify({ itemId: itemB, startAt: nextWeek, endAt: new Date(Date.parse(nextWeek) + 1_800_000).toISOString(), purpose: '' }) });
+    const seriesPatch = (input, as = 'member') => call('a', `/v1/reservations/series/${series.body.series?.id}`, { method: 'PATCH', body: JSON.stringify(input) }, as);
+    const moved = await seriesPatch({ from: day, startTime: '19:00', endTime: '20:00' });
+    moved.status === 200 && moved.body.booked === series.body.booked - 1 && moved.body.kept?.length === 1 && moved.body.kept[0].reason === 'taken' && moved.body.series.startTime === '19:00'
+      ? ok('繰り返しの予約をまとめて変えると、重なる回だけが前のまま残る') : ng('まとめて変えた結果が違う', JSON.stringify({ s: moved.status, body: moved.body }).slice(0, 400));
+    const badPatch = await seriesPatch({ startTime: '21:00', endTime: '20:00' });
+    const crossPatch = await call('b', `/v1/reservations/series/${series.body.series?.id}`, { method: 'PATCH', body: JSON.stringify({ endsOn: null }) });
+    badPatch.status === 400 && [403, 404].includes(crossPatch.status) ? ok('時刻の誤りと、ほかの会社の繰り返しは断る') : ng('断らなかった', JSON.stringify({ bad: badPatch.status, cross: crossPatch.status }));
     const otherStop = series.body.series ? await call('a', `/v1/reservations/series/${series.body.series.id}`, { method: 'DELETE' }, 'member') : { status: 0 };
     const seriesList = await call('a', `/v1/reservations?from=${encodeURIComponent(at('00:00'))}&to=${encodeURIComponent(new Date(Date.parse(at('00:00')) + 15 * 86_400_000).toISOString())}`, {}, 'member');
     otherStop.status === 200 && !seriesList.body.reservations.some((r) => r.seriesId === series.body.series?.id)

@@ -1,6 +1,6 @@
 /**
  * @file 会議室・社用車・備品の予約（内蔵の拡張）の API。予約できるもの（一覧・足す・直す・止める・並べ替え。管理者）、
- * 期間の予約・自分の予約・予約する・変える・取り消す・終わった。
+ * 期間の予約・自分の予約・予約する・変える・取り消す・終わった、繰り返しを作る・これからの回をまとめて変える・止める。
  *
  * 会社が予約を切っているときと、利用範囲の外の人には、どの口も使わせない。重なる予約は 409 と、空いている時間・ほかのものを返す。
  *
@@ -9,6 +9,7 @@
 
 import { Hono, type Context } from 'hono';
 import { byPerson, type BookResult, type ReservationViewer } from '@m2office/core';
+import type { ReservationRule, ReservationSeriesChange } from '@m2office/shared';
 import type { AppDeps } from '../context.js';
 import type { AppEnv } from '../middleware/tenant.js';
 
@@ -114,6 +115,21 @@ export function reservationsRoute(deps: AppDeps) {
     const id = c.req.param('id');
     const s = ID.test(id) ? await service.seriesOf(who(c), id) : null;
     return s ? c.json({ series: s }) : c.json({ error: '繰り返しが見つかりません' }, 404);
+  });
+
+  /** 繰り返しの、これからの回をまとめて変える（第37.19.2節。`from` の回から後。渡さない項目はいまのまま。本人と管理者だけ）。 */
+  app.patch('/series/:id', async (c) => {
+    const id = c.req.param('id');
+    if (!ID.test(id)) return c.json({ error: '繰り返しが見つかりません' }, 404);
+    const b = await body(c);
+    const input: ReservationSeriesChange = {};
+    for (const k of ['from', 'startsOn', 'startTime', 'endTime', 'itemId', 'purpose'] as const) if (typeof b[k] === 'string') input[k] = b[k];
+    if (typeof b['rule'] === 'string') input.rule = b['rule'] as ReservationRule;
+    if (b['endsOn'] === null || b['endsOn'] === '') input.endsOn = null;
+    else if (typeof b['endsOn'] === 'string') input.endsOn = b['endsOn'];
+    const r = await service.changeSeries(who(c), id, input);
+    if ('error' in r) return c.json(r, r.error.includes('見つかりません') ? 404 : r.error.includes('だけです') ? 403 : 400);
+    return c.json(r);
   });
 
   /** 繰り返しを止める（これからの回をまとめて取り消す。本人と管理者だけ）。 */

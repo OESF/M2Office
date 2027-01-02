@@ -1,0 +1,22 @@
+{
+  "today": "2027-01-06",
+  "cases": [
+    { "id": "time", "message": "営業会議、次の週の回から 13 時半始まりに変更で", "want": { "scope": "series", "number": 1, "from": "2027-01-11", "startTime": "13:30", "endTime": "14:30" } },
+    { "id": "weekday", "message": "改善の集まりは木曜に移したい", "want": { "scope": "series", "number": 2, "weekday": 4 } },
+    { "id": "room", "message": "毎週取ってる部屋、広いほうの会議室 B に替えといて", "want": { "scope": "series", "number": 1, "itemId": "b" } },
+    { "id": "nth", "message": "幹部会、2 月からは第 3 金曜でお願い", "want": { "scope": "series", "number": 3, "from": "2027-02-01", "nth": 3 } },
+    { "id": "every-week", "message": "改善の集まり、これからは毎週やることになった", "want": { "scope": "series", "number": 2, "rule": "weekly" } },
+    { "id": "until", "message": "営業会議の部屋は 3 月いっぱいまで押さえておけば足りる", "want": { "scope": "series", "number": 1, "stop": "any", "endsOn": "2027-03-31" } },
+    { "id": "stop", "message": "幹部会はなくなったので部屋はもう要らない", "want": { "scope": "series", "number": 3, "stop": true } },
+    { "id": "later", "message": "営業会議を毎回 1 時間遅らせて", "want": { "scope": "series", "number": 1, "startTime": "11:00", "endTime": "12:00" } },
+    { "id": "shorter", "message": "幹部会は 10 時には終わるようにして", "want": { "scope": "series", "number": 3, "endTime": "10:00" } },
+    { "id": "biweekly", "message": "1 月 18 日の週から、営業会議は 1 週おきでいい", "want": { "scope": "series", "number": 1, "from": "2027-01-18", "rule": "biweekly" } },
+    { "id": "one-time", "message": "次の営業会議だけ 14 時からにして", "want": { "scope": "one", "number": 1, "date": "2027-01-11", "startTime": "14:00" } },
+    { "id": "one-off", "message": "今度の幹部会は休みにするので、その日の部屋を空けて", "want": { "scope": "one", "number": 3, "stop": true, "date": "2027-01-08" } },
+    { "id": "unclear", "message": "定例の部屋を会議室 C にしたい", "want": { "scope": "series", "number": "any", "itemId": "c" } },
+    { "id": "unclear-room", "message": "会議室 A で繰り返してる分、終わりを 2 月末にしといて", "want": { "scope": "series", "number": "any", "stop": "any", "endsOn": "2027-02-28" } },
+    { "id": "unclear-hour", "message": "午前中の繰り返しを会議室 C に移したいんだけど", "want": { "scope": "series", "number": "any", "itemId": "c" } },
+    { "id": "new", "message": "明日の 16 時から会議室 A を 1 時間使いたい", "want": { "scope": "other" } },
+    { "id": "ask", "message": "来月、会議室 B が埋まってる日を見せて", "want": { "scope": "other" } }
+  ]
+}

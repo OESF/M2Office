@@ -1,13 +1,13 @@
 /**
  * @file 予約の画面（仕様書 第37.8節）。日ごとの表（縦に時刻、横に予約できるもの。空いている所を押すか、なぞって選ぶと予約の欄が開く）・
- * 週の表・スマホでは今日と明日を縦に並べる・予約の 1 件（変える・取り消す・終わった）・自分の予約・予約できるもの（管理者）。
+ * 週の表・スマホでは今日と明日を縦に並べる・予約の 1 件（変える・取り消す・終わった。繰り返しは、この回だけか、この回から後すべてか）・自分の予約・予約できるもの（管理者）。
  *
  * 重なって断られたら、次に空いている時間と、同じ種類で空いているほかのものを出し、押せばそれで取る。説明文は常に出さない（原則 u11）。
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import {
-  RESERVABLE_KIND_LABELS, RESERVATION_RULE_LABELS, type ReservableItem, type ReservableKind, type Reservation, type ReservationConflict, type ReservationRule,
+  RESERVABLE_KIND_LABELS, RESERVATION_RULE_LABELS, reservationSeriesChangedText, type ReservableItem, type ReservableKind, type Reservation, type ReservationConflict, type ReservationRule, type ReservationSeries,
 } from '@m2office/shared';
 import { api, ApiError, describeError } from './api.js';
 import { SortableList } from './Sortable.js';
@@ -44,7 +44,10 @@ function NoteText({ note: given }: { note: Note }) {
 }
 
 /** 予約の欄に入れる下書き。 */
-interface Draft { id: string | null; itemId: string; date: string; start: string; end: string; purpose: string; repeat?: ReservationRule | ''; until?: string }
+interface Draft { id: string | null; itemId: string; date: string; start: string; end: string; purpose: string; repeat?: ReservationRule | ''; until?: string;
+  /** 繰り返しの 1 回を変えるとき、その繰り返しと、決まりの上の日。`all` なら、この回から後をすべて変える（第37.19.2節） */
+  series?: { rule: ReservationSeries; day: string }; all?: boolean;
+}
 
 /** 画面の幅が狭いか（スマホ）。 */
 function useNarrow(): boolean {
@@ -144,7 +147,7 @@ export function Reservations({ userId, changeKey }: {
       {draft && <DraftForm draft={draft} items={data.items.filter((i) => i.status === 'active' || i.id === draft.itemId)} onCancel={() => setDraft(null)} onDone={done} />}
       {sel && (
         <ReservationView r={sel} item={byId.get(sel.itemId) ?? null} canChange={sel.userId === userId || admin}
-          onClose={() => setSelected(null)} onEdit={() => open({ id: sel.id, itemId: sel.itemId, date: dayOf(sel.startAt), start: timeOf(sel.startAt), end: timeOf(sel.endAt) === '00:00' ? '24:00' : timeOf(sel.endAt), purpose: sel.purpose })}
+          onClose={() => setSelected(null)} onEdit={(series) => open({ ...(series && sel.seriesDay ? { series: { rule: series, day: sel.seriesDay } } : {}), id: sel.id, itemId: sel.itemId, date: dayOf(sel.startAt), start: timeOf(sel.startAt), end: timeOf(sel.endAt) === '00:00' ? '24:00' : timeOf(sel.endAt), purpose: sel.purpose })}
           onDone={done} onError={(text) => setNote({ kind: 'error', text })} />
       )}
       {narrow
@@ -318,6 +321,14 @@ function DraftForm({ draft, items, onCancel, onDone }: {
     const v = { ...d, ...over };
     setBusy(true); setError(null); setConflict(null);
     try {
+      if (v.series && v.all) {
+        const { rule, day } = v.series;
+        const r = await api.reservations.changeSeries(rule.id, {
+          from: day, startsOn: v.date, startTime: v.start, endTime: v.end, itemId: v.itemId, purpose: v.purpose, endsOn: v.until || null, ...(v.repeat ? { rule: v.repeat } : {}),
+        });
+        onDone(reservationSeriesChangedText(r));
+        return;
+      }
       // 繰り返し（毎週・隔週・毎月の同じ週の同じ曜日。第37.18節）
       if (!v.id && v.repeat) {
         const s = await api.reservations.createSeries({ itemId: v.itemId, rule: v.repeat, startsOn: v.date, startTime: v.start, endTime: v.end, endsOn: v.until || null, purpose: v.purpose });
@@ -339,8 +350,27 @@ function DraftForm({ draft, items, onCancel, onDone }: {
       setBusy(false);
     }
   };
+  /** 変える範囲を選ぶ。決まりと違う回（1 回だけ直した・前のまま残った）から「この回から後をすべて」にするときは、いまの決まりの日時から直し始める。 */
+  const range = (all: boolean) => {
+    const { series } = d;
+    if (!series) return;
+    const { rule, day } = series;
+    const differs = draft.date !== day || draft.start !== rule.startTime || draft.end !== rule.endTime || draft.itemId !== rule.itemId;
+    setD(!all ? { ...draft, all } : {
+      ...d, all, repeat: rule.rule, until: rule.endsOn ?? '',
+      ...(differs ? { date: day, start: rule.startTime, end: rule.endTime, itemId: rule.itemId, purpose: rule.purpose } : {}),
+    });
+    setError(null); setConflict(null);
+  };
+  const repeating = d.series ? !!d.all : !d.id;
   return (
     <div className="rsv-form card">
+      {d.series && (
+        <div className="seg" role="group" aria-label="変える範囲">
+          <button className={d.all ? '' : 'on'} aria-pressed={!d.all} onClick={() => range(false)}>この回だけ</button>
+          <button className={d.all ? 'on' : ''} aria-pressed={!!d.all} onClick={() => range(true)}>この回から後をすべて</button>
+        </div>
+      )}
       <div className="row wrap">
         <select value={d.itemId} aria-label="予約するもの" onChange={(e) => setD({ ...d, itemId: e.target.value })}>
           {items.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}
@@ -354,13 +384,13 @@ function DraftForm({ draft, items, onCancel, onDone }: {
           {TIMES.filter((t) => minutesOf(t) > minutesOf(d.start)).map((t) => <option key={t} value={t}>{t}</option>)}
         </select>
         <input className="rsv-purpose" value={d.purpose} maxLength={120} placeholder="用件" aria-label="用件" onChange={(e) => setD({ ...d, purpose: e.target.value })} />
-        {!d.id && (
+        {repeating && (
           <select value={d.repeat ?? ''} aria-label="繰り返し" onChange={(e) => setD({ ...d, repeat: e.target.value as ReservationRule | '' })}>
-            <option value="">繰り返さない</option>
+            {!d.series && <option value="">繰り返さない</option>}
             {(Object.keys(RESERVATION_RULE_LABELS) as ReservationRule[]).map((k) => <option key={k} value={k}>{RESERVATION_RULE_LABELS[k]}</option>)}
           </select>
         )}
-        {!d.id && d.repeat && <input type="date" value={d.until ?? ''} min={d.date} aria-label="繰り返しの終わり" title="繰り返しの終わり（空なら続ける）" onChange={(e) => setD({ ...d, until: e.target.value })} />}
+        {repeating && d.repeat && <input type="date" value={d.until ?? ''} min={d.date} aria-label="繰り返しの終わり" title="繰り返しの終わり（空なら続ける）" onChange={(e) => setD({ ...d, until: e.target.value })} />}
         <button className="btn" disabled={busy} onClick={() => void save()}>{d.id ? '変える' : '予約する'}</button>
         <button className="btn ghost" onClick={onCancel}>キャンセル</button>
       </div>
@@ -384,15 +414,17 @@ function DraftForm({ draft, items, onCancel, onDone }: {
 /** 予約の 1 件。本人と管理者には「変える」「取り消す」「終わった」。 */
 function ReservationView({ r, item, canChange, onClose, onEdit, onDone, onError }: {
   r: Reservation; item: ReservableItem | null; canChange: boolean;
-  onClose: () => void; onEdit: () => void; onDone: (text: string) => void; onError: (text: string) => void;
+  onClose: () => void; onEdit: (series: ReservationSeries | null) => void; onDone: (text: string) => void; onError: (text: string) => void;
 }) {
   const [busy, setBusy] = useState(false);
-  const [rule, setRule] = useState<string | null>(null);
+  const [series, setSeries] = useState<(ReservationSeries & { ruleText: string }) | null>(null);
+  const rule = series?.ruleText ?? null;
   const ongoing = Date.parse(r.startAt) <= Date.now() && Date.parse(r.endAt) > Date.now();
   // 繰り返しの 1 回なら、決まりの文を出す
   useEffect(() => {
-    setRule(null);
-    if (r.seriesId) api.reservations.series(r.seriesId).then((x) => setRule(x.series.status === 'active' ? x.series.ruleText : null)).catch(() => setRule(null));
+    setSeries(null);
+    // 終わりの日まで作り終えた繰り返しは止まっているが、残りの回はまとめて変えられる
+    if (r.seriesId) api.reservations.series(r.seriesId).then((x) => setSeries(x.series.status === 'active' || x.series.endsOn ? x.series : null)).catch(() => setSeries(null));
   }, [r.seriesId]);
   const act = async (f: () => Promise<unknown>, text: string) => {
     setBusy(true);
@@ -409,7 +441,7 @@ function ReservationView({ r, item, canChange, onClose, onEdit, onDone, onError 
         {rule && <span className="badge">{rule}</span>}
       </div>
       <div className="row wrap">
-        {canChange && <button className="btn ghost small" disabled={busy} onClick={onEdit}>変える</button>}
+        {canChange && <button className="btn ghost small" disabled={busy} onClick={() => onEdit(ongoing ? null : series)}>変える</button>}
         {canChange && ongoing && <button className="btn ghost small" disabled={busy} onClick={() => void act(() => api.reservations.finish(r.id), '終わりをいまにしました。')}>終わった</button>}
         {canChange && <button className="btn ghost small danger" disabled={busy} onClick={() => void act(() => api.reservations.cancel(r.id), '予約を取り消しました。')}>{rule ? 'この回だけ取り消す' : '取り消す'}</button>}
         {canChange && rule && r.seriesId && <button className="btn ghost small danger" disabled={busy} onClick={() => void act(() => api.reservations.stopSeries(r.seriesId!), '繰り返しを止め、これからの回を取り消しました。')}>これから全部取り消す</button>}

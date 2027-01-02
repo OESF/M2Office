@@ -53,6 +53,10 @@ export interface Reservation {
   status: 'booked' | 'cancelled';
   /** 繰り返しの予約の 1 回なら、その繰り返し（第37.18節） */
   seriesId: string | null;
+  /** 繰り返しの決まりの上で、どの日の回か（YYYY-MM-DD。1 回だけ別の日へ動かしても変わらない。繰り返しでなければ `null`） */
+  seriesDay: string | null;
+  /** 繰り返しの中で、その回だけを人が変えた・取り消した（まとめて変えるときに動かさない。第37.19.2節） */
+  byHand: boolean;
   createdBy: string;
   updatedBy: string;
   createdAt: string;
@@ -135,4 +139,71 @@ export function reservationRuleText(s: Pick<ReservationSeries, 'rule' | 'weekday
   const day = `${RESERVATION_WEEKDAYS[s.weekday]}曜`;
   const when = s.rule === 'monthly' ? `毎月${s.nth === 5 ? '最後の' : `第 ${s.nth ?? 1} `}${day}` : `${RESERVATION_RULE_LABELS[s.rule]}${day}`;
   return `${when} ${s.startTime}〜${s.endTime}`;
+}
+
+/** 繰り返しの予約を、これからの回だけまとめて変える中身（第37.19.2節）。渡さないものは、いまのまま。 */
+export interface ReservationSeriesChange {
+  /** この日の回から後を変える（決まりの上の日。YYYY-MM-DD。無ければこれからの回すべて） */
+  from?: string;
+  /** 変えた後の最初の回の日（曜日と第何週かもここから決まる） */
+  startsOn?: string;
+  rule?: ReservationRule;
+  /** 曜日（日曜が 0） */
+  weekday?: number;
+  /** 毎月のとき、第何週か（5 は最後の週） */
+  nth?: number;
+  startTime?: string;
+  endTime?: string;
+  itemId?: string;
+  purpose?: string;
+  /** 終わりの日。`null` なら続ける */
+  endsOn?: string | null;
+}
+
+/** まとめて変えたときに、前のまま残った回。 */
+export interface KeptOccurrence {
+  /** 残った回の始め（ISO 8601） */
+  startAt: string;
+  /** `taken` は変えた先がほかの予約と重なる、`past` は変えた先がもう過ぎている、`by_hand` はその回だけ直してある */
+  reason: 'taken' | 'past' | 'by_hand';
+}
+
+/** 繰り返しの予約をまとめて変えた結果（第37.19.2節）。 */
+export interface ReservationSeriesChanged {
+  series: ReservationSeries;
+  item: ReservableItem;
+  /** 新しい決まりどおりになった、これからの回の数 */
+  booked: number;
+  /** そのうち、いちばん早い回の日（無ければ `null`）。いつから変わったかを本人に見せる */
+  firstDay: string | null;
+  /** 取り消した回の数 */
+  cancelled: number;
+  kept: KeptOccurrence[];
+  /** 新しく取ろうとして、重なって取れなかった日 */
+  skipped: string[];
+  /** カレンダーに写せなかった回があれば、その理由 */
+  calendar: 'added' | 'not-connected' | 'failed';
+}
+
+const mdOf = (day: string) => `${Number(day.slice(5, 7))}/${Number(day.slice(8, 10))}`;
+/** 日付を並べる。多ければ後ろを数で示す。 */
+const someDays = (days: string[]) => (days.length > 10 ? `${days.slice(0, 10).map(mdOf).join('、')} ほか ${days.length - 10} 回` : days.map(mdOf).join('、'));
+
+/** まとめて変えた結果を文にする（画面と秘書で同じ文を出す）。 */
+export function reservationSeriesChangedText(r: ReservationSeriesChanged): string {
+  const kept = (reason: KeptOccurrence['reason']) => someDays(
+    r.kept.filter((k) => k.reason === reason).map((k) => new Date(Date.parse(k.startAt) + 9 * 3_600_000).toISOString().slice(0, 10)));
+  const taken = kept('taken');
+  const past = kept('past');
+  const byHand = kept('by_hand');
+  return [
+    r.booked ? `${r.item.name}の繰り返しを${reservationRuleText(r.series)}にしました（${r.firstDay ? `${mdOf(r.firstDay)} から` : 'これからの'} ${r.booked} 回${r.series.endsOn ? `。${mdOf(r.series.endsOn)} まで` : ''}）。`
+      : `${r.item.name}の繰り返しを変えました。`,
+    r.cancelled ? `決まりから外れた ${r.cancelled} 回は取り消しました。` : '',
+    taken ? `ほかの予約と重なるため、前のまま残した回: ${taken}。` : '',
+    past ? `変えた先の時間が過ぎているため、前のまま残した回: ${past}。` : '',
+    byHand ? `1 回だけ直してあるため、そのまま残した回: ${byHand}。` : '',
+    r.skipped.length ? `ほかの予約と重なって取れなかった日: ${someDays(r.skipped)}。` : '',
+    r.calendar === 'failed' ? 'カレンダーの予定には、直せなかった回があります。' : '',
+  ].join('');
 }

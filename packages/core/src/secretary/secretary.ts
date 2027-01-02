@@ -45,7 +45,7 @@ import type { PayrollService } from '../hr/payroll-service.js';
 import { answerHrStaff, hrStaffRequest, type HrStaffDeps } from './hr-staff.js';
 import { answerSecurity, securityRequest, type SecuritySecretaryDeps } from './security.js';
 import { signageFileRequest, signageRequest, answerSignage, signageConfirmText, SIGNAGE_NO, SIGNAGE_YES, type SignageRequest, type SignageSecretaryDeps } from './signage.js';
-import { answerReservation, type ReservationSecretaryDeps } from './reservations.js';
+import { answerReservation, answerSeriesPending, type ReservationSecretaryDeps, type SeriesPending } from './reservations.js';
 import { secretaryClockLine } from './clock.js';
 import { jstDate } from '../hr/attendance.js';
 import { CARD_BULK_MAIL, CARD_UPDATE } from '../cards/agents.js';
@@ -227,6 +227,8 @@ export class Secretary {
   private readonly siteChoices = new Map<string, { date: string; key: string }>();
   /** 会社の問い合わせに残してよいかを聞いている宛先（第9.5.1.1.4節 ①）。答えを待つのは 10 分。次の頼みが「はい」でなければ忘れる。 */
   private readonly inquiryAsks = new Map<string, { address: string; at: number }>();
+  /** どの繰り返しの予約を変えるかを聞いている頼み（第37.19.2節）。答えを待つのは 10 分。次の頼みが答えでなければ忘れる。 */
+  private readonly seriesAsks = new Map<string, { pending: SeriesPending; at: number }>();
   /**
    * 「カテゴリー」がメールとサイトのどちらか分からず聞き返した頼み（仕様書 第45.17.1節）。答えが来たら、この頼みを続ける。
    *
@@ -469,6 +471,9 @@ export class Secretary {
     // 会社の問い合わせに残してよいかを聞いていたら、ここで取り出す（ファイルの付いた頼みでも、聞いたことは忘れる）
     const inquiryAsk = this.inquiryAsks.get(`${tenantId}\u0000${userId}`);
     this.inquiryAsks.delete(`${tenantId}\u0000${userId}`);
+    // どの繰り返しの予約を変えるかを聞いていたときも同じ
+    const seriesAsk = this.seriesAsks.get(`${tenantId}\u0000${userId}`);
+    this.seriesAsks.delete(`${tenantId}\u0000${userId}`);
     // ファイルが付いていれば、この応答の中では読まない。後ろへ回す（仕様書 第10.11.3節）。
     // 大きさで分けない。小さいものだけここで読む、という例外を作らない（第10.11.2節）
     if (files.length > 1) {
@@ -496,6 +501,15 @@ export class Secretary {
       const text = inquirySaid === 'yes' ? await this.deps.mail.filing.start({ tenantId, userId }, inquiryAsk.address) : 'わかりました。会社の問い合わせには残しません。';
       await this.audit(tenantId, userId, 'secretary.mail', inquirySaid === 'yes' ? 'inquiryStart' : 'inquiryCancel');
       return { reply: { layer: 'light', text, evidence: [], tokensUsed: 0 }, keep: true };
+    }
+
+    // どの繰り返しの予約を変えるかへの答え（第37.19.2節）
+    if (seriesAsk && Date.now() - seriesAsk.at < 10 * 60_000 && this.deps.reservations && await this.deps.reservations.access(tenantId, userId)) {
+      const text = await answerSeriesPending(this.deps.reservations, tenantId, userId, seriesAsk.pending, cmd);
+      if (text !== null) {
+        await this.audit(tenantId, userId, 'secretary.reservation', 'series');
+        return { reply: { layer: 'direct', text, evidence: [], tokensUsed: 0 }, keep: true };
+      }
     }
 
     // 1 人の AI の上限の割合を変える（管理者だけ。第6.6.2節）。人に表を作らせず、会社の上限に対する割合だけを会話で変える
@@ -1704,7 +1718,7 @@ export class Secretary {
       if (pending[0]) choices.push({ id: APPROVAL_FIX, text: `承認を待っている「${pending[0].agentName}」の中身を直してほしい頼み（「期限は来週にして」「〇〇を足して」）` });
     }
     if (this.deps.reservations && await this.deps.reservations.access(tenantId, userId).catch(() => false)) {
-      choices.push({ id: RESERVATION, text: '会議室・社用車・備品の予約を取る・延ばす・ずらす・取り消す・空きを尋ねる頼み' });
+      choices.push({ id: RESERVATION, text: '会議室・社用車・備品の予約を取る・延ばす・ずらす・取り消す・空きを尋ねる・繰り返しの予約（定例など）を変える・やめる頼み' });
     }
     if (this.deps.inventory && await this.deps.inventory.access(tenantId, userId).catch(() => false)) {
       choices.push({ id: INVENTORY, text: '在庫の頼み', kinds: INVENTORY_KINDS });
@@ -1782,7 +1796,8 @@ export class Secretary {
       const me = await this.deps.repo.findUserById(tenantId, userId);
       const r = await answerReservation(this.deps.reservations, tenantId, userId, !!me?.roles.includes('admin'), cmd);
       if (!r) return null;
-      await this.audit(tenantId, userId, 'secretary.reservation', r.kind);
+      if (r.pending) this.seriesAsks.set(`${tenantId}\u0000${userId}`, { pending: r.pending, at: Date.now() });
+      await this.audit(tenantId, userId, 'secretary.reservation', r.pending ? 'series-ask' : r.kind);
       return light(r.text, [], 'direct');
     }
     return null;
