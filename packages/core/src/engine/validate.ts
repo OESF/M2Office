@@ -76,7 +76,7 @@ export function validateDefinition(def: AgentDefinition, registry: ToolRegistry)
   }
 
   // 2e. プログラムが呼ぶ道具は、定義の道具のうち、読むだけのものに限る（第9.2.9節）。引数の誤りも、動かす前に見つける
-  for (const step of def.steps) {
+  for (const [at, step] of def.steps.entries()) {
     if (step.type !== 'agent') continue;
     for (const call of [...(step.calls ?? []), ...(step.fallback ?? [])]) {
       const tool = registry.get(call.tool);
@@ -86,7 +86,14 @@ export function validateDefinition(def: AgentDefinition, registry: ToolRegistry)
       if (tool.risk !== 'read') {
         throw new DefinitionInvalidError(`段「${step.id}」でプログラムが呼べるのは、読むだけの道具です: ${call.tool}`);
       }
-      const problems = tool.args ? validateToolArgs(tool.args, call.args ?? {}) : [];
+      const inputs = (def.inputs as { properties?: Record<string, unknown> }).properties ?? {};
+      const strange = Object.entries(call.fromInput ?? {}).find(([arg, field]) => !(field in inputs) || tool.args?.properties[arg]?.type !== 'string');
+      if (strange) {
+        throw new DefinitionInvalidError(`段「${step.id}」でプログラムが呼ぶ道具（${call.tool}）に、入力の欄「${strange[1]}」を渡せません`);
+      }
+      // 入力の値は動かすときに決まるので、ここでは要る引数がそろうかだけを見る
+      const filled = Object.fromEntries(Object.keys(call.fromInput ?? {}).map((arg) => [arg, tool.args?.properties[arg]?.enum?.[0] ?? '値']));
+      const problems = tool.args ? validateToolArgs(tool.args, { ...call.args, ...filled }) : [];
       if (problems.length > 0) {
         throw new DefinitionInvalidError(`段「${step.id}」でプログラムが呼ぶ道具の引数が正しくありません（${call.tool}）: ${problems.join('、')}`);
       }
@@ -94,8 +101,16 @@ export function validateDefinition(def: AgentDefinition, registry: ToolRegistry)
     if (step.answer !== 'tools' && (step.askWhen || step.fallback)) {
       throw new DefinitionInvalidError(`段「${step.id}」の askWhen と fallback は、answer が tools の段でだけ使えます`);
     }
-    if (step.conversation && (step.calls || step.answer === 'tools')) {
+    if (step.conversation && (step.calls || step.answer === 'tools' || step.answer === 'final')) {
       throw new DefinitionInvalidError(`段「${step.id}」は 1 本の会話の段なので、プログラムが呼ぶ道具を持てません`);
+    }
+    // 答えまで続けて書く段（第9.2.10節）。次が「答えを書くだけの最後の段」でなければ、渡す先が無い
+    if (step.answer === 'final') {
+      const next = def.steps[at + 1];
+      const writesOnly = next?.type === 'agent' && at + 2 === def.steps.length && next.tools?.length === 0 && !next.calls && !next.review && !next.conversation && !next.answer;
+      if (!writesOnly) throw new DefinitionInvalidError(`段「${step.id}」で答えまで書くには、次が、道具を使わない最後の段でなければなりません`);
+      if (def.steps[at - 1]?.type === 'approval') throw new DefinitionInvalidError(`段「${step.id}」は承認の直後なので、答えまで続けて書けません（承認した操作の結果を、次の段が書きます）`);
+      if (step.review) throw new DefinitionInvalidError(`段「${step.id}」は点検する段なので、答えまで続けて書けません`);
     }
   }
 

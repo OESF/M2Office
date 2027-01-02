@@ -50,11 +50,13 @@ export const AG01_INBOX: AgentDefinition = {
       tools: ['gmail.unread', 'gmail.get'],
       // 対象は受信トレイの「メイン」の未読（仕様書 第9.5.1節）。推論に既読・未読を選ばせない
       required: ['gmail.unread'],
+      // 呼ぶ道具と引数は決まっているので、プログラムが呼ぶ。次の段は道具の答えをそのまま見る（第9.2.9節）
+      calls: [{ tool: 'gmail.unread', fromInput: { since: 'since' } }],
+      answer: 'tools',
       label: '取得',
       instruction: [
         '受信トレイの未読のメールを gmail.unread で取得する（未読であることを「未処理」とみなす）。',
         '入力に since があれば、そのまま渡す。無ければ渡さない（期間で絞らない）。limit は渡さない（既定の 50 通）。',
-        '結果に remaining があれば、その文をそのまま書き残す。',
       ].join('\n'),
       onEmpty: 'stop',
       onError: 'stop',

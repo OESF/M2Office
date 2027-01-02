@@ -38,6 +38,7 @@ export const SITE_UPDATE_EDIT: AgentDefinition = {
     {
       id: 'act',
       type: 'agent',
+      answer: 'final',
       tools: ['site_updates.propose', 'site_updates.actions', 'site_updates.terms', 'site_updates.term_list', 'site_updates.comment_list', 'site_updates.comments', 'site_updates.menus', 'site_updates.health', 'site_updates.design', 'site_updates.revert', 'site_updates.list'],
       label: 'サイトの直し案を作る',
       instruction: [

@@ -40,6 +40,7 @@ export const LIBRARY_DESK: AgentDefinition = {
     {
       id: 'act',
       type: 'agent',
+      answer: 'final',
       tools: TOOLS,
       label: '資料を探す',
       instruction: [

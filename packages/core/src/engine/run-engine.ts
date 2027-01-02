@@ -109,7 +109,7 @@ import type { LaborCalendar } from '../hr/calendar-service.js';
 import { answerOfSteps } from '../memory/work.js';
 import { TOOL_LINK_NOTE, collectLinks, restoreLinks, shortenLinks, usesToolLinks } from '../brief/links.js';
 import { briefStepTools, emptySections } from '../brief/sections.js';
-import { conditionMet, resultsOfSteps, runCalls, unanswered } from './step-calls.js';
+import { conditionMet, resultsOfSteps, runCalls, unanswered, withAnswerRules, withInput, writtenAnswer } from './step-calls.js';
 import { BRIEF_NUMBERS_FAILED, BRIEF_NUMBERS_FIRST_DAYS, numbersNotice, putNumbers, type BriefNumbers } from '../accounting/brief-numbers.js';
 import { substituteArguments } from '../extensions/skill.js';
 import { AI_NOT_CONFIGURED_MESSAGE, aiAvailable } from '../llm/unconfigured.js';
@@ -1483,12 +1483,18 @@ export class RunEngine {
       const kept = (names: readonly string[]) => (briefing ? briefStepTools(def.id, names, briefPrefs) : [...names]);
       const stepTools = kept(step.tools ?? def.tools);
       // 道具と引数が決まっているものは、推論に選ばせずに先に呼ぶ（第9.2.9節、ADR-0243）
-      const byProgram = (calls: StepCall[] | undefined, known: unknown[]) => this.callByProgram(run, def, (calls ?? []).filter((c) => kept([c.tool]).length > 0), known, runStep, requestedBy, registry, ai);
+      const byProgram = (calls: StepCall[] | undefined, known: unknown[]) => this.callByProgram(run, def, (calls ?? []).filter((c) => kept([c.tool]).length > 0)
+        .flatMap((c) => withInput(c, input, registry.get(c.tool)?.args?.required) ?? []), known, runStep, requestedBy, registry, ai);
       const earlier = resultsOfSteps(previous);
       const early = await byProgram(step.calls, earlier);
       const toolsOnly = step.answer === 'tools';
       const waiting = (results: unknown[]) => unanswered(step, stepTools, results);
-      let asks = !toolsOnly || waiting(early.results).length > 0;
+      // 前の段が答えまで書いていれば、受け取るだけにする。同じ文を 2 度書かせない（第9.2.10節）
+      const written = mode === 'run' ? writtenAnswer(previous, def.steps[run.cursor - 1]) : null;
+      const next = def.steps[run.cursor + 1];
+      const answersHere = step.answer === 'final' && mode === 'run' && next?.type === 'agent';
+      const instruction = answersHere ? withAnswerRules(step.instruction, next.instruction) : step.instruction;
+      let asks = written === null && (!toolsOnly || waiting(early.results).length > 0);
       let substitute: ProgramCalls | null = null;
       if (toolsOnly && asks && step.askWhen) {
         const worth = (results: unknown[]) => step.askWhen!.some((c) => conditionMet(c, results));
@@ -1526,7 +1532,7 @@ export class RunEngine {
       // 承認の前の組み立てでは、記録された操作を「待つ」ものと取り違えさせない（2026-09-25 に本物の推論で、
       // 社内への共有を記録したあと「承認待ち」として投稿と登録を出さずに終えた）
       // スキルの業務は、指示の $ARGUMENTS・$名前 を入力で置き換える（スキルと同じ。仕様書 第12.12.2節）
-      const shown = def.skill ? { ...step, instruction: substituteArguments(step.instruction, input, def.skill.arguments) } : step;
+      const shown = { ...step, instruction: def.skill ? substituteArguments(instruction, input, def.skill.arguments) : instruction };
       // ブリーフと会議の準備は、道具が返した行き先だけをリンクにする。長い行き先は印にして推論に渡し、書き上がった文で元に戻す（第9.5.5.1.4節、ADR-0213）
       const known = toolLinks ? collectLinks([...previous.map((s) => s.output), early.results]) : new Set<string>();
       const seen = toolLinks ? previous.map((s) => ({ ...s, output: shortenLinks(s.output, known) })) : previous;
@@ -1553,7 +1559,7 @@ export class RunEngine {
       const alreadyCalled = new Map<string, unknown>(early.keyed);
       // 呼んだ道具の記録（行ったこと・読んだものを M2Office が書く。第49.7節）
       const record: RecordedCall[] = [...early.record];
-      let text = '';
+      let text = written ?? '';
       let tokensUsed = selection.tokensUsed;
       let spent = selection.response ? costOf(selection.response) : 0;
       const startedAt = Date.now();
@@ -1823,7 +1829,7 @@ export class RunEngine {
 
       if (toolLinks) {
         // タグで書かれたリンクも行き先を確かめられるよう、先に Markdown に読み替える（第6.2.2.1節）
-        text = restoreLinks(answerTagsToMarkdown(text), new Set([...known, ...collectLinks(toolResults)]), step.instruction);
+        text = restoreLinks(answerTagsToMarkdown(text), new Set([...known, ...collectLinks(toolResults)]), instruction);
       }
       if (briefing) {
         // 届ける文は、見出しの印と項目の順をそろえ、本人が外した項目を除く（第9.5.5.1.5節）
@@ -1845,7 +1851,8 @@ export class RunEngine {
       }
 
       // 呼び出しの記録は段の出力に残す。利用者の画面には出さず、管理者の画面の実行の詳細で見る（第49.7節。第 0.606.2 版）
-      const output = { text, tools: toolResults, ...(record.length ? { record } : {}), ...(mode === 'plan' ? { planned: true } : {}), ...(selection.selected ? { selectedTools: selection.selected } : {}) };
+      const final = answersHere && deferred.length === 0 && asked.length === 0 && text.trim() !== '';
+      const output = { text, tools: toolResults, ...(final ? { final } : {}), ...(record.length ? { record } : {}), ...(mode === 'plan' ? { planned: true } : {}), ...(selection.selected ? { selectedTools: selection.selected } : {}) };
       await repo.updateRunStep(run.tenantId, {
         ...runStep, status: 'succeeded', output, endedAt: new Date().toISOString(),
       });

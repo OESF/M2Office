@@ -41,6 +41,7 @@ export const INVENTORY_RECORD: AgentDefinition = {
     {
       id: 'record',
       type: 'agent',
+      answer: 'final',
       label: '在庫に記録する',
       instruction: [
         '依頼から、記録の種類（入庫 in・出庫 out・移動 transfer）、品目、数、単位、場所を読む。これまでの会話（context）に品目があれば、そこから読む。',
@@ -64,6 +65,7 @@ export const INVENTORY_RECORD: AgentDefinition = {
     {
       id: 'answer',
       type: 'agent',
+      tools: [],
       label: '結果を伝える',
       instruction: [
         '何をどれだけ記録したかと、いまの使える数を一文で伝える（「A4 用紙を 2 箱（10 冊）入庫しました。使える数は 25 冊です」）。',
@@ -114,6 +116,7 @@ export const INVENTORY_SLIP: AgentDefinition = {
     {
       id: 'receive',
       type: 'agent',
+      answer: 'final',
       tools: ['inventory.receive_slip'],
       label: '納品書を読み取って入庫する',
       instruction: [

@@ -38,6 +38,7 @@ export const ANNOUNCEMENT_DRAFT: AgentDefinition = {
     {
       id: 'act',
       type: 'agent',
+      answer: 'final',
       tools: ['announcements.draft', 'announcements.revise', 'announcements.recipients', 'announcements.submit', 'announcements.list', 'announcements.closures', 'announcements.web_target'],
       label: 'お知らせを作る・直す',
       instruction: [

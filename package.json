@@ -86,6 +86,7 @@
     "eval:decision-checks": "node --env-file-if-exists=.env scripts/eval-decision-checks.mjs",
     "eval:decision-lenses": "node --env-file-if-exists=.env scripts/eval-decision-lenses.mjs",
     "eval:decision-stats": "node --env-file-if-exists=.env scripts/eval-decision-stats.mjs",
+    "eval:one-answer": "node --env-file-if-exists=.env scripts/eval-one-answer.mjs",
     "eval:effort": "node --env-file-if-exists=.env scripts/eval-effort.mjs",
     "eval:inquiry-signals": "node --env-file-if-exists=.env scripts/eval-inquiry-signals.mjs",
     "eval:tax-questions": "node --env-file-if-exists=.env scripts/eval-tax-questions.mjs",

@@ -37,6 +37,7 @@ export const MEMBER_DESK: AgentDefinition = {
     {
       id: 'act',
       type: 'agent',
+      answer: 'final',
       tools: ['members.find', 'members.points', 'members.rewards', 'members.rank'],
       label: '会員の台帳を扱う',
       instruction: [

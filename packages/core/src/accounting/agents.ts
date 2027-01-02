@@ -44,6 +44,7 @@ export const ACCOUNTING_DESK: AgentDefinition = {
     {
       id: 'act',
       type: 'agent',
+      answer: 'final',
       tools: DESK_TOOLS,
       label: '帳簿を調べる',
       instruction: [
@@ -246,6 +247,7 @@ export const SOLE_ACCOUNTING_DESK: AgentDefinition = {
     {
       id: 'act',
       type: 'agent',
+      answer: 'final',
       tools: SOLE_DESK_TOOLS,
       label: '帳簿を調べる',
       onError: 'stop',
@@ -379,6 +381,7 @@ export const SOLE_INCOME_DESK: AgentDefinition = {
     {
       id: 'act',
       type: 'agent',
+      answer: 'final',
       tools: INCOME_TOOLS,
       label: '確定申告を確かめる',
       onError: 'stop',

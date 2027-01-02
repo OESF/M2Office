@@ -40,6 +40,7 @@ export const WEB_REVIEW_ASK: AgentDefinition = {
     {
       id: 'read',
       type: 'agent',
+      answer: 'final',
       tools: TOOLS,
       label: 'Web の数字を読む',
       instruction: [

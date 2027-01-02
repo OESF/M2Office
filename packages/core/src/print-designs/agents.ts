@@ -37,6 +37,7 @@ export const PRINT_DESK: AgentDefinition = {
     {
       id: 'act',
       type: 'agent',
+      answer: 'final',
       tools: ['print.create', 'print.choose', 'print.revise', 'print.remake', 'print.find', 'print.signage', 'print.announce'],
       label: '販促物を扱う',
       instruction: [

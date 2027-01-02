@@ -40,6 +40,7 @@ export const EXPENSES_DESK: AgentDefinition = {
     {
       id: 'act',
       type: 'agent',
+      answer: 'final',
       tools: DESK_TOOLS,
       label: '経費を扱う',
       instruction: [

@@ -56,6 +56,7 @@ export const DECISION_GATHER: AgentDefinition = {
     {
       id: 'gather',
       type: 'agent',
+      answer: 'final',
       tools: DECISION_GATHER_TOOLS,
       label: '材料を集める',
       instruction: [
@@ -120,6 +121,7 @@ export const DECISION_CONSULT: AgentDefinition = {
     {
       id: 'act',
       type: 'agent',
+      answer: 'final',
       tools: ['decisions.start', 'decisions.add_material', 'decisions.interject', 'decisions.decide', 'decisions.find'],
       label: '相談を始める',
       instruction: [

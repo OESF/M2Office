@@ -29,6 +29,7 @@ export const COMPANY_DESIGN_AGENT: AgentDefinition = {
     {
       id: 'act',
       type: 'agent',
+      answer: 'final',
       tools: ['company_design.show', 'company_design.update', 'company_design.export', 'company_design.site_css'],
       label: '会社の見た目を扱う',
       instruction: [

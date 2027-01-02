@@ -300,7 +300,7 @@ export const ORDER_INTAKE_AGENT: AgentDefinition = {
   tools: ['sales.import_order', 'sales.record_order', 'sales.orders', 'sales.update_order', 'sales.remember_party'],
   steps: [
     {
-      id: 'act', type: 'agent', tools: ['sales.import_order', 'sales.record_order', 'sales.orders', 'sales.update_order', 'sales.remember_party'], label: '受注を整理する', onError: 'stop',
+      id: 'act', type: 'agent', answer: 'final', tools: ['sales.import_order', 'sales.record_order', 'sales.orders', 'sales.update_order', 'sales.remember_party'], label: '受注を整理する', onError: 'stop',
       instruction: [
         '依頼（request）に合わせてツールを呼ぶ。',
         '注文書のファイル（fileId）があれば sales.import_order に fileId を渡す。「見積 Q-… で注文をもらった」なら quoteNumber を渡す。「〇〇から、この前の見積でお願いしますと電話」のように見積の番号が分からなければ quoteParty に取引先の名前を渡す。',

@@ -190,7 +190,7 @@ test('会議の準備: 関係するメールと資料のリンクは、道具が
       asked.push(all);
       const mark = (url: string) => /link:[0-9a-f]{8}/.exec(shortenLinks([url], new Set([url]))[0]!)![0];
       const text = [
-        call('calendar.list'), '看板の打ち合わせを準備します。', call('gmail.search', 'drive.search'), 'メール 1 件と資料 1 件を集めました。',
+        '看板の打ち合わせを準備します。', call('gmail.search', 'drive.search'),
         `## 関係するメールの要点\n- 12/18 山本様: [看板の 2 案目](${mark(MAIL)})。返事は席でよい\n- 12/17 山本様: [別の件](https://mail.google.com/mail/u/0/#all/made-up)\n## 関係する資料\n- [平面図](${mark(FILE)})`,
       ][asked.length - 1] ?? '';
       return { text, tokensUsed: 1 };
@@ -199,6 +199,7 @@ test('会議の準備: 関係するメールと資料のリンクは、道具が
   const engine = new RunEngine({ repo: repo as unknown as Repository, llm, registry, connector: new MockWorkspaceConnector(), files: new MemoryFileStore(), resolveDefinition: () => def });
   assert.equal((await engine.advance(run)).outcome, 'completed');
   assert.ok(asked.at(-1)!.includes('link:') && asked.every((a) => !a.includes('18c2f0a1b2c3d4e5')), '長い行き先は印で渡す');
+  assert.equal(asked.length, 3, '予定はプログラムが読み、集めた段がそのまま書く');
   const text = (steps.at(-1)!['output'] as { text: string }).text;
   assert.ok(text.includes(`[看板の 2 案目](${MAIL})`) && text.includes(`[平面図](${FILE})`), text);
   assert.ok(text.includes('山本様: 別の件') && !text.includes('made-up'), '道具が返していない行き先は外す');

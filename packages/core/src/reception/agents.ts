@@ -40,6 +40,7 @@ export const RECEPTION_DESK: AgentDefinition = {
     {
       id: 'act',
       type: 'agent',
+      answer: 'final',
       tools: DESK_TOOLS,
       label: '受付の予定を扱う',
       instruction: [

@@ -3,6 +3,7 @@
  *
  * 推論を呼ぶ回数が減ること、項目が抜けないこと、本人が外した項目は呼ばないこと、読むだけの道具に限ること、
  * 1 つが失敗してもほかが残ること、前の形の業務がそのまま動くことを確かめる。
+ * 答えまで続けて書く段（第9.2.10節）が、同じ文を 2 度書かせず、書けなかったときは次の段が書くことも確かめる。
  */
 
 import { test } from 'node:test';
@@ -14,7 +15,9 @@ import {
   AG05_WEEKLY_BRIEF, BUILTIN_TOOLS, MORNING_BRIEF, MemoryFileStore, MockWorkspaceConnector, RunEngine, ToolRegistry, validateDefinition,
   type LlmProvider, type Repository, type Tool,
 } from '../src/index.js';
-import { conditionMet, runCalls } from '../src/engine/step-calls.js';
+import * as core from '../src/index.js';
+import { MEETING_PREP } from '../src/agents/basic.js';
+import { conditionMet, runCalls, withInput, writtenAnswer } from '../src/engine/step-calls.js';
 import { briefQueries, researchBrief } from '../src/brief/research.js';
 import type { ResearchProvider } from '../src/research/provider.js';
 
@@ -22,7 +25,7 @@ type Answers = Record<string, unknown | ((args: Record<string, unknown>) => unkn
 type Step = { stepId: string; status: string; output: { text?: string; tools?: { name: string; result?: unknown; error?: string }[]; record?: { name: string; ok: boolean }[] } };
 
 /** 道具の答えと推論の返事を渡して、業務を最後まで動かす。 */
-async function play(def: AgentDefinition, answers: Answers, replies: ((prompt: string, tools: string[]) => { text?: string; call?: { name: string; args: Record<string, unknown> } })[], brief: Partial<BriefSettings> = {}) {
+async function play(def: AgentDefinition, answers: Answers, replies: ((prompt: string, tools: string[]) => { text?: string; call?: { name: string; args: Record<string, unknown> } })[], brief: Partial<BriefSettings> = {}, input: Record<string, unknown> = {}) {
   const now = new Date().toISOString();
   const called: { name: string; args: Record<string, unknown> }[] = [];
   const registry = new ToolRegistry();
@@ -51,7 +54,7 @@ async function play(def: AgentDefinition, answers: Answers, replies: ((prompt: s
   } as unknown as LlmProvider;
   const prefs = structuredClone(DEFAULT_USER_SETTINGS);
   Object.assign(prefs.brief, brief);
-  const job: Job = { id: 'j', tenantId: 't', agentId: def.id, agentVersion: 1, requestedBy: 'u', origin: 'schedule', input: {}, createdAt: now };
+  const job: Job = { id: 'j', tenantId: 't', agentId: def.id, agentVersion: 1, requestedBy: 'u', origin: 'schedule', input, createdAt: now };
   let run: Run = { id: 'r', jobId: 'j', tenantId: 't', status: 'running', cursor: 0, startedAt: now, endedAt: null, tokensUsed: 0, costJpy: 0, savedMinutes: 0, failureReason: null };
   const steps: (Step & { id: string })[] = [];
   const audits: string[] = [];
@@ -193,6 +196,101 @@ test('条件: いちばん後の答えで決め、呼んでいない道具と失
   const out = await runCalls(calls, [], async (x) => { now += 1; most = Math.max(most, now); await new Promise((r) => setTimeout(r, 2)); now -= 1; return { name: x.tool, result: {} }; });
   assert.deepEqual(out.map((o) => o.call.tool), calls.map((x) => x.tool));
   assert.equal(most, 6);
+});
+
+const HITS = { query: '交通費', found: 1, hits: [{ title: '旅費規程', text: '片道 100 km を超える出張は特急を使える' }] };
+
+/** 質問の言葉で先に探し、そのまま答えまで書く見本の業務。 */
+const SEARCH_THEN_ANSWER: AgentDefinition = {
+  schemaVersion: 1, id: 'x', version: 1, name: '見本', category: 'general', description: '見本', locale: 'ja-JP', compartment: null,
+  inputs: { type: 'object', properties: { question: { type: 'string' } } }, tools: ['knowledge.search'],
+  steps: [
+    { id: 'search', type: 'agent', instruction: '足りなければ探し直す。', answer: 'final', calls: [{ tool: 'knowledge.search', fromInput: { query: 'question' } }] },
+    { id: 'answer', type: 'agent', instruction: '規程の名前を添えて答える。', tools: [] },
+  ], constraints: [], limits: { maxSteps: 3, maxTokens: 100_000, timeoutSec: 60 },
+};
+
+test('答えまで続けて書く段: 入力の言葉でプログラムが先に探し、推論は 1 回で答えまで書く', async () => {
+  const r = await play(SEARCH_THEN_ANSWER, { 'knowledge.search': HITS }, [() => ({ text: '片道 100 km を超えれば特急を使えます（旅費規程）。' })], {}, { question: '出張で特急は使える？' });
+  assert.equal(r.run.status, 'completed', r.run.failureReason ?? '');
+  assert.deepEqual(r.called, [{ name: 'knowledge.search', args: { query: '出張で特急は使える？' } }]);
+  assert.equal(r.asked.length, 1);
+  const last = SEARCH_THEN_ANSWER.steps.at(-1) as AgentStep;
+  assert.ok(r.asked[0]!.prompt.includes('片道 100 km') && r.asked[0]!.prompt.includes('## 答えの書き方') && r.asked[0]!.prompt.includes(last.instruction), '答える段の決まりも、先に渡す');
+  // 段の数・名前と、道具の結果の置き場は変えない
+  assert.deepEqual(r.steps.map((s) => [s.stepId, s.status, s.output.tools!.length]), [['search', 'succeeded', 1], ['answer', 'succeeded', 0]]);
+  assert.equal(r.steps[1]!.output.text, r.steps[0]!.output.text);
+});
+
+test('答えが書けなかったときと、前の段が失敗したときは、次の段が書く', async () => {
+  const empty = await play(SEARCH_THEN_ANSWER, { 'knowledge.search': HITS }, [() => ({ call: { name: 'knowledge.search', args: { query: '特急' } } }), () => ({ text: '' }), () => ({ text: '特急を使えます。' })], {}, { question: '特急は使える？' });
+  assert.equal(empty.asked.length, 3);
+  assert.deepEqual(empty.asked[2]!.tools, []);
+  assert.ok(!empty.asked[2]!.prompt.includes('## 答えの書き方'));
+  assert.match(empty.steps.at(-1)!.output.text!, /特急を使えます/);
+
+  const broken = await play(MEETING_PREP, { 'calendar.list': EVENTS }, [() => ({ text: '博多へ出張' }), () => { throw new Error('混み合っています'); }, () => ({ text: '## 会議' })]);
+  assert.deepEqual(broken.steps.map((s) => s.status), ['succeeded', 'failed', 'succeeded']);
+  assert.match(broken.steps[2]!.output.text!, /## 会議/);
+
+  const before = { type: 'agent', id: 'act', instruction: '', answer: 'final' } as AgentStep;
+  const row = (output: unknown, status = 'succeeded') => [{ stepId: 'act', status, output }] as unknown as Parameters<typeof writtenAnswer>[0];
+  assert.equal(writtenAnswer(row({ text: '答え', final: true }), before), '答え');
+  assert.equal(writtenAnswer(row({ text: '確認を待っています' }), before), null, '本人の確認を待った段の文は、答えとみなさない');
+  assert.equal(writtenAnswer(row({ text: '答え', final: true }, 'failed'), before), null);
+  assert.equal(writtenAnswer(row({ text: '答え', final: true }), { ...before, answer: 'text' }), null);
+});
+
+test('会議の準備: 予定はプログラムが読み、推論は会議選び・集める・書くの 3 回', async () => {
+  const r = await play(MEETING_PREP, { 'calendar.list': EVENTS, 'gmail.search': { items: [] } }, [
+    () => ({ text: '博多へ出張' }), () => ({ call: { name: 'gmail.search', args: { query: 'from:a@b.example' } } }), () => ({ text: '## 会議\n\n博多へ出張' }),
+  ]);
+  assert.equal(r.asked.length, 3);
+  assert.deepEqual(r.names, ['calendar.list', 'gmail.search']);
+  assert.match(r.steps.at(-1)!.output.text!, /^## 会議/);
+});
+
+test('入力から渡す引数: 欄が空なら渡さず、要る引数が欠けるときは呼ばない', () => {
+  const call = { tool: 'x', args: { limit: 5 }, fromInput: { query: 'question' } };
+  assert.deepEqual(withInput(call, { question: '特急' }, ['query'])!.args, { limit: 5, query: '特急' });
+  assert.deepEqual(withInput(call, { question: ' ' })!.args, { limit: 5 });
+  assert.equal(withInput(call, {}, ['query']), null);
+});
+
+test('定義の検証: 答えまで続けて書けるのは、次が道具を使わない最後の段のときだけ。承認の直後と点検する段では使えない', () => {
+  const registry = new ToolRegistry();
+  for (const t of BUILTIN_TOOLS) registry.register(t);
+  const def = (steps: AgentDefinition['steps'], inputs = {}): AgentDefinition => ({ ...base({}, ['tasks.list', 'knowledge.search']), inputs, steps });
+  const act: AgentStep = { id: 'act', type: 'agent', instruction: '調べる', answer: 'final' };
+  const answer: AgentStep = { id: 'answer', type: 'agent', instruction: '答える', tools: [] };
+  const gate = { id: 'gate', type: 'approval', approverRole: ['admin'], present: '中身', onReject: 'stop' } as AgentDefinition['steps'][number];
+  const bad = (d: AgentDefinition, why: RegExp) => assert.throws(() => validateDefinition(d, registry), why);
+  assert.doesNotThrow(() => validateDefinition(def([act, answer]), registry));
+  bad(def([act]), /最後の段でなければ/);
+  bad(def([act, { ...answer, tools: ['tasks.list'] }]), /最後の段でなければ/);
+  bad(def([act, answer, { ...answer, id: 'more' }]), /最後の段でなければ/);
+  bad(def([gate, act, answer]), /承認の直後/);
+  bad(def([{ ...act, review: '確かめる' } as AgentStep, answer]), /点検する段/);
+  const search: AgentStep = { ...act, calls: [{ tool: 'knowledge.search', fromInput: { query: 'question' } }] };
+  bad(def([search, answer]), /入力の欄「question」を渡せません/);
+  assert.doesNotThrow(() => validateDefinition(def([search, answer], { type: 'object', properties: { question: { type: 'string' } } }), registry));
+});
+
+test('内蔵の業務で、調べる段と答える段に分かれたものは、答えを 1 度だけ書く', () => {
+  const apart: string[] = [];
+  const seen = new Set<string>();
+  const look = (v: unknown): void => {
+    const d = v as AgentDefinition;
+    if (!d || typeof d !== 'object' || typeof d.id !== 'string' || !Array.isArray(d.steps) || seen.has(d.id)) return;
+    seen.add(d.id);
+    const [before, last] = d.steps.slice(-2);
+    if (before?.type === 'agent' && last?.type === 'agent' && (last.tools?.length === 0 || last.id === 'answer') && before.answer !== 'final') apart.push(d.id);
+  };
+  for (const v of Object.values(core)) { look(v); if (Array.isArray(v)) v.forEach(look); }
+  assert.ok(seen.size > 60);
+  // ブリーフは、長い道具の結果を天気の段に読ませないため分けている。「データの書き出し」と「拡張機能づくり」は、承認した操作の結果を書く。
+  // 秘書の調べものと社内ナレッジ Q&A は、本物の推論での比べが合格の線に届かず、分けたままにしている（仕様書 第20.2.8.8節）
+  assert.deepEqual(apart.sort(), ['extension-builder', 'knowledge-qa', 'morning-brief', 'report-export', 'secretary-lookup', 'weekly-brief']);
 });
 
 const TOPICS = [{ label: '経済・金融', query: '日経平均 為替' }, { label: '生成 AI', query: '生成 AI 新製品' }];

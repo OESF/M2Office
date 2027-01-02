@@ -40,6 +40,7 @@ export const COMPETITOR_FIND: AgentDefinition = {
     {
       id: 'act',
       type: 'agent',
+      answer: 'final',
       tools: ['competitors.discover', 'competitors.add', 'competitors.remove', 'competitors.list'],
       label: '競合を探す・入れる・外す',
       instruction: [
@@ -103,6 +104,7 @@ export const COMPETITOR_ANALYZE: AgentDefinition = {
     {
       id: 'lookup',
       type: 'agent',
+      answer: 'final',
       tools: ['competitors.report', 'competitors.facts', 'competitors.list', 'competitors.check'],
       label: '競合を調べる',
       instruction: [

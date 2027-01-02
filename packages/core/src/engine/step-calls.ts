@@ -4,13 +4,50 @@
  * 呼ぶこと自体は実行エンジンが、推論が呼ぶときと同じ口で行う（権限・会社の境界・監査の記録を 1 か所に保つため）。
  */
 
-import type { AgentStep, StepCall, StepCondition } from '@m2office/shared';
+import type { AgentStep, RunStep, Step, StepCall, StepCondition } from '@m2office/shared';
 
 /** 同時に呼ぶ道具の数。データベースの接続と Google への頼みを、1 つの業務が使い切らないため。 */
 const CALLS_AT_ONCE = 6;
 
 /** エンジンが包んだ道具の結果。 */
 type Recorded = { name?: string; error?: unknown; result?: unknown } | null;
+
+/**
+ * 入力の欄の値を引数に入れる（第9.2.9節）。欄が空なら、その引数を渡さない。
+ *
+ * @param required その道具に要る引数
+ * @returns 要る引数が欠けるときは `null`（呼ばずに、推論に任せる）
+ */
+export function withInput(call: StepCall, input: Record<string, unknown>, required: readonly string[] = []): StepCall | null {
+  if (!call.fromInput) return call;
+  const args: Record<string, unknown> = { ...call.args };
+  for (const [arg, field] of Object.entries(call.fromInput)) {
+    const v = input[field];
+    if (typeof v === 'string' && v.trim()) args[arg] = v;
+  }
+  return required.every((k) => args[k] !== undefined) ? { ...call, args } : null;
+}
+
+/**
+ * 前の段が、業務の答えまで書いていれば、その文（第9.2.10節）。
+ *
+ * @param previous これまでの段の記録
+ * @param before 1 つ前の段の定義
+ */
+export function writtenAnswer(previous: readonly Pick<RunStep, 'stepId' | 'status' | 'output'>[], before: Step | undefined): string | null {
+  if (before?.type !== 'agent' || before.answer !== 'final') return null;
+  const last = previous.findLast((s) => s.stepId === before.id);
+  const out = last?.status === 'succeeded' ? last.output as { text?: unknown; final?: unknown } | null : null;
+  return out?.final === true && typeof out.text === 'string' && out.text.trim() ? out.text : null;
+}
+
+/** 答えまで続けて書く段の指示（第9.2.10節）。道具の使い方のあとに、答えの書き方を添える。 */
+export const withAnswerRules = (instruction: string, answering: string): string => [
+  instruction, '',
+  '## 答えの書き方',
+  '要る道具を呼び終えたら、続けて利用者への答えを書く。**道具が要らなくなったときに書く文が、そのまま利用者に届く。** 途中の報告は書かない。次の決まりに従う。',
+  answering,
+].join('\n');
 
 /** 道具が答えたか（失敗や、引数の誤りで呼ばなかったものは答えていない。「使っていない」は答え）。 */
 const answered = (r: Recorded, tool: string): boolean => r?.name === tool && r.error === undefined && r.result !== undefined;

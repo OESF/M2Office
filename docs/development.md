@@ -139,6 +139,7 @@ npm run eval:accounting-budget   # 予算と部門の頼み 37 問（本物の�
 npm run eval:accounting-cash     # お金の予定の「もしも」の読み取り 25 問（本物の推論。--yes --tenant <会社> で回す。仕様書 第58.31.12節）
 npm run eval:accounting-parties  # 相手ごとの会計の頼みと、入金をたずねるメール 21 問（本物の推論。--yes --tenant <会社> で回す。--stub なら仕組みだけ。仕様書 第58.31.16節）
 npm run eval:effort              # 高性能のモデルに考えさせる量を、仕事ごとに下げてよいかの比べ（本物の推論。--yes --tenant <会社> で回す。--only card,record で一部だけ。--images で画像を 2 枚だけ描く。仕様書 第20.2.8.3節）
+npm run eval:one-answer          # 調べてから答えるまでを 1 度で書く形を、前の形と比べる 10 問（本物の推論。--yes --tenant <会社> で回す。--only crm,mail で一部だけ。仕様書 第20.2.8.8節）
 npm run eval:tax-questions       # 税の質問の 44 問と、聞くべき 6 問と、断る 12 問（本物の推論。--yes --tenant <会社> で回す。--only S-01,H-04 で一部だけ。--sources は正解のもとのページを読めるかだけを見る。仕様書 第58.22.8節）
 npm run eval:law-triage          # 制度の見張りの仕分けの 32 件（法令の改正 25・公式のページ 7。本物の推論。--yes --tenant <会社> で回す。--only R-01,N-04 で一部だけ。--sources は、e-Gov から変わった条を取り出せるかだけを見る。仕様書 第59.12.10節・第59.12.13節）
 npm run eval:owner-taxes       # 個人事業の税の質問 43 問と、国民健康保険の通知書の読み取り 4 件（本物の推論。通知書は 2 回ずつ。--yes --tenant <会社> で回す。--only Q-01,N-02 で一部だけ。--stub で仕組みだけを確かめる。仕様書 第61.22.7節）

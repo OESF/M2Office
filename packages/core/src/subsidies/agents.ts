@@ -36,6 +36,7 @@ export const SUBSIDY_GUIDE: AgentDefinition = {
     {
       id: 'act',
       type: 'agent',
+      answer: 'final',
       tools: ['subsidies.find', 'subsidies.search', 'subsidies.mark'],
       label: '候補を引く',
       instruction: [

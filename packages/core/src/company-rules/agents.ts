@@ -35,7 +35,7 @@ export const COMPANY_RULES_AGENT: AgentDefinition = {
   tools: ['rules.status', 'rules.make', 'rules.revise'],
   steps: [
     {
-      id: 'make', type: 'agent', label: '決まりの下書きを進める', tools: ['rules.status', 'rules.make', 'rules.revise'],
+      id: 'make', type: 'agent', answer: 'final', label: '決まりの下書きを進める', tools: ['rules.status', 'rules.make', 'rules.revise'],
       instruction: [
         '頼み（request）と会話（context）から、どの決まりのことかを決める。分からなければ rules.status を見て、作れる 5 つのどれかを短く聞き返す。',
         '直すところや見直すことがあるかを聞かれたら、rules.status だけを 1 回呼ぶ。',

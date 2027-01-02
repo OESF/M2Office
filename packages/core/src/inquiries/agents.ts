@@ -44,6 +44,7 @@ export const INQUIRY_RECORD: AgentDefinition = {
     {
       id: 'record',
       type: 'agent',
+      answer: 'final',
       tools: ['inquiries.record'],
       required: ['inquiries.record'],
       label: '問い合わせを残す',
@@ -113,6 +114,7 @@ export const INQUIRY_LOOKUP: AgentDefinition = {
     {
       id: 'lookup',
       type: 'agent',
+      answer: 'final',
       tools: ['inquiries.list', 'inquiries.review', 'inquiries.faq', 'counterparts.list', 'counterparts.correct'],
       label: '問い合わせを調べる',
       instruction: [
@@ -179,6 +181,7 @@ export const INQUIRY_REPLY_DRAFT: AgentDefinition = {
     {
       id: 'draft',
       type: 'agent',
+      answer: 'final',
       tools: ['inquiries.reply_draft'],
       required: ['inquiries.reply_draft'],
       label: '下書きを書く',
@@ -295,6 +298,7 @@ export const INQUIRY_SITE_CHAT: AgentDefinition = {
     {
       id: 'act',
       type: 'agent',
+      answer: 'final',
       tools: SITE_CHAT_AGENT_TOOLS,
       label: 'サイトのチャットを調べる・直す',
       instruction: [

@@ -39,6 +39,7 @@ export const MEDIA_DESK: AgentDefinition = {
     {
       id: 'act',
       type: 'agent',
+      answer: 'final',
       tools: TOOLS,
       label: '画像と動画を扱う',
       instruction: [

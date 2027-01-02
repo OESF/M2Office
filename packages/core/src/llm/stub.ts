@@ -103,7 +103,9 @@ export class StubLlmProvider implements LlmProvider {
     // ツールを呼ばない段（まとめの段など）では、読み取った中身をそのまま添える。
     // 鍵が無い環境でも「読んだものが答えまで届く」ことを通しで確かめられるようにする
     if (calls.length === 0) {
-      const read = readText(section(user, 'これまでの結果'));
+      // 答えまで続けて書く段（第9.2.10節）では、この段で読んだものを、そのまま答えにする
+      const writes = req.messages.some((m) => m.content.includes('## 答えの書き方'));
+      const read = readText(section(user, 'これまでの結果')) || (writes ? readText(section(user, 'ツールの結果')) : '');
       if (read) lines.push('', '［スタブ］読み取った内容をそのまま示します。', '', read);
       // 週次ブリーフのまとめの段は、集めた件数だけを本文にする（仕様書 第9.5.5節。届けるのは実行エンジン）
       if (/今週のブリーフを書く/.test(section(user, '指示'))) lines.push('', summarizeForBrief(section(user, 'これまでの結果')));

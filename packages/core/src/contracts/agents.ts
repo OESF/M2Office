@@ -38,6 +38,7 @@ export const CONTRACT_LEDGER: AgentDefinition = {
     {
       id: 'act',
       type: 'agent',
+      answer: 'final',
       tools: ['contracts.find', 'contracts.register', 'contracts.update'],
       label: '台帳を操作する',
       instruction: [

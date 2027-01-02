@@ -48,6 +48,7 @@ export const CRM_ASSIST: AgentDefinition = {
     {
       id: 'act',
       type: 'agent',
+      answer: 'final',
       tools: ASSIST_TOOLS,
       label: 'お客様の記録を扱う',
       instruction: [

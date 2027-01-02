@@ -41,6 +41,7 @@ export const CARD_IMPORT: AgentDefinition = {
     {
       id: 'register',
       type: 'agent',
+      answer: 'final',
       label: '名刺を読み取って登録する',
       instruction: [
         'card.read で名刺の画像（fileId）を読み取る。',
@@ -53,6 +54,7 @@ export const CARD_IMPORT: AgentDefinition = {
     {
       id: 'answer',
       type: 'agent',
+      tools: [],
       label: '結果を伝える',
       instruction: [
         '登録した人の氏名と会社名を一文で伝える（「〇〇株式会社の〇〇さんの名刺を登録しました」）。',
@@ -100,6 +102,7 @@ export const CARD_UPDATE: AgentDefinition = {
     {
       id: 'update',
       type: 'agent',
+      answer: 'final',
       label: '名刺を直す',
       instruction: [
         'contacts.search で、依頼に出てくる人を探す（氏名・会社名など）。これまでの会話（context）に名前があれば、そこから誰かを読む。',
@@ -118,6 +121,7 @@ export const CARD_UPDATE: AgentDefinition = {
     {
       id: 'answer',
       type: 'agent',
+      tools: [],
       label: '結果を伝える',
       instruction: [
         '何を直したかを一文で伝える（「〇〇さんの携帯の番号を 090-… に直しました」「〇〇さんを Google の連絡先に入れました」）。',

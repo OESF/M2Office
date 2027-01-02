@@ -41,6 +41,7 @@ export const WEB_COLUMN_DRAFT: AgentDefinition = {
     {
       id: 'draft',
       type: 'agent',
+      answer: 'final',
       tools: ['columns.draft', 'columns.themes', 'columns.prepare'],
       label: '下書きを書く',
       instruction: [
@@ -178,6 +179,7 @@ export const WEB_COLUMN_COVER: AgentDefinition = {
     {
       id: 'cover',
       type: 'agent',
+      answer: 'final',
       tools: ['columns.cover'],
       required: ['columns.cover'],
       label: 'カバーを作り直す',
@@ -243,6 +245,7 @@ export const WEB_COLUMN_RULES: AgentDefinition = {
     {
       id: 'rules',
       type: 'agent',
+      answer: 'final',
       tools: ['columns.rules'],
       required: ['columns.rules'],
       label: '表現の決まりを直す',
@@ -300,6 +303,7 @@ export const WEB_COLUMN_SIGNAGE: AgentDefinition = {
     {
       id: 'make',
       type: 'agent',
+      answer: 'final',
       tools: ['columns.signage_make'],
       required: ['columns.signage_make'],
       label: 'サイネージ用を作り始める',
