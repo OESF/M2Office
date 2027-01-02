@@ -34,7 +34,7 @@ import type { RuntimeEnvironment, RuntimeNetTotal, RuntimeSampleDays, RuntimeSam
   Inquiry, InquiryDetail, InquiryParty, InquiryTask, InquiryReply, InquiryMailSkipped, InquiryMonthStats, InquirySettings, InquiryFaqTopic,
   CompetitorOverview, CompetitorFact, CompetitorReport, CompetitorSettings,
   Announcement, AnnouncementDetail, AnnouncementPreview, AnnouncementRecipient, AnnouncementRecipientsRefined, AnnouncementSettings, AnnouncementTexts,
-  Contract, ContractSettings, SalesDocsSettings, SalesDocument, SalesOrder, SalesSuggestions, TaxRateEntry, ReservableItem, ReservableKind, Reservation, ReservationRule, ReservationSeries, ReservationSeriesChange, ReservationSeriesChanged, Subsidy, SubsidyContact, SubsidyProfile, SubsidyStatus, Member, MemberPoint, MemberRank, MemberReward, MemberSettings, MemberAudience, MemberMessage,
+  Contract, ContractSettings, SalesDocsSettings, SalesDocument, SalesOrder, SalesSuggestions, TaxRateEntry, ReservableItem, ReservableKind, Reservation, ReservationRule, ReservationSeries, ReservationSeriesChange, ReservationSeriesChanged, GoogleRoomState, RoomUse, FoundRoom, Subsidy, SubsidyContact, SubsidyProfile, SubsidyStatus, Member, MemberPoint, MemberRank, MemberReward, MemberSettings, MemberAudience, MemberMessage,
   WebReviewApis, WebReviewCandidates, WebReviewEvent, WebReviewReport, WebReviewReportBrief, WebReviewSettings, WebReviewStatus, WebReviewFinding, WebReviewFindingStatus, WebPageMetrics,
   EffectFigures, EffectPeriod, EffectReport, EffectReportBrief, SlideDeckFormat, SlideDeckKind, SlideDeckSharing, SlideDeckSummary, SlideThemeSummary,
   DecisionChoice, DecisionDetail, DecisionMaterial, DecisionPerson, DecisionStreamEvent, DecisionSummary, TextSize,
@@ -3396,6 +3396,11 @@ export const api = {
     list: (from: string, to: string) =>
       call<{ items: ReservableItem[]; reservations: Reservation[]; me: string; admin: boolean }>(`/reservations?${new URLSearchParams({ from, to })}`),
     mine: () => call<{ reservations: Reservation[] }>('/reservations/mine'),
+    /** つないだ Google の会議室で、直接取ってある時間。`changed` なら本人の予約が変わったので読み直す（第37.19.3節）。 */
+    googleUses: (from: string, to: string) =>
+      call<{ state: GoogleRoomState; uses: RoomUse[]; unseen: string[]; changed: boolean }>(`/reservations/google-uses?${new URLSearchParams({ from, to })}`),
+    /** つなぐ候補の会議室（管理者だけ）。 */
+    googleRooms: () => call<{ state: GoogleRoomState; rooms: FoundRoom[] }>('/reservations/google-rooms'),
     /** 予約する。重なれば 409（`ApiError.body.conflict` に空いている時間とほかのもの）。 */
     book: (input: { itemId: string; startAt: string; endAt: string; purpose: string }) =>
       call<{ reservation: Reservation; calendar: 'added' | 'not-connected' | 'failed' }>('/reservations', { method: 'POST', body: JSON.stringify(input) }),
@@ -3404,7 +3409,7 @@ export const api = {
     cancel: (id: string) => call<{ ok: true }>(`/reservations/${encodeURIComponent(id)}`, { method: 'DELETE' }),
     /** 繰り返しの予約を作る（90 日先までの回。重なった日は飛ばす。第37.18節）。 */
     createSeries: (input: { itemId: string; rule: ReservationRule; startsOn: string; startTime: string; endTime: string; endsOn: string | null; purpose: string }) =>
-      call<{ series: ReservationSeries; item: ReservableItem; booked: number; skipped: string[] }>('/reservations/series', { method: 'POST', body: JSON.stringify(input) }),
+      call<{ series: ReservationSeries; item: ReservableItem; booked: number; skipped: string[]; waiting: number }>('/reservations/series', { method: 'POST', body: JSON.stringify(input) }),
     series: (id: string) => call<{ series: ReservationSeries & { ruleText: string; itemName: string; userName: string } }>(`/reservations/series/${encodeURIComponent(id)}`),
     /** 繰り返しの、これからの回をまとめて変える（`from` の回から後。第37.19.2節）。 */
     changeSeries: (id: string, input: ReservationSeriesChange) =>
@@ -3414,7 +3419,7 @@ export const api = {
     finish: (id: string) => call<{ ok: true }>(`/reservations/${encodeURIComponent(id)}/finish`, { method: 'POST', body: '{}' }),
     items: () => call<{ items: ReservableItem[]; admin: boolean }>('/reservations/items'),
     /** 予約できるものを足す（管理者だけ。種類を言わなければ名前から決める）。 */
-    addItem: (input: { name: string; kind?: ReservableKind; capacity?: number | null; location?: string }) =>
+    addItem: (input: { name: string; kind?: ReservableKind; capacity?: number | null; location?: string; googleRoom?: string }) =>
       call<{ item: ReservableItem }>('/reservations/items', { method: 'POST', body: JSON.stringify(input) }),
     updateItem: (id: string, patch: Record<string, unknown>) =>
       call<{ ok: true }>(`/reservations/items/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) }),

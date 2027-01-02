@@ -4,23 +4,28 @@
  * 繰り返しを作る・これからの回だけまとめて変える・止める、予約した人の Google カレンダーに予定を入れる・直す・消す、終わった予約を 1 年で消す（ワーカーの {@link ReservationService.tick}）。
  *
  * 承認は挟まない（社内の共有のものの取り合いで、社外に出るものでもお金の確定でもない。Q-181、ADR-0028）。
- * 予約の正は M2Office で、カレンダーの予定を直しても予約は変わらない（第37.6節）。空きの計算はプログラムが行い、予約の一覧を推論に渡さない。
+ * 予約の正は M2Office で、カレンダーの予定を直しても予約は変わらない（第37.6節）。ただし、Google の会議室につないだものは Google を正とし、
+ * 会議室が受けたら取れたことにし、Google の側で動かした・消した予定に予約を合わせる（第37.19.3節）。
+ * 空きの計算はプログラムが行い、予約の一覧を推論に渡さない。
  */
 
 import { randomUUID } from 'node:crypto';
 import {
   RESERVABLE_KIND_LABELS, RESERVATIONS_EXTENSION_ID, RESERVATION_LIMITS, canUseAgent, reservationRuleText, reservationSeriesChangedText,
   type ReservableItem, type ReservableKind, type Reservation, type ReservationConflict, type KeptOccurrence, type ReservationRule, type ReservationSeries,
-  type ReservationSeriesChange, type ReservationSeriesChanged, type ReservationSettings,
+  type FoundRoom, type GoogleRoomState, type ReservationSeriesChange, type ReservationSeriesChanged, type ReservationSettings, type RoomUse,
 } from '@m2office/shared';
 import type { Repository } from '../repository/types.js';
 import type { LlmProvider } from '../llm/provider.js';
 import { aiAvailable } from '../llm/unconfigured.js';
-import { ConnectorUnavailableError, type CalendarConnector, type ConnectorPrincipal } from '../connectors/types.js';
+import { isRoomAddress } from '../connectors/google/rooms.js';
+import { ConnectorUnavailableError, type CalendarConnector, type CalendarEvent, type ConnectorPrincipal } from '../connectors/types.js';
+import type { GooglePatrol } from '../google/agent/patrol.js';
 import { silentLogger, type Logger } from '../log/logger.js';
 import { noticeList } from '../notify/list.js';
 import { addDaysTo, nthOf, planSeriesChange, seriesDates, weekdayOf } from './series.js';
-import { ItemNameTakenError, ReservationOverlapError, type ItemPatch, type ReservationStore, type StoredReservation } from './store.js';
+import { GoogleRooms, notConnected, type Span } from './google-rooms.js';
+import { GoogleRoomTakenError, ItemNameTakenError, ReservationOverlapError, type ItemPatch, type ReservationStore, type StoredReservation } from './store.js';
 
 /** 操作する人。 */
 export interface ReservationViewer {
@@ -44,8 +49,12 @@ export interface ReservationServiceDeps {
   /** 予約できるものの種類を名前から決める推論（無ければ決まった言葉で決める） */
   llmFor?(tenantId: string): Promise<LlmProvider | null>;
   logger?: Logger;
+  /** AI の見回りの回数の加減（ワーカーだけが渡す。会議室の見直しで使う） */
+  patrol?: Pick<GooglePatrol, 'turn'>;
   /** いまの時刻（テスト用） */
   now?(): Date;
+  /** 会議室の返事を待つ間の空け方（テスト用） */
+  wait?(ms: number): Promise<void>;
 }
 
 /** カレンダーに予定を入れた結果（`none` は入れなかった。会議の予定と一緒に会議室を取ったときなど）。 */
@@ -54,7 +63,8 @@ export type CalendarResult = 'added' | 'not-connected' | 'failed' | 'none';
 /** 予約した結果。 */
 export type BookResult =
   | { reservation: Reservation; item: ReservableItem; calendar: CalendarResult }
-  | { error: string }
+  /** `retry` は、いま Google を確かめられないだけで、後でやり直せば取れるかもしれないもの */
+  | { error: string; retry?: boolean }
   | { conflict: ReservationConflict; item: ReservableItem };
 
 /** 選んで予約しようとして、その種類に空きが無かった。 */
@@ -84,6 +94,13 @@ const MINUTE = 60_000;
 /** 日本時間の日付（YYYY-MM-DD）。 */
 const jstDayOf = (d: Date) => new Date(d.getTime() + 9 * 3_600_000).toISOString().slice(0, 10);
 const DAY = 86_400_000;
+/** 次に空く時間を探すとき、1 度に読む長さ。 */
+const FREE_STEP = 14 * DAY;
+/** 取っている途中の予約に、見回りが手を出さないための間。 */
+const SETTLING_MS = 10 * MINUTE;
+/** 時間かものを変えた予約は、会議室に頼み直す（前の時間への返事を、新しい時間の返事と取り違えない。頼み終えるまで、Google に合わせて元へ戻さない）。 */
+const ASK_AGAIN = { roomAnswer: null };
+const overlap = (a: Span, b: Span) => Date.parse(a.startAt) < Date.parse(b.endAt) && Date.parse(a.endAt) > Date.parse(b.startAt);
 
 /** 日本時間の「10/7 10:00」。 */
 export function jstLabel(iso: string): string {
@@ -115,6 +132,10 @@ export interface BookOptions {
   seriesId?: string;
   /** 繰り返しの決まりの上の日 */
   seriesDay?: string;
+  /** 会議の予定と一緒に取るとき、その予定。つないだ会議室は、この予定に足す */
+  meetingEventId?: string;
+  /** 会議室の返事をその場で待たない（繰り返しをまとめて取るとき） */
+  noWait?: boolean;
 }
 
 /** 繰り返しの予約を作った結果。 */
@@ -125,6 +146,8 @@ export interface SeriesResult {
   booked: number;
   /** 重なって取れなかった日（YYYY-MM-DD） */
   skipped: string[];
+  /** 会議室の返事を待っている回の数（Google の会議室だけ） */
+  waiting: number;
 }
 
 /** 始めと終わりの時刻（HH:MM）が、同じ日の中で正しい順か。 */
@@ -135,6 +158,18 @@ const sameDayTimes = (start: string, end: string) => {
 const isDay = (v: string) => /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v));
 /** 日本時間の日付と時刻（`24:00` は翌日の 0 時）を ISO に。 */
 const isoAt = (day: string, t: string) => new Date(t === '24:00' ? `${addDaysTo(day, 1)}T00:00:00+09:00` : `${day}T${t}:00+09:00`).toISOString();
+
+/** 予定の場所（名前と場所）。 */
+const placeOf = (item: Pick<ReservableItem, 'name' | 'location'>) => (item.location ? `${item.name}（${item.location}）` : item.name);
+
+/** 会議の予定と一緒に取った会議室の、時間は変えられない理由。 */
+const MEETING_ROOM = '会議の予定と一緒に取った会議室です。カレンダーで会議の時間を変えてください（予約も合わせて変わります）';
+
+/** 定員が人数に近い順（定員の無いもの、足りないものは後）。人数が無ければ並びの順。 */
+function byFit(items: readonly ReservableItem[], people: number | null): ReservableItem[] {
+  const rank = (i: ReservableItem) => (!people ? 0 : i.capacity === null ? 1_000 : i.capacity >= people ? i.capacity - people : 10_000 + (people - i.capacity));
+  return [...items].sort((a, b) => rank(a) - rank(b) || a.sortOrder - b.sortOrder);
+}
 
 /** 予定の題（「会議室 A」「社用車 プリウス」と用件）。 */
 export function eventTitle(item: Pick<ReservableItem, 'name' | 'kind'>, purpose: string): string {
@@ -150,9 +185,11 @@ export function eventTitle(item: Pick<ReservableItem, 'name' | 'kind'>, purpose:
  */
 export class ReservationService {
   private readonly log: Logger;
+  private readonly rooms: GoogleRooms;
 
   constructor(readonly deps: ReservationServiceDeps) {
     this.log = deps.logger ?? silentLogger;
+    this.rooms = new GoogleRooms(deps.calendar, deps.wait);
   }
 
   private now(): Date {
@@ -238,6 +275,11 @@ export class ReservationService {
       if (input['status'] !== 'active' && input['status'] !== 'stopped') return { error: '状態が違います' };
       out.status = input['status'];
     }
+    if (input['googleRoom'] !== undefined) {
+      const room = String(input['googleRoom'] ?? '').trim().toLowerCase();
+      if (room && !isRoomAddress(room)) return { error: 'Google の会議室のアドレスを入れてください（…@resource.calendar.google.com）' };
+      out.googleRoom = room || null;
+    }
     return out;
   }
 
@@ -253,18 +295,38 @@ export class ReservationService {
     if (!v.name) return { error: '名前を入れてください' };
     const all = await this.deps.store.listItems(who.tenantId);
     if (all.length >= RESERVATION_LIMITS.itemsMax) return { error: `予約できるものは ${RESERVATION_LIMITS.itemsMax} までです` };
-    const kind = v.kind ?? await this.kindOf(who.tenantId, v.name);
+    const unreadable = v.googleRoom ? await this.linkProblem(who, v.googleRoom) : null;
+    if (unreadable) return { error: unreadable };
+    const kind = v.kind ?? (v.googleRoom ? 'room' : await this.kindOf(who.tenantId, v.name));
     try {
       const id = await this.deps.store.createItem(who.tenantId, {
         name: v.name, kind, capacity: v.capacity ?? null, location: v.location ?? '',
-        sortOrder: Math.max(0, ...all.map((i) => i.sortOrder + 1)), createdBy: who.userId,
+        sortOrder: Math.max(0, ...all.map((i) => i.sortOrder + 1)), googleRoom: v.googleRoom ?? null, createdBy: who.userId,
       });
       await this.audit(who, 'reservation.item.create', id, { kind });
       return { item: (await this.deps.store.getItem(who.tenantId, id))! };
     } catch (err) {
       if (err instanceof ItemNameTakenError) return { error: `「${v.name}」はもうあります` };
+      if (err instanceof GoogleRoomTakenError) return { error: err.message };
       throw err;
     }
+  }
+
+  /** 管理者の Google から見える会議室（つなぐ候補。管理者だけ。第37.19.3節）。 */
+  async findRooms(who: ReservationViewer): Promise<{ state: GoogleRoomState; rooms: FoundRoom[] } | { error: string }> {
+    if (!(await this.isAdmin(who))) return { error: '会議室をつなげるのは管理者だけです' };
+    return this.rooms.find(who, await this.deps.store.listItems(who.tenantId), this.now().getTime());
+  }
+
+  /** その会議室をつなげない理由。候補に出ているか、管理者が空きを読めるものだけをつなぐ（打ち間違いと、ほかの会社の会議室を防ぐ）。 */
+  private async linkProblem(who: ReservationViewer, room: string): Promise<string | null> {
+    const now = this.now().getTime();
+    const found = await this.rooms.find(who, [], now);
+    if (found.state === 'not-connected') return 'Google に接続すると、会議室をつなげます';
+    if (found.state === 'failed') return 'いま Google の会議室を確かめられません。時間をおいてもう 1 度試してください';
+    if (found.rooms.some((r) => r.email === room)) return null;
+    const seen = await this.deps.calendar.freeBusy(who, { emails: [room], from: new Date(now).toISOString(), to: new Date(now + DAY).toISOString() }).catch(() => null);
+    return seen && !seen.unknown.includes(room) ? null : 'この会議室の空きを、あなたの Google から読めません。アドレスと、会議室の共有を確かめてください';
   }
 
   /**
@@ -278,13 +340,25 @@ export class ReservationService {
     if (!cur) return '予約できるものが見つかりません';
     const v = this.itemInput(input);
     if ('error' in v) return v.error;
+    if (v.googleRoom && v.googleRoom !== cur.googleRoom) {
+      if (cur.googleRoom) return 'いまつないでいる会議室を外してから、つないでください';
+      const problem = await this.linkProblem(who, v.googleRoom);
+      if (problem) return problem;
+    }
     try {
       await this.deps.store.updateItem(who.tenantId, id, v);
     } catch (err) {
+      if (err instanceof GoogleRoomTakenError) return err.message;
       if (err instanceof ItemNameTakenError) return `「${v.name}」はもうあります`;
       throw err;
     }
     const stopped = v.status === 'stopped' && cur.status !== 'stopped';
+    if (v.googleRoom === null && cur.googleRoom) {
+      // 外したら、これからの予約を「まだ頼んでいない」に戻す（ほかの会議室につなぎ直したとき、見回りが頼み直す）
+      const from = this.now();
+      const future = await this.deps.store.list(who.tenantId, { from: from.toISOString(), to: new Date(from.getTime() + 400 * DAY).toISOString(), itemId: id });
+      for (const r of future.filter((x) => x.roomAnswer)) await this.deps.store.update(who.tenantId, r.id, { roomAnswer: null }, who.userId);
+    }
     await this.audit(who, stopped ? 'reservation.item.stop' : 'reservation.item.update', id, { fields: Object.keys(v) });
     if (stopped) {
       const now = this.now();
@@ -354,39 +428,245 @@ export class ReservationService {
     return (await this.deps.store.list(tenantId, { from: startAt, to: endAt, itemId })).filter((r) => r.id !== exceptId);
   }
 
-  /** そのものの、`from` から後で同じ長さが空く最初の時間（90 日先まで）。 */
-  async nextFree(tenantId: string, itemId: string, from: string, durationMs: number, exceptId: string | null = null): Promise<{ startAt: string; endAt: string } | null> {
+  /** `items` の中で、`from` から後で同じ長さがいちばん早く空くもの（90 日先まで）。空きを確かめられない会議室は入れない。 */
+  private async firstFree(who: ReservationViewer, items: readonly ReservableItem[], from: string, durationMs: number, exceptId: string | null): Promise<{ item: ReservableItem; startAt: string; endAt: string } | null> {
     const limit = this.now().getTime() + RESERVATION_LIMITS.aheadDays * DAY;
-    const booked = (await this.deps.store.list(tenantId, { from, to: new Date(limit + durationMs).toISOString(), itemId })).filter((r) => r.id !== exceptId);
-    let cand = Date.parse(from);
-    for (const r of booked) {
-      const s = Date.parse(r.startAt);
-      const e = Date.parse(r.endAt);
-      if (e <= cand) continue;
-      if (s >= cand + durationMs) break;
-      cand = e;
+    const at = new Map(items.map((i) => [i.id, Date.parse(from)]));
+    for (let edge = Date.parse(from); edge <= limit; edge += FREE_STEP) {
+      const end = edge + FREE_STEP + durationMs;
+      const range = { startAt: new Date(edge).toISOString(), endAt: new Date(end).toISOString() };
+      const booked = await this.deps.store.list(who.tenantId, { from: range.startAt, to: range.endAt });
+      const google = await this.rooms.uses(who, items, range, booked);
+      let best: { item: ReservableItem; start: number } | null = null;
+      for (const item of items) {
+        if (item.googleRoom && (google.state !== 'ok' || google.unseen.has(item.id))) continue;
+        let cand = at.get(item.id)!;
+        const taken = [...booked.filter((r) => r.itemId === item.id && r.id !== exceptId), ...google.uses.filter((u) => u.itemId === item.id)]
+          .map((s) => [Date.parse(s.startAt), Date.parse(s.endAt)] as const).sort((a, b) => a[0] - b[0]);
+        for (const [s, e] of taken) {
+          if (e <= cand) continue;
+          if (s >= cand + durationMs) break;
+          cand = e;
+        }
+        at.set(item.id, cand);
+        if (cand <= limit && cand + durationMs <= end && (!best || cand < best.start)) best = { item, start: cand };
+      }
+      if (best) return { item: best.item, startAt: new Date(best.start).toISOString(), endAt: new Date(best.start + durationMs).toISOString() };
     }
-    return cand > limit ? null : { startAt: new Date(cand).toISOString(), endAt: new Date(cand + durationMs).toISOString() };
+    return null;
+  }
+
+  /** その時間に空いているもの（並びの順）。`unsure` は、Google に接続していない・届かないために確かめられない会議室。 */
+  private async freeAmong(who: ReservationViewer, items: readonly ReservableItem[], span: Span, exceptId: string | null): Promise<{ free: ReservableItem[]; unsure: ReservableItem[]; state: GoogleRoomState }> {
+    const booked = await this.deps.store.list(who.tenantId, { from: span.startAt, to: span.endAt });
+    const busy = new Set(booked.filter((r) => r.id !== exceptId).map((r) => r.itemId));
+    const google = await this.rooms.uses(who, items, span, booked);
+    for (const u of google.uses) busy.add(u.itemId);
+    const sure = (i: ReservableItem) => !i.googleRoom || (google.state === 'ok' && !google.unseen.has(i.id));
+    const open = items.filter((i) => !busy.has(i.id));
+    return { free: open.filter(sure), unsure: open.filter((i) => !sure(i)), state: google.state };
   }
 
   /** 同じ種類で、その時間に空いているほかのもの（使うものだけ。並びの順）。 */
-  private async freeOthers(tenantId: string, item: ReservableItem, startAt: string, endAt: string, exceptId: string | null): Promise<ReservableItem[]> {
-    const items = (await this.deps.store.listItems(tenantId)).filter((i) => i.id !== item.id && i.kind === item.kind && i.status === 'active');
-    const busy = new Set((await this.deps.store.list(tenantId, { from: startAt, to: endAt })).filter((r) => r.id !== exceptId).map((r) => r.itemId));
-    return items.filter((i) => !busy.has(i.id));
+  private async freeOthers(who: ReservationViewer, item: ReservableItem, span: Span, exceptId: string | null): Promise<ReservableItem[]> {
+    const items = (await this.deps.store.listItems(who.tenantId)).filter((i) => i.id !== item.id && i.kind === item.kind && i.status === 'active');
+    return (await this.freeAmong(who, items, span, exceptId)).free;
   }
 
-  /** 重なって断るときに示すもの（第37.5節）。 */
-  private async conflict(tenantId: string, item: ReservableItem, startAt: string, endAt: string, exceptId: string | null): Promise<ReservationConflict> {
-    const taken = (await this.overlapping(tenantId, item.id, startAt, endAt, exceptId))[0];
-    const names = await this.names(tenantId);
-    const others = await this.freeOthers(tenantId, item, startAt, endAt, exceptId);
+  /**
+   * 重なって断るときに示すもの（第37.5節）。
+   *
+   * @param direct Google で直接取ってあって断るとき、その時間
+   */
+  private async conflict(who: ReservationViewer, item: ReservableItem, startAt: string, endAt: string, exceptId: string | null, direct?: Span): Promise<ReservationConflict> {
+    const taken = (await this.overlapping(who.tenantId, item.id, startAt, endAt, exceptId))[0];
+    const names = await this.names(who.tenantId);
+    const others = await this.freeOthers(who, item, { startAt, endAt }, exceptId);
+    const next = await this.firstFree(who, [item], startAt, Date.parse(endAt) - Date.parse(startAt), exceptId);
     return {
-      taken: taken ? { userName: names.get(taken.userId) ?? '', startAt: taken.startAt, endAt: taken.endAt } : { userName: '', startAt, endAt },
-      nextFree: await this.nextFree(tenantId, item.id, startAt, Date.parse(endAt) - Date.parse(startAt), exceptId),
+      taken: taken ? { userName: names.get(taken.userId) ?? '', startAt: taken.startAt, endAt: taken.endAt } : { userName: '', startAt: direct?.startAt ?? startAt, endAt: direct?.endAt ?? endAt },
+      nextFree: next ? { startAt: next.startAt, endAt: next.endAt } : null,
       others: others.slice(0, 5).map((i) => ({ id: i.id, name: i.name, capacity: i.capacity })),
     };
   }
+
+  // ---- Google の会議室（第37.19.3節） ------------------------------------------------------------
+
+  /**
+   * つないだ会議室が、その時間に空いているかを確かめる。空いていれば `null`。つないでいないものは、いつも `null`。
+   *
+   * @param owner 予約する人（この人の Google で読む）
+   * @remarks 空きを共有していない会議室は、ここでは断らず、会議室の返事に任せる
+   */
+  private async roomProblem(owner: ReservationViewer, item: ReservableItem, startAt: string, endAt: string): Promise<Exclude<BookResult, { reservation: Reservation }> | null> {
+    if (!item.googleRoom) return null;
+    const span = { startAt, endAt };
+    const google = await this.rooms.uses(owner, [item], span, await this.deps.store.list(owner.tenantId, { from: startAt, to: endAt, itemId: item.id }));
+    if (google.state !== 'ok') return this.roomUnavailable(owner, item, span, google.state);
+    const direct = google.uses.find((u) => overlap(u, span));
+    return direct ? { conflict: await this.conflict(owner, item, startAt, endAt, null, direct), item } : null;
+  }
+
+  /** 会議室を取れない理由（接続していない・届かない）。つないでいないもので空いているものがあれば、それも示す。 */
+  private async roomUnavailable(owner: ReservationViewer, item: ReservableItem, span: Span, state: GoogleRoomState): Promise<{ error: string; retry: true }> {
+    const others = (await this.freeOthers(owner, item, span, null)).slice(0, 3).map((i) => i.name);
+    const instead = others.length ? `いま取れる${RESERVABLE_KIND_LABELS[item.kind]}: ${others.join('、')}。` : '';
+    return {
+      retry: true,
+      error: (state === 'not-connected' ? `「${item.name}」は Google の会議室です。Google に接続すると取れます。` : `「${item.name}」の空きを、いま Google で確かめられません。時間をおいてもう 1 度試してください。`) + instead,
+    };
+  }
+
+  /** 会議室の返事を少し待って読み、受けていれば覚える。断られたときの片付けは、呼ぶ側で行う。 */
+  private async takeAnswer(owner: ReservationViewer, id: string, item: ReservableItem): Promise<'accepted' | 'waiting' | 'declined'> {
+    const r = (await this.deps.store.get(owner.tenantId, id))!;
+    const answer = await this.rooms.answer(ownerOf(owner, r.userId), r.calendarEventId!, item.googleRoom!);
+    if (answer === 'accepted') await this.deps.store.update(owner.tenantId, id, { roomAnswer: 'accepted' }, r.userId);
+    return answer;
+  }
+
+  /** 予約の予定をカレンダーから片付ける。会議の予定なら、予定は残して会議室だけを外す。 */
+  private async releaseEvent(who: ReservationViewer, r: StoredReservation, item: ReservableItem | null): Promise<'done' | 'not-connected' | 'failed'> {
+    if (!r.calendarEventId) return 'done';
+    const owner = ownerOf(who, r.userId);
+    try {
+      if (!r.meetingEvent) await this.deps.calendar.cancel(owner, { eventId: r.calendarEventId });
+      else if (item?.googleRoom) {
+        const ev = await this.deps.calendar.get(owner, { eventId: r.calendarEventId });
+        await this.deps.calendar.update(owner, {
+          eventId: r.calendarEventId, rooms: { remove: [item.googleRoom] }, quiet: true, ...(ev?.location?.includes(item.name) ? { location: '' } : {}),
+        });
+      }
+      return 'done';
+    } catch (err) {
+      return notConnected(err) ? 'not-connected' : 'failed';
+    }
+  }
+
+  /**
+   * 予約した人の予定を読み、つないだ会議室の予約を Google に合わせる。会議室が受けた・断った、予定を動かした・消した・会議室を外した。
+   *
+   * @param rows その人の、つないだ会議室の予約（会議室に頼んであるもの）
+   * @returns 変わったもの。Google を読めなければ何も変えない
+   */
+  private async followGoogle(owner: ReservationViewer, rows: readonly StoredReservation[], items: ReadonlyMap<string, ReservableItem>): Promise<{ accepted: StoredReservation[]; declined: StoredReservation[]; changed: number }> {
+    const out = { accepted: [] as StoredReservation[], declined: [] as StoredReservation[], changed: 0 };
+    const asked = rows.filter((r) => r.roomAnswer && r.calendarEventId && items.get(r.itemId)?.googleRoom);
+    if (!asked.length) return out;
+    const { store, calendar } = this.deps;
+    const p = ownerOf(owner, owner.userId);
+    try {
+      const events = await this.rooms.events(p, {
+        startAt: asked.reduce((a, r) => (r.startAt < a ? r.startAt : a), asked[0]!.startAt), endAt: asked.reduce((a, r) => (r.endAt > a ? r.endAt : a), asked[0]!.endAt),
+      });
+      for (const r of asked) {
+        const item = items.get(r.itemId)!;
+        const ev: CalendarEvent | null = events.get(r.calendarEventId!) ?? await calendar.get(p, { eventId: r.calendarEventId! });
+        const room = ev?.rooms?.find((x) => x.email === item.googleRoom);
+        // 読んでいる間に予約が変わっていたら、古い中身に合わせて元へ戻さない（次の見直しで合わせる）
+        if ((await store.get(owner.tenantId, r.id))?.updatedAt !== r.updatedAt) continue;
+        if (!ev || !room) {
+          // 本人が Google で予定を消したか、会議室を外した。まとめて変えるときに取り直さない
+          await store.update(owner.tenantId, r.id, { status: 'cancelled', ...(r.seriesId ? { byHand: true } : {}) }, owner.userId);
+          out.changed += 1;
+          continue;
+        }
+        if (room.answer === 'declined') {
+          await this.releaseEvent(owner, r, item);
+          await store.update(owner.tenantId, r.id, { status: 'cancelled' }, owner.userId);
+          out.declined.push(r);
+          out.changed += 1;
+          continue;
+        }
+        const moved = Date.parse(ev.start) !== Date.parse(r.startAt) || Date.parse(ev.end) !== Date.parse(r.endAt);
+        if (moved) {
+          try {
+            await store.update(owner.tenantId, r.id, { startAt: new Date(ev.start).toISOString(), endAt: new Date(ev.end).toISOString(), ...(r.seriesId ? { byHand: true } : {}) }, owner.userId);
+            out.changed += 1;
+          } catch (err) {
+            // 相手の予約もまだ合わせていないだけのことがある。次の見直しでもう一度合わせる
+            if (!(err instanceof ReservationOverlapError)) throw err;
+          }
+        }
+        if (room.answer !== r.roomAnswer) {
+          await store.update(owner.tenantId, r.id, { roomAnswer: room.answer }, owner.userId);
+          if (room.answer === 'accepted') out.accepted.push(r);
+          out.changed += 1;
+        }
+      }
+    } catch (err) {
+      if (!(err instanceof ConnectorUnavailableError)) this.log.warn('会議室の予約を Google に合わせられませんでした', { tenantId: owner.tenantId, error: err instanceof Error ? err.message : String(err) });
+    }
+    return out;
+  }
+
+  /** 後から届いた会議室の返事を、予約した人に知らせる。繰り返しの回は、断られたときだけ。 */
+  private async tellAnswers(tenantId: string, userId: string, r: { accepted: StoredReservation[]; declined: StoredReservation[] }, items: ReadonlyMap<string, ReservableItem>): Promise<void> {
+    const line = (x: StoredReservation) => `${items.get(x.itemId)?.name ?? ''} ${jstRange(x.startAt, x.endAt)}`;
+    const accepted = r.accepted.filter((x) => !x.seriesId);
+    if (accepted.length) await this.notify(tenantId, userId, '会議室を取れました', noticeList(accepted.map(line), '件', 300));
+    if (r.declined.length) {
+      await this.notify(tenantId, userId, '会議室に断られました', `会議室が受けなかったため、予約を取り消しました。ほかの時間か、ほかの会議室で取り直してください。\n\n${noticeList(r.declined.map(line), '件', 220)}`);
+    }
+  }
+
+  /**
+   * 予約の表に重ねる、つないだ会議室の様子。本人の予約を Google に合わせてから、Google で直接取ってある時間を読む。
+   * 題名と取った人は返さない（見えるのは、本人の Google から見える空きだけ）。
+   *
+   * @returns `changed` が真なら、本人の予約が変わったので読み直す。`unseen` は空きを読めない会議室
+   */
+  async googleUses(who: ReservationViewer, range: { from: string; to: string }): Promise<{ state: GoogleRoomState; uses: RoomUse[]; unseen: string[]; changed: boolean }> {
+    const items = new Map((await this.deps.store.listItems(who.tenantId)).filter((i) => i.googleRoom).map((i) => [i.id, i]));
+    if (!items.size) return { state: 'ok', uses: [], unseen: [], changed: false };
+    const mine = (await this.deps.store.list(who.tenantId, { ...range, userId: who.userId })).filter((r) => items.has(r.itemId));
+    const r = await this.followGoogle(who, mine, items);
+    await this.tellAnswers(who.tenantId, who.userId, r, items);
+    const google = await this.rooms.uses(who, [...items.values()].filter((i) => i.status === 'active'), { startAt: range.from, endAt: range.to }, await this.deps.store.list(who.tenantId, range));
+    return { state: google.state, uses: google.uses, unseen: [...google.unseen], changed: r.changed > 0 };
+  }
+
+  /**
+   * つないだ会議室の見回り（ワーカーから）。会議室の返事を読んで知らせ、まだ頼んでいない予約（つなぐ前からのもの・写せなかったもの）を会議室に頼む。
+   *
+   * @param all これからの予約をすべて見直すか（そうでなければ、返事を待っているものとまだ頼んでいないものだけ）
+   * @returns 変わった予約の数
+   * @remarks 読むのも頼むのも、予約した人の Google で行う
+   */
+  async followRooms(all: boolean, now: Date = this.now()): Promise<number> {
+    const { repo, store } = this.deps;
+    let changed = 0;
+    for (const tenantId of await repo.listTenantIds()) {
+      try {
+        const items = new Map((await store.listItems(tenantId)).filter((i) => i.googleRoom).map((i) => [i.id, i]));
+        if (!items.size || !(await repo.getTenantSettings(tenantId)).reservations.enabled) continue;
+        const full = all && await (this.deps.patrol?.turn({ tenantId, userId: '' }, 'calendar-sync', 'reservations', now) ?? true);
+        const rows = (await store.list(tenantId, { from: now.toISOString(), to: new Date(now.getTime() + (RESERVATION_LIMITS.aheadDays + RESERVATION_LIMITS.maxDays + 1) * DAY).toISOString() }))
+          .filter((r) => items.has(r.itemId) && (full || r.roomAnswer !== 'accepted') && now.getTime() - Date.parse(r.updatedAt) >= (r.roomAnswer ? MINUTE : SETTLING_MS));
+        for (const userId of new Set(rows.map((r) => r.userId))) {
+          if ((await repo.findUserById(tenantId, userId))?.status !== 'active') continue;
+          const owner = { tenantId, userId };
+          const mine = rows.filter((r) => r.userId === userId);
+          const r = await this.followGoogle(owner, mine, items);
+          const asked: string[] = [];
+          for (const x of mine.filter((m) => !m.roomAnswer)) {
+            if (await this.syncEvent(owner, x.id, items.get(x.itemId)!) !== 'added') break;
+            asked.push(x.id);
+          }
+          changed += asked.length;
+          // つなぐ前からの予約なので、受けたことは知らせない
+          const late = await this.settle(owner, asked);
+          await this.tellAnswers(tenantId, userId, { accepted: r.accepted, declined: [...r.declined, ...late.declined] }, items);
+          changed += r.changed;
+        }
+      } catch (err) {
+        this.log.warn('会議室の予約の見直しに失敗しました', { tenantId, error: err instanceof Error ? err.message : String(err) });
+      }
+    }
+    return changed;
+  }
+
+  // ---- 予約する・変える・取り消す -----------------------------------------------------------------
 
   /**
    * 予約する（第37.5節）。同じものの時間が重なれば作らず、次に空いている時間と、同じ種類で空いているほかのものを返す。
@@ -402,17 +682,33 @@ export class ReservationService {
     const endAt = new Date(range.end).toISOString();
     const purpose = String(input.purpose ?? '').trim().replace(/\s+/g, ' ').slice(0, RESERVATION_LIMITS.purposeMax);
     if ((await this.overlapping(who.tenantId, item.id, startAt, endAt, null)).length) {
-      return { conflict: await this.conflict(who.tenantId, item, startAt, endAt, null), item };
+      return { conflict: await this.conflict(who, item, startAt, endAt, null), item };
     }
+    const problem = await this.roomProblem(who, item, startAt, endAt);
+    if (problem) return problem;
     let id: string;
     try {
       id = await this.deps.store.create(who.tenantId, { itemId: item.id, startAt, endAt, purpose, userId: who.userId, createdBy: who.userId, seriesId: opts.seriesId ?? null, seriesDay: opts.seriesDay ?? null });
     } catch (err) {
       // 確かめた後に、ほかの人が同時に取った
-      if (err instanceof ReservationOverlapError) return { conflict: await this.conflict(who.tenantId, item, startAt, endAt, null), item };
+      if (err instanceof ReservationOverlapError) return { conflict: await this.conflict(who, item, startAt, endAt, null), item };
       throw err;
     }
-    const calendar = opts.calendar === false ? 'none' : await this.addEvent(who, id, item);
+    let calendar: CalendarResult = 'none';
+    if (item.googleRoom) {
+      // 会議室が受けて初めて取れる。頼めない・断られたら、予約を残さない
+      calendar = opts.meetingEventId ? await this.addToMeeting(who, id, item, opts.meetingEventId) : await this.addEvent(who, id, item);
+      const drop = () => this.deps.store.update(who.tenantId, id, { status: 'cancelled' }, who.userId);
+      if (calendar !== 'added') {
+        await drop();
+        return this.roomUnavailable(who, item, { startAt, endAt }, calendar === 'not-connected' ? calendar : 'failed');
+      }
+      if (!opts.noWait && await this.takeAnswer(who, id, item) === 'declined') {
+        await this.releaseEvent(who, (await this.deps.store.get(who.tenantId, id))!, item);
+        await drop();
+        return { conflict: await this.conflict(who, item, startAt, endAt, null), item };
+      }
+    } else if (opts.calendar !== false) calendar = await this.addEvent(who, id, item);
     return { reservation: (await this.get(who, id))!, item, calendar };
   }
 
@@ -429,26 +725,17 @@ export class ReservationService {
     const endAt = new Date(range.end).toISOString();
     const items = (await this.deps.store.listItems(who.tenantId)).filter((i) => i.status === 'active' && (!input.kind || i.kind === input.kind));
     if (!items.length) return { error: input.kind ? `予約できる${RESERVABLE_KIND_LABELS[input.kind]}がありません（管理者が足します）` : '予約できるものがありません（管理者が足します）' };
-    const busy = new Set((await this.deps.store.list(who.tenantId, { from: startAt, to: endAt })).map((r) => r.itemId));
-    const people = input.people ?? null;
-    const rank = (i: ReservableItem) => {
-      if (!people) return 0;
-      if (i.capacity === null) return 1_000;
-      return i.capacity >= people ? i.capacity - people : 10_000 + (people - i.capacity);
-    };
-    const free = items.filter((i) => !busy.has(i.id)).sort((a, b) => rank(a) - rank(b) || a.sortOrder - b.sortOrder);
-    for (const item of free) {
+    const { free, unsure, state } = await this.freeAmong(who, items, { startAt, endAt }, null);
+    const sort = (list: ReservableItem[]) => byFit(list, input.people ?? null);
+    // 空きを共有していない会議室は後に回し、会議室の返事に任せる
+    for (const item of [...sort(free), ...(state === 'ok' ? sort(unsure) : [])]) {
       const r = await this.book(who, { itemId: item.id, startAt, endAt, purpose: input.purpose ?? '' }, opts);
       // 同時に取られたら次のものを試す
       if ('conflict' in r) continue;
       return r;
     }
-    let best: NoneFree['nextFree'] = null;
-    for (const item of items) {
-      const n = await this.nextFree(who.tenantId, item.id, startAt, range.end - range.start);
-      if (n && (!best || n.startAt < best.startAt)) best = { item, ...n };
-    }
-    return { noneFree: true, kind: input.kind, nextFree: best };
+    if (state !== 'ok' && unsure.length) return this.roomUnavailable(who, sort(unsure)[0]!, { startAt, endAt }, state);
+    return { noneFree: true, kind: input.kind, nextFree: await this.firstFree(who, items, startAt, range.end - range.start, null) };
   }
 
   /** 本人か管理者か。直せなければ理由。 */
@@ -479,16 +766,33 @@ export class ReservationService {
     const startAt = new Date(range.start).toISOString();
     const endAt = new Date(range.end).toISOString();
     const purpose = input.purpose !== undefined ? String(input.purpose).trim().replace(/\s+/g, ' ').slice(0, RESERVATION_LIMITS.purposeMax) : cur.purpose;
+    const before = item.id === cur.itemId ? item : await this.deps.store.getItem(who.tenantId, cur.itemId);
+    const moving = item.id !== cur.itemId || startAt !== cur.startAt || endAt !== cur.endAt;
+    if (moving && cur.meetingEvent) return { error: MEETING_ROOM };
     if ((await this.overlapping(who.tenantId, item.id, startAt, endAt, id)).length) {
-      return { conflict: await this.conflict(who.tenantId, item, startAt, endAt, id), item };
+      return { conflict: await this.conflict(who, item, startAt, endAt, id), item };
     }
+    const owner = { ...who, userId: cur.userId };
+    const problem = moving ? await this.roomProblem(owner, item, startAt, endAt) : null;
+    if (problem) return problem;
     try {
-      await this.deps.store.update(who.tenantId, id, { itemId: item.id, startAt, endAt, purpose, ...(cur.seriesId ? { byHand: true } : {}) }, who.userId);
+      await this.deps.store.update(who.tenantId, id, {
+        itemId: item.id, startAt, endAt, purpose, ...(cur.seriesId ? { byHand: true } : {}), ...(moving && item.googleRoom ? ASK_AGAIN : {}),
+      }, who.userId);
     } catch (err) {
-      if (err instanceof ReservationOverlapError) return { conflict: await this.conflict(who.tenantId, item, startAt, endAt, id), item };
+      if (err instanceof ReservationOverlapError) return { conflict: await this.conflict(who, item, startAt, endAt, id), item };
       throw err;
     }
-    const calendar = await this.syncEvent(who, id, item);
+    const calendar = await this.syncEvent(who, id, item, before);
+    if (moving && item.googleRoom) {
+      const answer = calendar === 'added' ? await this.takeAnswer(owner, id, item) : null;
+      if (!answer || answer === 'declined') {
+        // 前の時間に戻す。戻す間に前の時間を取られていたら、予約は残せない
+        const back = await this.putBack(who, cur, item, before);
+        if (!back) return { error: `「${item.name}」に断られ、前の時間（${jstRange(cur.startAt, cur.endAt)}）もほかの予約に取られたため、予約を取り消しました` };
+        return answer ? { conflict: await this.conflict(owner, item, startAt, endAt, id), item } : this.roomUnavailable(owner, item, { startAt, endAt }, calendar === 'not-connected' ? calendar : 'failed');
+      }
+    }
     if (may.admin) {
       await this.audit(who, 'reservation.admin_change', id, { change: 'update' });
       await this.notify(who.tenantId, cur.userId, `${item.name}の予約を管理者が変えました`, `あなたの予約を ${jstRange(startAt, endAt)} に変えました。`);
@@ -502,16 +806,34 @@ export class ReservationService {
     if (!cur || cur.status !== 'booked') return '予約が見つかりません';
     const may = await this.mayChange(who, cur);
     if (typeof may === 'string') return may;
+    const item = await this.deps.store.getItem(who.tenantId, cur.itemId);
+    // つないだ会議室は、予定を消せて初めて空く。届かないまま取り消したことにしない
+    if (await this.releaseEvent(who, cur, item) === 'failed' && item?.googleRoom) return 'Google に届かないため、取り消せませんでした。時間をおいてもう 1 度試してください';
     await this.deps.store.update(who.tenantId, id, { status: 'cancelled', ...(cur.seriesId ? { byHand: true } : {}) }, who.userId);
-    if (cur.calendarEventId) {
-      await this.deps.calendar.cancel(ownerOf(who, cur.userId), { eventId: cur.calendarEventId }).catch(() => null);
-    }
     if (may.admin) {
-      const item = await this.deps.store.getItem(who.tenantId, cur.itemId);
       await this.audit(who, 'reservation.admin_change', id, { change: 'cancel' });
       await this.notify(who.tenantId, cur.userId, `${item?.name ?? '予約'}の予約を管理者が取り消しました`, `あなたの ${jstRange(cur.startAt, cur.endAt)} の予約を取り消しました。`);
     }
     return null;
+  }
+
+  /** 変えられなかった予約を、前の中身に戻す。前の時間がもう取られていれば取り消して `false`。 */
+  private async putBack(who: ReservationViewer, cur: StoredReservation, item: ReservableItem, before: ReservableItem | null): Promise<boolean> {
+    const { id, itemId, startAt, endAt, purpose, byHand } = cur;
+    const drop = async (now: ReservableItem) => {
+      await this.releaseEvent(who, cur, now);
+      await this.deps.store.update(who.tenantId, id, { status: 'cancelled' }, who.userId);
+      return false;
+    };
+    try {
+      await this.deps.store.update(who.tenantId, id, { itemId, startAt, endAt, purpose, byHand, roomAnswer: null }, who.userId);
+    } catch (err) {
+      if (!(err instanceof ReservationOverlapError)) throw err;
+      return drop(item);
+    }
+    if (!before) return true;
+    const synced = await this.syncEvent(who, id, before, item);
+    return before.googleRoom && synced === 'added' && await this.takeAnswer(who, id, before) === 'declined' ? drop(before) : true;
   }
 
   /** 早く終わったので、終わりをいまにする（次の人が使える。第37.5節）。まだ始まっていなければ取り消す。 */
@@ -523,10 +845,11 @@ export class ReservationService {
     const now = this.now();
     if (Date.parse(cur.startAt) >= now.getTime()) return this.cancel(who, id);
     if (Date.parse(cur.endAt) <= now.getTime()) return null;
+    if (cur.meetingEvent) return MEETING_ROOM;
     // 分の単位で切り上げる（10:31:20 に終われば 10:32 まで）
     const end = new Date(Math.ceil(now.getTime() / MINUTE) * MINUTE).toISOString();
-    await this.deps.store.update(who.tenantId, id, { endAt: end }, who.userId);
     const item = await this.deps.store.getItem(who.tenantId, cur.itemId);
+    await this.deps.store.update(who.tenantId, id, { endAt: end, ...(item?.googleRoom ? ASK_AGAIN : {}) }, who.userId);
     if (item) await this.syncEvent(who, id, item);
     return null;
   }
@@ -565,10 +888,12 @@ export class ReservationService {
     } else {
       const items = (await this.deps.store.listItems(who.tenantId)).filter((i) => i.status === 'active' && (!input.kind || i.kind === input.kind));
       if (!items.length) return { error: input.kind ? `予約できる${RESERVABLE_KIND_LABELS[input.kind]}がありません（管理者が足します）` : '予約できるものがありません（管理者が足します）' };
-      const busy = new Set((await this.deps.store.list(who.tenantId, { from: isoAt(first, input.startTime), to: isoAt(first, input.endTime) })).map((r) => r.itemId));
-      const people = input.people ?? null;
-      const rank = (i: ReservableItem) => (!people ? 0 : i.capacity === null ? 1_000 : i.capacity >= people ? i.capacity - people : 10_000 + (people - i.capacity));
-      item = items.filter((i) => !busy.has(i.id)).sort((a, b) => rank(a) - rank(b) || a.sortOrder - b.sortOrder)[0] ?? items.sort((a, b) => rank(a) - rank(b) || a.sortOrder - b.sortOrder)[0]!;
+      const { free } = await this.freeAmong(who, items, { startAt: isoAt(first, input.startTime), endAt: isoAt(first, input.endTime) }, null);
+      item = byFit(free, input.people ?? null)[0] ?? byFit(items, input.people ?? null)[0]!;
+    }
+    if (item.googleRoom) {
+      const google = await this.rooms.uses(who, [item], { startAt: isoAt(first, input.startTime), endAt: isoAt(first, input.endTime) }, []);
+      if (google.state !== 'ok') return this.roomUnavailable(who, item, { startAt: isoAt(first, input.startTime), endAt: isoAt(first, input.endTime) }, google.state);
     }
     const purpose = String(input.purpose ?? '').trim().replace(/\s+/g, ' ').slice(0, RESERVATION_LIMITS.purposeMax);
     const id = await this.deps.store.createSeries(who.tenantId, {
@@ -576,27 +901,50 @@ export class ReservationService {
     });
     const series = (await this.deps.store.getSeries(who.tenantId, id))!;
     const r = await this.materialize(who.tenantId, series, this.now());
-    return { series: (await this.deps.store.getSeries(who.tenantId, id))!, item, booked: r.booked, skipped: r.skipped };
+    return { series: (await this.deps.store.getSeries(who.tenantId, id))!, item, ...r };
   }
 
   /** 繰り返しの回を、90 日先まで 1 回ずつの予約として作る（重なった日・止めたものは飛ばして記録する）。 */
-  private async materialize(tenantId: string, s: ReservationSeries, now: Date): Promise<{ booked: number; skipped: string[] }> {
+  private async materialize(tenantId: string, s: ReservationSeries, now: Date): Promise<{ booked: number; skipped: string[]; waiting: number }> {
     const today = jstDayOf(now);
     const until = addDaysTo(today, RESERVATION_LIMITS.aheadDays - 1);
     const from = s.materializedUntil ? addDaysTo(s.materializedUntil, 1) : s.startsOn;
-    if (from > until) return { booked: 0, skipped: [] };
+    if (from > until) return { booked: 0, skipped: [], waiting: 0 };
     const who = { tenantId, userId: s.userId };
-    let booked = 0;
+    const made: string[] = [];
     const skipped: string[] = [];
+    let stoppedAt: string | null = null;
     for (const d of seriesDates(s, from, until)) {
       if (Date.parse(isoAt(d, s.endTime)) <= now.getTime()) continue;
-      const r = await this.book(who, { itemId: s.itemId, startAt: isoAt(d, s.startTime), endAt: isoAt(d, s.endTime), purpose: s.purpose }, { seriesId: s.id, seriesDay: d });
-      if ('reservation' in r) booked += 1;
-      else skipped.push(d);
+      const r = await this.book(who, { itemId: s.itemId, startAt: isoAt(d, s.startTime), endAt: isoAt(d, s.endTime), purpose: s.purpose }, { seriesId: s.id, seriesDay: d, noWait: true });
+      if ('reservation' in r) made.push(r.reservation.id);
+      // Google を確かめられないだけなら、取れなかったことにせず、次の見回りで続きから作る
+      else if ('retry' in r && r.retry) { stoppedAt = d; break; } else skipped.push(d);
+    }
+    const settled = await this.settle(who, made);
+    skipped.push(...settled.declined.map((r) => r.seriesDay!));
+    skipped.sort();
+    const booked = made.length - settled.declined.length;
+    const done = { booked, skipped, waiting: settled.waiting };
+    if (stoppedAt) {
+      await this.deps.store.updateSeries(tenantId, s.id, { materializedUntil: addDaysTo(stoppedAt, -1), skipped: [...s.skipped, ...skipped].slice(-100) });
+      return done;
     }
     const lastDay = s.endsOn && s.endsOn < until ? s.endsOn : until;
     await this.deps.store.updateSeries(tenantId, s.id, { materializedUntil: lastDay, skipped: [...s.skipped, ...skipped].slice(-100), ...(s.endsOn && s.endsOn <= until ? { status: 'stopped' as const } : {}) });
-    return { booked, skipped };
+    return done;
+  }
+
+  /** まとめて頼んだ予約の、会議室の返事を 1 度だけ読む。断られた予約と、返事を待っている数を返す。 */
+  private async settle(owner: ReservationViewer, ids: readonly string[]): Promise<{ declined: StoredReservation[]; waiting: number }> {
+    const rows = (await Promise.all(ids.map((id) => this.deps.store.get(owner.tenantId, id)))).filter((r): r is StoredReservation => r?.roomAnswer === 'waiting');
+    if (!rows.length) return { declined: [], waiting: 0 };
+    // 最後に頼んだ回の返事を少し待ってから、まとめて読む
+    const last = rows.at(-1)!;
+    const items = new Map((await this.deps.store.listItems(owner.tenantId)).map((i) => [i.id, i]));
+    await this.rooms.answer(ownerOf(owner, last.userId), last.calendarEventId!, items.get(last.itemId)!.googleRoom!);
+    const r = await this.followGoogle(owner, rows, items);
+    return { declined: r.declined, waiting: rows.length - r.accepted.length - r.declined.length };
   }
 
   /** 繰り返しと、決まりの文・ものの名前・予約した人の名前。見つからなければ `null`。 */
@@ -655,6 +1003,11 @@ export class ReservationService {
       rule, weekday, nth, endsOn: input.endsOn !== undefined ? input.endsOn : s.endsOn, ...(input.startsOn ? { startsOn: input.startsOn } : {}),
     }, addDaysTo(today, RESERVATION_LIMITS.aheadDays - 1));
     const { endsOn } = plan.rule;
+    const owner: ReservationViewer = { tenantId: who.tenantId, userId: s.userId, ...(who.by ? { by: who.by } : {}) };
+    // つないだ会議室なら、Google で直接取ってある時間を先に読む。読めなければ、何も変えない
+    const span = { startAt: isoAt(first.seriesDay! < today ? today : first.seriesDay!, '00:00'), endAt: isoAt(plan.until, '24:00') };
+    const google = await this.rooms.uses(owner, [item], span, await store.list(who.tenantId, { from: span.startAt, to: span.endAt, itemId: item.id }));
+    if (google.state !== 'ok') return this.roomUnavailable(owner, item, span, google.state);
     // 先に決まりを置き換える（途中で見張りが動いても、前の決まりの回を足さないように）
     const ended = !!endsOn && endsOn <= plan.until;
     await store.updateSeries(who.tenantId, id, {
@@ -662,16 +1015,16 @@ export class ReservationService {
     });
 
     const byId = new Map(rows.map((r) => [r.id, r]));
-    const owner: ReservationViewer = { tenantId: who.tenantId, userId: s.userId, ...(who.by ? { by: who.by } : {}) };
+    const itemsById = new Map((await store.listItems(who.tenantId)).map((i) => [i.id, i]));
     const kept: KeptOccurrence[] = plan.keep.map((k) => ({ startAt: byId.get(k)!.startAt, reason: 'by_hand' }));
     let calendar: ReservationSeriesChanged['calendar'] = 'added';
     const note = (c: CalendarResult) => { if (c === 'not-connected' || c === 'failed') calendar = c; };
     for (const rid of plan.cancel) {
       await store.update(who.tenantId, rid, { status: 'cancelled' }, who.userId);
-      const ev = byId.get(rid)!.calendarEventId;
-      if (ev) await this.deps.calendar.cancel(ownerOf(who, s.userId), { eventId: ev }).catch(() => null);
+      await this.releaseEvent(who, byId.get(rid)!, itemsById.get(byId.get(rid)!.itemId) ?? null);
     }
-    const done: string[] = [];
+    let done: string[] = [];
+    const asked: string[] = [];
     // 後ろの回から移す（日を後ろへずらすとき、自分の次の回とぶつからないように）。前へずらすときは前から
     const moves = plan.move.map((m) => ({ ...m, row: byId.get(m.id)! }));
     if (moves[0] && moves[0].to > moves[0].row.seriesDay!) moves.reverse();
@@ -680,27 +1033,38 @@ export class ReservationService {
       const endAt = isoAt(to, endTime);
       if (row.itemId === item.id && row.startAt === startAt && row.endAt === endAt && row.purpose === purpose) { done.push(to); continue; }
       if (Date.parse(startAt) <= now.getTime()) { kept.push({ startAt: row.startAt, reason: 'past' }); continue; }
+      if (google.uses.some((u) => overlap(u, { startAt, endAt }))) { kept.push({ startAt: row.startAt, reason: 'taken' }); continue; }
       try {
-        await store.update(who.tenantId, row.id, { itemId: item.id, startAt, endAt, purpose, seriesDay: to }, who.userId);
+        await store.update(who.tenantId, row.id, {
+          itemId: item.id, startAt, endAt, purpose, seriesDay: to,
+          ...(item.googleRoom && (row.itemId !== item.id || row.startAt !== startAt || row.endAt !== endAt) ? ASK_AGAIN : {}),
+        }, who.userId);
       } catch (err) {
         if (!(err instanceof ReservationOverlapError)) throw err;
         kept.push({ startAt: row.startAt, reason: 'taken' });
         continue;
       }
       done.push(to);
-      note(await this.syncEvent(owner, row.id, item));
+      asked.push(row.id);
+      note(await this.syncEvent(owner, row.id, item, itemsById.get(row.itemId)));
     }
     const skipped: string[] = [];
     for (const d of plan.add) {
       if (Date.parse(isoAt(d, startTime)) <= now.getTime()) continue;
-      const r = await this.book(owner, { itemId: item.id, startAt: isoAt(d, startTime), endAt: isoAt(d, endTime), purpose }, { seriesId: id, seriesDay: d });
-      if ('reservation' in r) { done.push(d); note(r.calendar); } else skipped.push(d);
+      const r = await this.book(owner, { itemId: item.id, startAt: isoAt(d, startTime), endAt: isoAt(d, endTime), purpose }, { seriesId: id, seriesDay: d, noWait: true });
+      if ('reservation' in r) { done.push(d); asked.push(r.reservation.id); note(r.calendar); } else skipped.push(d);
     }
+    // 空いていると見てから頼むまでの間に取られた回は、断られる。前の時間はもう手放しているので、取れなかった日として伝える
+    const settled = await this.settle(owner, asked);
+    const lost = settled.declined.map((r) => r.seriesDay!);
+    done = done.filter((d) => !lost.includes(d));
+    skipped.push(...lost);
+    skipped.sort();
     const booked = done.length;
     await store.updateSeries(who.tenantId, id, { skipped: [...s.skipped.filter((d) => d < first.seriesDay!), ...skipped].slice(-100) });
     const result: ReservationSeriesChanged = {
       series: (await store.getSeries(who.tenantId, id))!, item, booked, firstDay: done.sort()[0] ?? null, cancelled: plan.cancel.length,
-      kept: kept.sort((a, b) => a.startAt.localeCompare(b.startAt)), skipped, calendar,
+      kept: kept.sort((a, b) => a.startAt.localeCompare(b.startAt)), skipped, waiting: settled.waiting, calendar,
     };
     if (admin) {
       await this.audit(who, 'reservation.admin_change', id, { change: 'change-series', count: booked });
@@ -730,16 +1094,20 @@ export class ReservationService {
     if (admin && !(await this.isAdmin(who))) return '繰り返しを止められるのは、予約した本人と管理者だけです';
     await this.deps.store.updateSeries(who.tenantId, id, { status: 'stopped' });
     const future = await this.deps.store.list(who.tenantId, { from: this.now().toISOString(), to: new Date(this.now().getTime() + (RESERVATION_LIMITS.aheadDays + 1) * DAY).toISOString() });
+    const itemsById = new Map((await this.deps.store.listItems(who.tenantId)).map((i) => [i.id, i]));
     let n = 0;
+    let left = 0;
     for (const r of future.filter((x) => x.seriesId === id && Date.parse(x.startAt) > this.now().getTime())) {
+      const item = itemsById.get(r.itemId) ?? null;
+      if (await this.releaseEvent(who, r, item) === 'failed' && item?.googleRoom) { left += 1; continue; }
       await this.deps.store.update(who.tenantId, r.id, { status: 'cancelled' }, who.userId);
-      if (r.calendarEventId) await this.deps.calendar.cancel(ownerOf(who, r.userId), { eventId: r.calendarEventId }).catch(() => null);
       n += 1;
     }
     if (admin) {
       await this.audit(who, 'reservation.admin_change', id, { change: 'stop-series', count: n });
       await this.notify(who.tenantId, s.userId, '繰り返しの予約を管理者が止めました', `${reservationRuleText(s)} の繰り返しを止め、これからの ${n} 回を取り消しました。`);
     }
+    if (left) return `繰り返しは止めましたが、${left} 回は Google に届かないため取り消せませんでした。時間をおいて、残った回を取り消してください`;
     return null;
   }
 
@@ -752,36 +1120,62 @@ export class ReservationService {
     if (!r) return 'failed';
     try {
       const ev = await this.deps.calendar.create(ownerOf(who, r.userId), {
-        title: eventTitle(item, r.purpose), start: r.startAt, end: r.endAt, attendees: [],
-        location: item.location ? `${item.name}（${item.location}）` : item.name,
-        description: 'M2Office で予約しました。予約を変える・取り消すときは、M2Office の「予約」か秘書に頼んでください（この予定を直しても予約は変わりません）。',
+        title: eventTitle(item, r.purpose), start: r.startAt, end: r.endAt, attendees: [], location: placeOf(item),
+        ...(item.googleRoom ? { rooms: [item.googleRoom] } : {}),
+        description: item.googleRoom ? 'M2Office で予約しました。この予定を動かすか消すと、予約も合わせて変わります。'
+          : 'M2Office で予約しました。予約を変える・取り消すときは、M2Office の「予約」か秘書に頼んでください（この予定を直しても予約は変わりません）。',
       });
-      await this.deps.store.update(tenantId, id, { calendarEventId: ev.eventId }, r.userId);
+      await this.deps.store.update(tenantId, id, { calendarEventId: ev.eventId, ...(item.googleRoom ? { roomAnswer: 'waiting' as const } : {}) }, r.userId);
       return 'added';
     } catch (err) {
       return this.calendarFailure(tenantId, err);
     }
   }
 
-  /** 予約を変えたら予定も直す（予定が消されていれば入れ直す）。 */
-  private async syncEvent(who: ReservationViewer, id: string, item: ReservableItem): Promise<CalendarResult> {
+  /** 会議の予定に、つないだ会議室を足す（場所にも入れる）。 */
+  private async addToMeeting(who: ReservationViewer, id: string, item: ReservableItem, eventId: string): Promise<CalendarResult> {
+    try {
+      const done = await this.deps.calendar.update(ownerOf(who, who.userId), { eventId, location: placeOf(item), rooms: { add: [item.googleRoom!] } });
+      if (!done) return 'failed';
+      await this.deps.store.update(who.tenantId, id, { calendarEventId: eventId, meetingEvent: true, roomAnswer: 'waiting' }, who.userId);
+      return 'added';
+    } catch (err) {
+      return this.calendarFailure(who.tenantId, err);
+    }
+  }
+
+  /**
+   * 予約を変えたら予定も直す（予定が消されていれば入れ直す）。
+   *
+   * @param before 変える前に取っていたもの（つないだ会議室なら、予定から外す）
+   */
+  private async syncEvent(who: ReservationViewer, id: string, item: ReservableItem, before: ReservableItem | null = item): Promise<CalendarResult> {
     const { tenantId } = who;
     const r = await this.deps.store.get(tenantId, id);
     if (!r) return 'failed';
     if (!r.calendarEventId) return this.addEvent(who, id, item);
+    // 会議の予定は会議のもの。題と時間には触らず、会議室がまだなら足すだけにする
+    if (r.meetingEvent) return item.googleRoom && !r.roomAnswer ? this.addToMeeting(ownerOf(who, r.userId), id, item, r.calendarEventId) : 'added';
+    const room = item.googleRoom;
+    const old = before?.googleRoom ?? null;
+    const ask = room && (room !== old || !r.roomAnswer);
     try {
       const done = await this.deps.calendar.update(ownerOf(who, r.userId), {
-        eventId: r.calendarEventId, title: eventTitle(item, r.purpose), start: r.startAt, end: r.endAt,
-        location: item.location ? `${item.name}（${item.location}）` : item.name,
+        eventId: r.calendarEventId, title: eventTitle(item, r.purpose), start: r.startAt, end: r.endAt, location: placeOf(item),
+        ...(ask || (old && old !== room) ? { rooms: { ...(ask ? { add: [room] } : {}), ...(old && old !== room ? { remove: [old] } : {}) } } : {}),
       });
-      return done ? 'added' : this.addEvent(who, id, item);
+      if (!done) return await this.addEvent(who, id, item);
+      if (ask || (!room && r.roomAnswer)) await this.deps.store.update(tenantId, id, { roomAnswer: ask ? 'waiting' : null }, r.userId);
+      return 'added';
     } catch (err) {
+      // 会議室にまだ写せていない印を残し、見回りがもう一度頼む
+      if (room) await this.deps.store.update(tenantId, id, { roomAnswer: null }, r.userId);
       return this.calendarFailure(tenantId, err);
     }
   }
 
   private calendarFailure(tenantId: string, err: unknown): CalendarResult {
-    if (err instanceof ConnectorUnavailableError && ['not-connected', 'revoked', 'insufficient-scope', 'no-client'].includes(err.kind)) return 'not-connected';
+    if (notConnected(err)) return 'not-connected';
     this.log.warn('予約をカレンダーに入れられませんでした', { tenantId, error: err instanceof Error ? err.message : String(err) });
     return 'failed';
   }

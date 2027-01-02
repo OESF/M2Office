@@ -129,12 +129,26 @@ export interface MailMessage extends MailSummary {
   attachmentNames?: string[];
 }
 
+/** Google に登録した会議室（リソース）。自分のアドレスを持つカレンダーとして扱われる（仕様書 第37.19.3節）。 */
+export interface CalendarRoom {
+  email: string;
+  name: string;
+}
+
+/** 予定に足した会議室と、その返事。 */
+export interface EventRoom extends CalendarRoom {
+  answer: 'accepted' | 'declined' | 'waiting';
+}
+
 export interface CalendarEvent {
   id: string;
   title: string;
   start: string;
   end: string;
+  /** 参加者（人だけ。会議室は `rooms`） */
   attendees: string[];
+  /** 足してある会議室（あるときだけ） */
+  rooms?: EventRoom[];
   location: string | null;
   /** 終日の予定。`start`・`end` はその日の 0 時と翌日の 0 時（日本時間。仕様書 第14.3.4節）。 */
   allDay?: boolean;
@@ -294,6 +308,10 @@ export interface MailConnector {
 export interface CalendarConnector {
   /** 期間内の予定を開始時刻の順に返す。 */
   list(p: ConnectorPrincipal, range: { from: string; to: string }): Promise<CalendarEvent[]>;
+  /** 予定を 1 件読む。見つからない・消してあるなら `null`。 */
+  get(p: ConnectorPrincipal, q: { eventId: string }): Promise<CalendarEvent | null>;
+  /** 本人のカレンダーの一覧に出ている会議室（仕様書 第37.19.3節）。 */
+  rooms(p: ConnectorPrincipal): Promise<CalendarRoom[]>;
   /**
    * 参加者の埋まっている時間帯を返す。
    *
@@ -309,15 +327,23 @@ export interface CalendarConnector {
    *
    * `location`・`description` は任意（会議室の予約で、予約したものの名前と場所を入れる。仕様書 第37.6節）。
    * `allDay` なら終日の予定にし、`start` は日（`YYYY-MM-DD`）、`end` はその次の日（プロジェクトの作業の期日。第62.18.6節）。
+   * `rooms` は足す会議室のアドレス（会議室のアドレスでなければ例外にする）。
    */
   create(
     p: ConnectorPrincipal,
-    ev: { title: string; start: string; end: string; attendees: string[]; location?: string; description?: string; allDay?: boolean },
+    ev: { title: string; start: string; end: string; attendees: string[]; rooms?: string[]; location?: string; description?: string; allDay?: boolean },
   ): Promise<{ eventId: string }>;
-  /** 予定を変える。参加者に変更の通知が届く。見つからなければ `null`。`allDay` は作るときと同じ。 */
+  /**
+   * 予定を変える。参加者に変更の通知が届く（`quiet` なら送らない）。見つからなければ `null`。`allDay` は作るときと同じ。
+   *
+   * `attendees` は人だけで、足してある会議室は残る。会議室は `rooms` で足す・外す。
+   */
   update(
     p: ConnectorPrincipal,
-    ev: { eventId: string; title?: string; start?: string; end?: string; attendees?: string[]; location?: string; description?: string; allDay?: boolean },
+    ev: {
+      eventId: string; title?: string; start?: string; end?: string; attendees?: string[]; rooms?: { add?: string[]; remove?: string[] };
+      location?: string; description?: string; allDay?: boolean; quiet?: boolean;
+    },
   ): Promise<{ eventId: string } | null>;
   /** 予定を取り消す。参加者に取り消しの通知が届く。見つからなければ `null`。 */
   cancel(p: ConnectorPrincipal, ev: { eventId: string }): Promise<{ eventId: string } | null>;

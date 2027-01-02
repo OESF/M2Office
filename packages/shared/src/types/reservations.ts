@@ -30,6 +30,8 @@ export interface ReservableItem {
   sortOrder: number;
   /** 止めたものは新しく予約できない */
   status: 'active' | 'stopped';
+  /** つないだ Google の会議室のアドレス（つないでいなければ `null`。第37.19.3節） */
+  googleRoom: string | null;
   createdBy: string;
   createdAt: string;
 }
@@ -57,10 +59,33 @@ export interface Reservation {
   seriesDay: string | null;
   /** 繰り返しの中で、その回だけを人が変えた・取り消した（まとめて変えるときに動かさない。第37.19.2節） */
   byHand: boolean;
+  /** つないだ会議室の返事（受けた・待ち）。`null` は、会議室にまだ頼んでいないか、つないでいないもの（第37.19.3節） */
+  roomAnswer: 'accepted' | 'waiting' | null;
+  /** `calendarEventId` が会議の予定そのものか（取り消すときに、予定を消さず会議室だけを外す） */
+  meetingEvent: boolean;
   createdBy: string;
   updatedBy: string;
   createdAt: string;
   updatedAt: string;
+}
+
+/** Google を読めたか。`not-connected` は本人が接続していない、`failed` は届かない。 */
+export type GoogleRoomState = 'ok' | 'not-connected' | 'failed';
+
+/** つないだ会議室の、Google で直接取ってある時間（題名と取った人は持たない。第37.19.3節）。 */
+export interface RoomUse {
+  itemId: string;
+  startAt: string;
+  endAt: string;
+}
+
+/** Google で見つけた会議室（第37.19.3節）。 */
+export interface FoundRoom {
+  email: string;
+  name: string;
+  capacity: number | null;
+  /** もうつないでいる予約できるもの */
+  itemId: string | null;
 }
 
 /** 会社の設定（入り切りだけ。予約できるものは表に持つ）。 */
@@ -181,6 +206,8 @@ export interface ReservationSeriesChanged {
   kept: KeptOccurrence[];
   /** 新しく取ろうとして、重なって取れなかった日 */
   skipped: string[];
+  /** 会議室の返事を待っている回の数（Google の会議室だけ） */
+  waiting: number;
   /** カレンダーに写せなかった回があれば、その理由 */
   calendar: 'added' | 'not-connected' | 'failed';
 }
@@ -188,6 +215,9 @@ export interface ReservationSeriesChanged {
 const mdOf = (day: string) => `${Number(day.slice(5, 7))}/${Number(day.slice(8, 10))}`;
 /** 日付を並べる。多ければ後ろを数で示す。 */
 const someDays = (days: string[]) => (days.length > 10 ? `${days.slice(0, 10).map(mdOf).join('、')} ほか ${days.length - 10} 回` : days.map(mdOf).join('、'));
+
+/** 繰り返しの、会議室の返事を待っている回の文（無ければ空）。 */
+export const seriesWaitingText = (n: number) => (n ? `会議室の返事を待っている回が ${n} 回あります（断られた回があればお知らせします）。` : '');
 
 /** まとめて変えた結果を文にする（画面と秘書で同じ文を出す）。 */
 export function reservationSeriesChangedText(r: ReservationSeriesChanged): string {
@@ -204,6 +234,7 @@ export function reservationSeriesChangedText(r: ReservationSeriesChanged): strin
     past ? `変えた先の時間が過ぎているため、前のまま残した回: ${past}。` : '',
     byHand ? `1 回だけ直してあるため、そのまま残した回: ${byHand}。` : '',
     r.skipped.length ? `ほかの予約と重なって取れなかった日: ${someDays(r.skipped)}。` : '',
+    seriesWaitingText(r.waiting),
     r.calendar === 'failed' ? 'カレンダーの予定には、直せなかった回があります。' : '',
   ].join('');
 }

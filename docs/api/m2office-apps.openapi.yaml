@@ -639,7 +639,7 @@ paths:
       tags: [予約]
       operationId: getAvailability
       summary: 予約の空きを読む（機能 reservations.book）
-      description: 承認した予約できるもの（会議室・車・備品など）と、埋まっている時間だけを返します。予約した人の名前と用件は返しません。一度に読めるのは 15 日までです。予約の管理を入れた会社でだけ使えます。
+      description: 承認した予約できるもの（会議室・車・備品など）と、埋まっている時間だけを返します。予約した人の名前と用件は返しません。一度に読めるのは 15 日までです。予約の管理を入れた会社でだけ使えます。`googleRoom` が true のものは Google の会議室で、Google カレンダーから直接取った時間は `busy` に入りません。空いているかは、予約を入れるときに確かめます。
       parameters:
         - name: from
           in: query
@@ -669,6 +669,7 @@ paths:
       summary: 予約を入れる（機能 reservations.book）
       description: |
         結び付いた本人（機能 accounts.link）として予約を入れ、本人の Google カレンダーに予定を入れます（`calendar` が結果）。1 件 14 日まで・90 日先までです。重なれば 409 と次の空きを返します。
+        Google の会議室（空きの答えの `googleRoom` が true のもの）では、`room` に会議室の返事が入ります。`waiting` は返事を待っているところで、後で断られると予約は取り消され、本人に知らせます。本人が Google に接続していないときと、Google に届かないときは 400 です。
         本人が予約を使えない（利用範囲の外）ときは 403、承認していない予約できるものは 404 です。
       requestBody:
         required: true

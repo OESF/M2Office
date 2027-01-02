@@ -9,9 +9,10 @@
 import type { Repository } from '../../repository/types.js';
 import type { SecretBox } from '../../secrets/box.js';
 import {
-  ConnectorUnavailableError, type BusySlot, type CalendarEvent, type ConnectorPrincipal, type MailAttachment, type MailAttachmentList, type MailAttachmentQuery, type MailHead, type MailMessage,
+  ConnectorUnavailableError, type BusySlot, type CalendarConnector, type CalendarEvent, type CalendarRoom, type ConnectorPrincipal, type MailAttachment, type MailAttachmentList, type MailAttachmentQuery, type MailHead, type MailMessage,
   type MailSummary, type TaskItem, type WorkspaceConnector,
 } from '../types.js';
+import { isRoomAddress, nextAttendees, roomAddresses, splitAttendees, type GoogleAttendee } from './rooms.js';
 import { GOOGLE_API_ENDPOINTS, GoogleTokenSource, callGoogle, type GoogleApiEndpoints } from './http.js';
 import { buildRawMessage, decodeEntities, decodeHeaderWords, extractBody, extractHtml, fromBase64Url, inlineCidImages, header, isBulkMail, mailAttachmentListOf, senderAuthenticated, type GmailPart } from './mime.js';
 import { externalOf, pickSpace, spaceIdOf, toChatText } from './chat.js';
@@ -91,6 +92,9 @@ interface GTask {
   webViewLink?: string;
 }
 
+/** 空き時間を 1 回に調べられるカレンダーの数（Google の決まり）。 */
+const FREE_BUSY_MAX = 50;
+
 /** カレンダーの予定（必要なところだけ）。 */
 interface GcalEvent {
   id: string;
@@ -100,7 +104,9 @@ interface GcalEvent {
   location?: string;
   start?: { dateTime?: string; date?: string };
   end?: { dateTime?: string; date?: string };
-  attendees?: { email?: string }[];
+  attendees?: GoogleAttendee[];
+  /** `cancelled` は消した予定（ID で読むと返ることがある） */
+  status?: string;
 }
 
 /** 並べて処理する。`limit` 個ずつ同時に走らせ、順番は保つ。 */
@@ -412,15 +418,26 @@ export class GoogleWorkspaceConnector implements WorkspaceConnector {
       const res = await this.cal(p, `/calendars/primary/events?${q}`);
       return ((res?.['items'] ?? []) as GcalEvent[]).map(toEvent);
     },
+    get: async (p: ConnectorPrincipal, q: { eventId: string }): Promise<CalendarEvent | null> => {
+      const res = await this.cal(p, `/calendars/primary/events/${encodeURIComponent(q.eventId)}`) as GcalEvent | null;
+      return res && res.status !== 'cancelled' ? toEvent(res) : null;
+    },
+    rooms: async (p: ConnectorPrincipal): Promise<CalendarRoom[]> => {
+      const res = await this.cal(p, '/users/me/calendarList?maxResults=250&showHidden=true');
+      return ((res?.['items'] ?? []) as { id?: string; summary?: string }[]).filter((c) => isRoomAddress(c.id ?? '')).map((c) => ({ email: c.id!.toLowerCase(), name: c.summary ?? '' }));
+    },
     freeBusy: async (p: ConnectorPrincipal, q: { emails: string[]; from: string; to: string }) => {
-      const res = await this.cal(p, '/freeBusy', {
-        method: 'POST',
-        body: {
-          timeMin: new Date(q.from).toISOString(), timeMax: new Date(q.to).toISOString(), timeZone: 'Asia/Tokyo',
-          items: q.emails.map((id) => ({ id })),
-        },
-      });
-      const cals = (res?.['calendars'] ?? {}) as Record<string, { busy?: { start: string; end: string }[]; errors?: unknown[] }>;
+      const cals: Record<string, { busy?: { start: string; end: string }[]; errors?: unknown[] }> = {};
+      for (let i = 0; i < q.emails.length; i += FREE_BUSY_MAX) {
+        const res = await this.cal(p, '/freeBusy', {
+          method: 'POST',
+          body: {
+            timeMin: new Date(q.from).toISOString(), timeMax: new Date(q.to).toISOString(), timeZone: 'Asia/Tokyo',
+            items: q.emails.slice(i, i + FREE_BUSY_MAX).map((id) => ({ id })),
+          },
+        });
+        Object.assign(cals, res?.['calendars'] ?? {});
+      }
       const busy: BusySlot[] = [];
       const unknown: string[] = [];
       for (const email of q.emails) {
@@ -431,19 +448,20 @@ export class GoogleWorkspaceConnector implements WorkspaceConnector {
       }
       return { busy, unknown };
     },
-    create: async (p: ConnectorPrincipal, ev: { title: string; start: string; end: string; attendees: string[]; location?: string; description?: string; allDay?: boolean }) => {
+    create: async (p: ConnectorPrincipal, ev: { title: string; start: string; end: string; attendees: string[]; rooms?: string[]; location?: string; description?: string; allDay?: boolean }) => {
       const when = (v: string) => (ev.allDay ? { date: v.slice(0, 10) } : { dateTime: v, timeZone: 'Asia/Tokyo' });
       const res = await this.cal(p, '/calendars/primary/events?sendUpdates=all', {
         method: 'POST',
         body: {
           summary: ev.title, start: when(ev.start), end: when(ev.end),
-          attendees: ev.attendees.map((email) => ({ email })),
+          attendees: [...ev.attendees.map((email) => ({ email })), ...roomAddresses(ev.rooms).map((email) => ({ email, resource: true }))],
           ...(ev.location ? { location: ev.location } : {}), ...(ev.description ? { description: ev.description } : {}),
         },
       });
       return { eventId: String(res?.['id'] ?? '') };
     },
-    update: async (p: ConnectorPrincipal, ev: { eventId: string; title?: string; start?: string; end?: string; attendees?: string[]; location?: string; description?: string; allDay?: boolean }) => {
+    update: async (p: ConnectorPrincipal, ev: Parameters<CalendarConnector['update']>[1]) => {
+      const path = `/calendars/primary/events/${encodeURIComponent(ev.eventId)}`;
       const when = (v: string) => (ev.allDay ? { date: v.slice(0, 10) } : { dateTime: v, timeZone: 'Asia/Tokyo' });
       const body: Record<string, unknown> = {};
       if (ev.title !== undefined) body['summary'] = ev.title;
@@ -451,8 +469,13 @@ export class GoogleWorkspaceConnector implements WorkspaceConnector {
       if (ev.description !== undefined) body['description'] = ev.description;
       if (ev.start !== undefined) body['start'] = when(ev.start);
       if (ev.end !== undefined) body['end'] = when(ev.end);
-      if (ev.attendees !== undefined) body['attendees'] = ev.attendees.map((email) => ({ email }));
-      const res = await this.cal(p, `/calendars/primary/events/${encodeURIComponent(ev.eventId)}?sendUpdates=all`, { method: 'PATCH', body });
+      if (ev.attendees !== undefined || ev.rooms) {
+        // 参加者は一覧ごと置き換わる。足してある会議室と、いる人の返事を消さないよう、いまの一覧から作る
+        const now = await this.cal(p, path) as GcalEvent | null;
+        if (!now || now.status === 'cancelled') return null;
+        body['attendees'] = nextAttendees(now.attendees ?? [], ev.attendees, ev.rooms);
+      }
+      const res = await this.cal(p, `${path}?sendUpdates=${ev.quiet ? 'none' : 'all'}`, { method: 'PATCH', body });
       return res ? { eventId: String(res['id'] ?? ev.eventId) } : null;
     },
     cancel: async (p: ConnectorPrincipal, ev: { eventId: string }) => {
@@ -712,7 +735,7 @@ function toEvent(e: GcalEvent): CalendarEvent {
     title: e.summary || '（件名なし）',
     start: e.start?.dateTime ?? (e.start?.date ? midnightJst(e.start.date) : ''),
     end: e.end?.dateTime ?? (e.end?.date ? midnightJst(e.end.date) : ''),
-    attendees: (e.attendees ?? []).map((a) => a.email).filter((x): x is string => !!x),
+    ...splitAttendees(e.attendees),
     location: e.location ?? null,
     ...(allDay ? { allDay: true } : {}),
     ...(e.htmlLink ? { url: e.htmlLink } : {}),

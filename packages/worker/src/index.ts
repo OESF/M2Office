@@ -395,9 +395,9 @@ const contracts = new ContractService({
     return typeof v === 'string' && v ? v : null;
   },
 });
-// 予約（第37章）。ワーカーは終わって 1 年を過ぎた予約を消すだけ
+// 予約（第37章）。終わって 1 年を過ぎた予約を消すのと、つないだ Google の会議室の見直し（第37.19.3節）
 const reservationStore = new PostgresReservationStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office');
-const reservations = new ReservationService({ store: reservationStore, repo, calendar: connector.calendar, logger: log });
+const reservations = new ReservationService({ store: reservationStore, repo, calendar: connector.calendar, logger: log, patrol: googleAgent.patrol });
 // AI の受付（第56章）。返事の無い受付の見回り（2 分で代わりの人・5 分で応答なし）、カレンダーの予定から来訪の予定の候補を作る、古い記録の片付け
 const receptionStore = new PostgresReceptionStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office');
 const reception = new ReceptionService({
@@ -1055,6 +1055,11 @@ const salesWatch = new SalesDocWatch({
 /** 終わって 1 年を過ぎた予約を消す間隔（第37.11節。1 日に 1 回で足りる）。 */
 const RESERVATION_PURGE_INTERVAL_MS = 86_400_000;
 let lastReservationPurge = 0;
+/** つないだ Google の会議室の、返事を待っている予約を見る間隔。1 時間に 1 度は、これからの予約をすべて見直す（仕様書 第37.19.3節）。 */
+const ROOM_FOLLOW_INTERVAL_MS = 600_000;
+const ROOM_FOLLOW_ALL_MS = 3_600_000;
+let lastRoomFollow = 0;
+let lastRoomFollowAll = 0;
 /** 補助金・助成金の月の調べものと締め切りの知らせを見る間隔（第39.7節。既定は 1 時間）。 */
 const SUBSIDY_INTERVAL_MS = Number(process.env['SUBSIDY_INTERVAL_MS'] ?? 3_600_000);
 let lastSubsidyCheck = 0;
@@ -2450,6 +2455,19 @@ async function patrolOnce(): Promise<void> {
       if (removed > 0) log.info('終わって 1 年を過ぎた予約を消しました', { removed });
     } catch (err) {
       log.warn('終わった予約の片付けに失敗しました', { err });
+    }
+  }
+
+  // つないだ Google の会議室の返事と、Google の側で動かした・消した予定に、予約を合わせる（第37.19.3節）
+  if (Date.now() - lastRoomFollow >= ROOM_FOLLOW_INTERVAL_MS) {
+    lastRoomFollow = Date.now();
+    const all = Date.now() - lastRoomFollowAll >= ROOM_FOLLOW_ALL_MS;
+    if (all) lastRoomFollowAll = Date.now();
+    try {
+      const changed = await reservations.followRooms(all, new Date());
+      if (changed > 0) log.info('会議室の予約を Google に合わせました', { changed });
+    } catch (err) {
+      log.warn('会議室の予約の見直しに失敗しました', { err });
     }
   }
 

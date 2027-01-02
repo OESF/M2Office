@@ -386,7 +386,12 @@ export function appFunctionsRoute(deps: AppDeps) {
     return c.body(null, 204);
   });
 
-  /** 予約の空き（`reservations.book`）。予約できるものと埋まっている時間だけ。予約した人の名前と用件は返さない。 */
+  /**
+   * 予約の空き（`reservations.book`）。予約できるものと埋まっている時間だけ。予約した人の名前と用件は返さない。
+   *
+   * @remarks アプリには Google の許可が無いので、`googleRoom` が真のもの（Google につないだ会議室）の `busy` には、Google で直接取った時間は入らない。
+   *   空いているかは予約するときに本人の Google で確かめ、埋まっていれば 409 になる
+   */
   app.get('/reservations/availability', async (c, next) => {
     const a = appOf(c);
     if (!a) return next();
@@ -406,6 +411,7 @@ export function appFunctionsRoute(deps: AppDeps) {
       from: new Date(from).toISOString(), to: new Date(to).toISOString(),
       items: items.map((i) => ({
         id: i.id, name: i.name, kind: i.kind, capacity: i.capacity,
+        ...(i.googleRoom ? { googleRoom: true } : {}),
         busy: booked.filter((r) => r.itemId === i.id).map((r) => ({ startAt: r.startAt, endAt: r.endAt })),
       })),
     });
@@ -433,7 +439,7 @@ export function appFunctionsRoute(deps: AppDeps) {
       if ('error' in r) return { status: 400, body: { error: r.error } };
       if ('conflict' in r) return { status: 409, body: { error: 'その時間はもう埋まっています', nextFree: r.conflict.nextFree } };
       await deps.apps.store.addRef(tenant.id, a.appId, 'reservation', r.reservation.id, new Date().toISOString());
-      return { status: 201, body: { id: r.reservation.id, itemId: r.reservation.itemId, startAt: r.reservation.startAt, endAt: r.reservation.endAt, calendar: r.calendar } };
+      return { status: 201, body: { id: r.reservation.id, itemId: r.reservation.itemId, startAt: r.reservation.startAt, endAt: r.reservation.endAt, calendar: r.calendar, ...(r.reservation.roomAnswer ? { room: r.reservation.roomAnswer } : {}) } };
     });
   });
 

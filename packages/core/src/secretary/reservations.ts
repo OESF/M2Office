@@ -8,7 +8,7 @@
  */
 
 import {
-  RESERVABLE_KIND_LABELS, RESERVATION_WEEKDAYS, reservationRuleText, reservationSeriesChangedText,
+  RESERVABLE_KIND_LABELS, RESERVATION_WEEKDAYS, reservationRuleText, reservationSeriesChangedText, seriesWaitingText,
   type ReservableItem, type ReservableKind, type Reservation, type ReservationRule, type ReservationSeries, type ReservationSeriesChange,
 } from '@m2office/shared';
 import type { LlmProvider } from '../llm/provider.js';
@@ -423,7 +423,9 @@ function bookText(r: BookResult | NoneFree | { error: string }, kindLabel: strin
       c.others.length ? `同じ時間に空いている${RESERVABLE_KIND_LABELS[r.item.kind]}: ${c.others.map((o) => o.name).join('、')}。` : '',
     ].join('');
   }
-  return `${r.item.name}を ${jstRange(r.reservation.startAt, r.reservation.endAt)} で取りました${cap(r.item)}。${calendarNote(r.calendar)}`;
+  const when = jstRange(r.reservation.startAt, r.reservation.endAt);
+  if (r.reservation.roomAnswer === 'waiting') return `${r.item.name}を ${when} で頼みました${cap(r.item)}。会議室の返事を待っています。返事が来たらお知らせします。`;
+  return `${r.item.name}を ${when} で取りました${cap(r.item)}。${calendarNote(r.calendar)}`;
 }
 
 /** 依頼に当たる本人の予約（いま使っているものと、これからのもの）。 */
@@ -491,13 +493,18 @@ export async function answerReservation(
     const from = `${ask.date}T00:00:00+09:00`;
     const to = `${shiftDate(ask.date, ask.days)}T00:00:00+09:00`;
     const shown = active.filter((i) => (ask.item ? i.name === ask.item : !ask.itemKind || i.kind === ask.itemKind));
+    const google = await deps.service.googleUses(who, { from, to });
     const list = await deps.service.list(who, { from, to });
     const head = ask.days === 1 ? `${Number(ask.date.slice(5, 7))}/${Number(ask.date.slice(8, 10))}` : `${Number(ask.date.slice(5, 7))}/${Number(ask.date.slice(8, 10))} からの 1 週間`;
     const lines = shown.map((i) => {
-      const rs = list.filter((r) => r.itemId === i.id);
-      return rs.length
-        ? `- ${i.name}${cap(i)}: ${rs.map((r) => `${ask.days === 1 ? jstRange(r.startAt, r.endAt).split(' ')[1] : jstRange(r.startAt, r.endAt)} ${r.userName}${r.purpose ? `（${r.purpose}）` : ''}`).join('、')}`
-        : `- ${i.name}${cap(i)}: 予約なし`;
+      const unread = i.googleRoom && (google.state !== 'ok' || google.unseen.includes(i.id));
+      const rs = [
+        ...list.filter((r) => r.itemId === i.id).map((r) => ({ ...r, by: ` ${r.userName}${r.purpose ? `（${r.purpose}）` : ''}` })),
+        ...google.uses.filter((u) => u.itemId === i.id).map((u) => ({ ...u, by: ' 使用中' })),
+      ].sort((a, b) => a.startAt.localeCompare(b.startAt));
+      const body = rs.map((r) => `${ask.days === 1 ? jstRange(r.startAt, r.endAt).split(' ')[1] : jstRange(r.startAt, r.endAt)}${r.by}`).join('、') || (unread ? '' : '予約なし');
+      const note = !unread ? '' : google.state === 'not-connected' ? 'Google に接続すると空きが分かります' : 'Google での空きは確かめられません';
+      return `- ${i.name}${cap(i)}: ${[body, note].filter(Boolean).join('。')}`;
     });
     return { kind: ask.kind, text: lines.length ? `${head}の予約:\n${lines.join('\n')}` : '当てはまる予約できるものがありません。' };
   }
@@ -525,7 +532,7 @@ export async function answerReservation(
       const skipped = r.skipped.map((d) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`).join('、');
       return {
         kind: ask.kind,
-        text: `${r.item.name}を${reservationRuleText(r.series)}で取りました（90 日先までの ${r.booked} 回。その先は毎日足していきます）。${skipped ? `ほかの予約と重なって取れなかった日: ${skipped}。` : ''}`,
+        text: `${r.item.name}を${reservationRuleText(r.series)}で取りました（90 日先までの ${r.booked} 回。その先は毎日足していきます）。${skipped ? `ほかの予約と重なって取れなかった日: ${skipped}。` : ''}${seriesWaitingText(r.waiting)}`,
       };
     }
     if (ask.item) {
@@ -565,6 +572,6 @@ export async function answerReservation(
     endAt = e ? new Date(at(date, e)).toISOString() : new Date(Date.parse(startAt) + len).toISOString();
   }
   const r = await deps.service.change(who, target.id, { startAt, endAt });
-  if ('reservation' in r) return { kind: ask.kind, text: `${r.item.name}の予約を ${jstRange(r.reservation.startAt, r.reservation.endAt)} に変えました。${calendarNote(r.calendar)}` };
+  if ('reservation' in r) return { kind: ask.kind, text: `${r.item.name}の予約を ${jstRange(r.reservation.startAt, r.reservation.endAt)} に変えました。${r.reservation.roomAnswer === 'waiting' ? '会議室の返事を待っています。断られたらお知らせします。' : calendarNote(r.calendar)}` };
   return { kind: ask.kind, text: bookText(r, item ? RESERVABLE_KIND_LABELS[item.kind] : 'もの') };
 }

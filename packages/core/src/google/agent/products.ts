@@ -45,7 +45,7 @@ export const GOOGLE_MCP_PRODUCTS: Readonly<Record<GoogleMcpProduct, GoogleMcpPro
   },
   calendar: {
     label: 'カレンダー', service: 'calendarmcp.googleapis.com', scopes: ['calendar.calendarlist.readonly', 'calendar.events.freebusy', 'calendar.events'],
-    tools: { list_events: read(), get_event: read(), suggest_time: read(), create_event: write(), update_event: write(), delete_event: write() },
+    tools: { list_calendars: read(), list_events: read(), get_event: read(), suggest_time: read(), create_event: write(), update_event: write(), delete_event: write() },
   },
   drive: {
     label: 'ドライブ', service: 'drivemcp.googleapis.com', scopes: ['drive.file'],

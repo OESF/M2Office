@@ -201,6 +201,11 @@ async function fakeGoogle(behave: (s: Seen) => { status: number; json?: unknown 
       });
     }
     if (s.path === '/cal/calendars/primary/events' && s.method === 'POST') return send(200, { id: 'new-1' });
+    if (s.path === '/cal/users/me/calendarList') return send(200, { items: [{ id: 'me@x.example', summary: 'me' }, { id: 'Mihon-R1@resource.calendar.google.com', summary: '大会議室 (8)' }] });
+    if (s.path === '/cal/calendars/primary/events/deleted') return send(200, { id: 'deleted', status: 'cancelled' });
+    if (s.path === '/cal/calendars/primary/events/with-room' && s.method === 'GET') {
+      return send(200, { id: 'with-room', attendees: [{ email: 'a@x.example', responseStatus: 'accepted' }, { email: 'mihon-r1@resource.calendar.google.com', resource: true, displayName: '大会議室 (8)', responseStatus: 'declined' }] });
+    }
     if (s.path === '/cal/calendars/primary/events/gone') return send(410, { error: { code: 410 } });
     if (s.path.startsWith('/cal/calendars/primary/events/') && s.method === 'PATCH') return send(200, { id: s.path.split('/').pop() });
     if (s.path.startsWith('/cal/calendars/primary/events/') && s.method === 'DELETE') return send(204);
@@ -472,6 +477,25 @@ test('カレンダー: 作成・変更・取り消しは参加者に知らせる
     assert.deepEqual(g.seen.find((s) => s.method === 'PATCH')!.body, { summary: '変更' }, '渡したものだけを変える');
     assert.deepEqual(await c.calendar.cancel(P, { eventId: 'e1' }), { eventId: 'e1' });
     assert.equal(await c.calendar.cancel(P, { eventId: 'gone' }), null, '取り消し済み（410）は見つからない扱い');
+  });
+});
+
+test('カレンダー: 会議室は参加者と分けて読み、人だけを変えても外さない。空きは 50 件ずつ読む（仕様書 第37.19.3節）', async () => {
+  await withConnector(async (c, g) => {
+    const [R1, R2] = ['mihon-r1@resource.calendar.google.com', 'mihon-r2@resource.calendar.google.com'];
+    assert.deepEqual(await c.calendar.rooms(P), [{ email: R1, name: '大会議室 (8)' }]);
+    const e = (await c.calendar.get(P, { eventId: 'with-room' }))!;
+    assert.deepEqual([e.attendees, e.rooms], [['a@x.example'], [{ email: R1, name: '大会議室 (8)', answer: 'declined' }]]);
+    assert.equal(await c.calendar.get(P, { eventId: 'deleted' }), null, '消した予定は見つからない扱い');
+    await c.calendar.create(P, { title: 'x', start: '2026-09-30T10:00:00+09:00', end: '2026-09-30T11:00:00+09:00', attendees: [], rooms: [R1] });
+    assert.deepEqual(g.seen.at(-1)!.body.attendees, [{ email: R1, resource: true }]);
+    await c.calendar.update(P, { eventId: 'with-room', attendees: ['a@x.example', 'b@x.example'] });
+    assert.deepEqual(g.seen.at(-1)!.body.attendees.map((a: { email: string; responseStatus?: string }) => [a.email, a.responseStatus]), [['a@x.example', 'accepted'], ['b@x.example', undefined], [R1, 'declined']]);
+    await c.calendar.update(P, { eventId: 'with-room', rooms: { add: [R2], remove: [R1] }, quiet: true });
+    assert.deepEqual([g.seen.at(-1)!.body.attendees[1], g.seen.at(-1)!.query.get('sendUpdates')], [{ email: R2, resource: true }, 'none']);
+    await assert.rejects(c.calendar.update(P, { eventId: 'with-room', rooms: { add: ['a@x.example'] } }), /会議室のアドレスではありません/);
+    await c.calendar.freeBusy(P, { emails: Array.from({ length: 60 }, (_, i) => `p${i}@x.example`), from: '2026-09-26', to: '2026-09-27' });
+    assert.deepEqual(g.seen.filter((s) => s.path === '/cal/freeBusy').map((s) => s.body.items.length), [50, 10]);
   });
 });
 

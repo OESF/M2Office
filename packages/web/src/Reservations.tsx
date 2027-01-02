@@ -2,12 +2,13 @@
  * @file 予約の画面（仕様書 第37.8節）。日ごとの表（縦に時刻、横に予約できるもの。空いている所を押すか、なぞって選ぶと予約の欄が開く）・
  * 週の表・スマホでは今日と明日を縦に並べる・予約の 1 件（変える・取り消す・終わった。繰り返しは、この回だけか、この回から後すべてか）・自分の予約・予約できるもの（管理者）。
  *
+ * Google につないだ会議室には、Google で直接取ってある時間を「使用中」と重ねる（第37.19.3節。表を出した後から読む）。
  * 重なって断られたら、次に空いている時間と、同じ種類で空いているほかのものを出し、押せばそれで取る。説明文は常に出さない（原則 u11）。
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import {
-  RESERVABLE_KIND_LABELS, RESERVATION_RULE_LABELS, reservationSeriesChangedText, type ReservableItem, type ReservableKind, type Reservation, type ReservationConflict, type ReservationRule, type ReservationSeries,
+  RESERVABLE_KIND_LABELS, RESERVATION_RULE_LABELS, reservationSeriesChangedText, seriesWaitingText, type FoundRoom, type GoogleRoomState, type ReservableItem, type ReservableKind, type Reservation, type ReservationConflict, type ReservationRule, type ReservationSeries, type RoomUse,
 } from '@m2office/shared';
 import { api, ApiError, describeError } from './api.js';
 import { SortableList } from './Sortable.js';
@@ -43,6 +44,16 @@ function NoteText({ note: given }: { note: Note }) {
   return note ? <p className={`rsv-note is-${note.kind}`} role={note.kind === 'error' ? 'alert' : 'status'}>{note.text}</p> : null;
 }
 
+/** つないだ会議室の、Google で直接取ってある時間と、読めたか。 */
+interface GoogleUses { state: GoogleRoomState; uses: RoomUse[]; unseen: string[] }
+const NO_USES: GoogleUses = { state: 'ok', uses: [], unseen: [] };
+/** 空きを確かめられない会議室に付ける印（説明は重ねたときだけ）。 */
+function UnreadMark({ item, google }: { item: ReservableItem; google: GoogleUses }) {
+  if (!item.googleRoom || (google.state === 'ok' && !google.unseen.includes(item.id))) return null;
+  return <small className="muted" title={google.state === 'not-connected' ? 'Google に接続すると空きが分かります' : 'いま Google で空きを確かめられません'}> 空き不明</small>;
+}
+const waitingMark = (r: Reservation) => (r.roomAnswer === 'waiting' ? '（返事待ち）' : '');
+
 /** 予約の欄に入れる下書き。 */
 interface Draft { id: string | null; itemId: string; date: string; start: string; end: string; purpose: string; repeat?: ReservationRule | ''; until?: string;
   /** 繰り返しの 1 回を変えるとき、その繰り返しと、決まりの上の日。`all` なら、この回から後をすべて変える（第37.19.2節） */
@@ -73,6 +84,8 @@ export function Reservations({ userId, changeKey }: {
   const [date, setDate] = useState(() => dayOf(new Date()));
   const [kind, setKind] = useState<ReservableKind | ''>('');
   const [data, setData] = useState<{ items: ReservableItem[]; reservations: Reservation[]; admin: boolean } | null>(null);
+  const [google, setGoogle] = useState<GoogleUses>(NO_USES);
+  const loads = useRef(0);
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
@@ -87,10 +100,22 @@ export function Reservations({ userId, changeKey }: {
   const first = !narrow && mode === 'week' ? shift(date, -((new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7)) : narrow ? dayOf(new Date()) : date;
 
   const load = useCallback(() => {
-    api.reservations.list(isoOf(first, '00:00'), isoOf(shift(first, days), '00:00'))
-      .then((r) => { setData(r); setError(null); })
-      .catch((e) => setError(describeError(e, '読めませんでした')));
-    api.reservations.mine().then((r) => setMine(r.reservations)).catch(() => undefined);
+    const turn = ++loads.current;
+    const [from, to] = [isoOf(first, '00:00'), isoOf(shift(first, days), '00:00')];
+    const read = async () => {
+      const r = await api.reservations.list(from, to);
+      if (turn === loads.current) { setData(r); setError(null); }
+      void api.reservations.mine().then((m) => { if (turn === loads.current) setMine(m.reservations); }).catch(() => undefined);
+      return r;
+    };
+    read().then(async (r) => {
+      // Google は返事が遅いことがあるので、表を出した後から重ねる
+      if (!r.items.some((i) => i.googleRoom)) { setGoogle(NO_USES); return; }
+      const g = await api.reservations.googleUses(from, to).catch(() => ({ state: 'failed' as const, uses: [], unseen: [], changed: false }));
+      if (turn !== loads.current) return;
+      setGoogle(g);
+      if (g.changed) await read();
+    }).catch((e) => { if (turn === loads.current) setError(describeError(e, '読めませんでした')); });
   }, [first, days]);
   useEffect(load, [load]);
   useEffect(() => { if (changeKey) load(); }, [changeKey]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -151,11 +176,11 @@ export function Reservations({ userId, changeKey }: {
           onDone={done} onError={(text) => setNote({ kind: 'error', text })} />
       )}
       {narrow
-        ? <MobileList first={first} items={items} reservations={data.reservations} onPick={setSelected} onNew={(itemId, d) => open({ id: null, itemId, date: d, start: nextQuarter(d), end: hhmmOf(Math.min(minutesOf(nextQuarter(d)) + 60, 24 * 60)), purpose: '' })} />
+        ? <MobileList first={first} items={items} reservations={data.reservations} google={google} onPick={setSelected} onNew={(itemId, d) => open({ id: null, itemId, date: d, start: nextQuarter(d), end: hhmmOf(Math.min(minutesOf(nextQuarter(d)) + 60, 24 * 60)), purpose: '' })} />
         : mode === 'day'
-          ? <DayGrid date={first} items={items} reservations={data.reservations} userId={userId} onPick={setSelected}
+          ? <DayGrid date={first} items={items} reservations={data.reservations} google={google} userId={userId} onPick={setSelected}
             onSelect={(itemId, start, end) => open({ id: null, itemId, date: first, start, end, purpose: '' })} />
-          : <WeekGrid first={first} items={items} reservations={data.reservations} userId={userId} onPick={setSelected}
+          : <WeekGrid first={first} items={items} reservations={data.reservations} google={google} userId={userId} onPick={setSelected}
             onNew={(itemId, d) => open({ id: null, itemId, date: d, start: '09:00', end: '10:00', purpose: '' })} />}
       {mine.length > 0 && (
         <section className="rsv-mine">
@@ -163,7 +188,7 @@ export function Reservations({ userId, changeKey }: {
           <Pager page={mineP} total={mine.length} onPage={setMinePage} />
           <ul>
             {mineShown.map((r) => (
-              <li key={r.id}><button className="link" onClick={() => { setDraft(null); setSelected(r.id); }}>{rangeLabel(r)} {byId.get(r.itemId)?.name ?? ''}</button>{r.purpose && <span className="muted"> {r.purpose}</span>}</li>
+              <li key={r.id}><button className="link" onClick={() => { setDraft(null); setSelected(r.id); }}>{rangeLabel(r)} {byId.get(r.itemId)?.name ?? ''}{waitingMark(r)}</button>{r.purpose && <span className="muted"> {r.purpose}</span>}</li>
             ))}
           </ul>
           {mineShown.length > 10 && <Pager page={mineP} total={mine.length} onPage={setMinePage} />}
@@ -181,17 +206,26 @@ function nextQuarter(date: string): string {
 }
 
 /** 日の表。縦に時刻、横に予約できるもの。空いている所を押すと 1 時間、なぞるとその幅で予約の欄を開く。 */
-function DayGrid({ date, items, reservations, userId, onPick, onSelect }: {
-  date: string; items: ReservableItem[]; reservations: Reservation[]; userId: string;
+function DayGrid({ date, items, reservations, google, userId, onPick, onSelect }: {
+  date: string; items: ReservableItem[]; reservations: Reservation[]; google: GoogleUses; userId: string;
   onPick: (id: string) => void; onSelect: (itemId: string, start: string, end: string) => void;
 }) {
   const dayStart = Date.parse(isoOf(date, '00:00'));
   const mins = (iso: string) => Math.max(0, Math.min(24 * 60, Math.round((Date.parse(iso) - dayStart) / 60_000)));
-  const todays = reservations.filter((r) => Date.parse(r.endAt) > dayStart && Date.parse(r.startAt) < dayStart + 86_400_000);
+  const today = (r: { startAt: string; endAt: string }) => Date.parse(r.endAt) > dayStart && Date.parse(r.startAt) < dayStart + 86_400_000;
+  const todays = reservations.filter(today);
+  const uses = google.uses.filter(today);
   // ふだんは 7 時から 21 時。外にかかる予約があれば広げる
-  const from = Math.min(7 * 60, ...todays.map((r) => Math.floor(mins(r.startAt) / 60) * 60));
-  const to = Math.max(21 * 60, ...todays.map((r) => Math.ceil(mins(r.endAt) / 60) * 60));
+  const all = [...todays, ...uses.filter((u) => items.some((i) => i.id === u.itemId))];
+  const from = Math.min(7 * 60, ...all.map((r) => Math.floor(mins(r.startAt) / 60) * 60));
+  const to = Math.max(21 * 60, ...all.map((r) => Math.ceil(mins(r.endAt) / 60) * 60));
   const height = ((to - from) / SLOT) * SLOT_PX;
+  const box = (r: { startAt: string; endAt: string }) => {
+    const s = mins(r.startAt);
+    const e = Date.parse(r.endAt) >= dayStart + 86_400_000 ? 24 * 60 : mins(r.endAt);
+    return { top: ((s - from) / SLOT) * SLOT_PX, height: Math.max(((e - s) / SLOT) * SLOT_PX - 2, 14) };
+  };
+  const span = (r: { startAt: string; endAt: string }) => `${timeOf(r.startAt)}〜${timeOf(r.endAt) === '00:00' ? '24:00' : timeOf(r.endAt)}`;
   const [drag, setDrag] = useState<{ itemId: string; a: number; b: number } | null>(null);
   const dragRef = useRef(drag);
   dragRef.current = drag;
@@ -212,7 +246,7 @@ function DayGrid({ date, items, reservations, userId, onPick, onSelect }: {
     <div className="rsv-day" style={{ ['--rsv-cols' as string]: String(items.length) }}>
       <div className="rsv-day-head">
         <span />
-        {items.map((i) => <span key={i.id} className="rsv-col-name" title={i.location}>{i.name}{i.capacity ? <small className="muted"> {i.capacity}名</small> : null}</span>)}
+        {items.map((i) => <span key={i.id} className="rsv-col-name" title={i.location}>{i.name}{i.capacity ? <small className="muted"> {i.capacity}名</small> : null}<UnreadMark item={i} google={google} /></span>)}
       </div>
       <div className="rsv-day-body">
         <div className="rsv-hours" style={{ height }}>
@@ -224,17 +258,16 @@ function DayGrid({ date, items, reservations, userId, onPick, onSelect }: {
             onPointerMove={(e) => { if (drag && drag.itemId === item.id) setDrag({ ...drag, b: slotAt(e) }); }}
             onPointerUp={finish}>
             {hours.map((h) => <span key={h} className="rsv-line" style={{ top: ((h - from) / SLOT) * SLOT_PX }} />)}
-            {todays.filter((r) => r.itemId === item.id).map((r) => {
-              const s = mins(r.startAt);
-              const e = Date.parse(r.endAt) >= dayStart + 86_400_000 ? 24 * 60 : mins(r.endAt);
-              return (
-                <button key={r.id} className={`rsv-block${r.userId === userId ? ' is-mine' : ''}`} style={{ top: ((s - from) / SLOT) * SLOT_PX, height: Math.max(((e - s) / SLOT) * SLOT_PX - 2, 14) }}
-                  onClick={() => onPick(r.id)} title={`${timeOf(r.startAt)}〜${timeOf(r.endAt)} ${r.userName}${r.purpose ? ` ${r.purpose}` : ''}`}>
-                  <span>{timeOf(r.startAt)}〜{timeOf(r.endAt) === '00:00' ? '24:00' : timeOf(r.endAt)} {r.userName}</span>
-                  {r.purpose && <span className="muted">{r.purpose}</span>}
-                </button>
-              );
-            })}
+            {todays.filter((r) => r.itemId === item.id).map((r) => (
+              <button key={r.id} className={`rsv-block${r.userId === userId ? ' is-mine' : ''}`} style={box(r)}
+                onClick={() => onPick(r.id)} title={`${span(r)} ${r.userName}${waitingMark(r)}${r.purpose ? ` ${r.purpose}` : ''}`}>
+                <span>{span(r)} {r.userName}{waitingMark(r)}</span>
+                {r.purpose && <span className="muted">{r.purpose}</span>}
+              </button>
+            ))}
+            {uses.filter((u) => u.itemId === item.id).map((u) => (
+              <div key={u.startAt} className="rsv-block is-google" style={box(u)} title={`${span(u)} Google で直接取ってあります`}><span>{span(u)} 使用中</span></div>
+            ))}
             {drag && drag.itemId === item.id && (
               <span className="rsv-drag" style={{ top: ((Math.min(drag.a, drag.b) - from) / SLOT) * SLOT_PX, height: ((Math.abs(drag.b - drag.a) + SLOT) / SLOT) * SLOT_PX }} />
             )}
@@ -246,8 +279,8 @@ function DayGrid({ date, items, reservations, userId, onPick, onSelect }: {
 }
 
 /** 週の表。縦に予約できるもの、横に 7 日。空いている所を押すと、その日の予約の欄を開く。 */
-function WeekGrid({ first, items, reservations, userId, onPick, onNew }: {
-  first: string; items: ReservableItem[]; reservations: Reservation[]; userId: string;
+function WeekGrid({ first, items, reservations, google, userId, onPick, onNew }: {
+  first: string; items: ReservableItem[]; reservations: Reservation[]; google: GoogleUses; userId: string;
   onPick: (id: string) => void; onNew: (itemId: string, date: string) => void;
 }) {
   const dates = Array.from({ length: 7 }, (_, i) => shift(first, i));
@@ -258,17 +291,20 @@ function WeekGrid({ first, items, reservations, userId, onPick, onNew }: {
         <tbody>
           {items.map((item) => (
             <tr key={item.id}>
-              <th scope="row">{item.name}</th>
+              <th scope="row">{item.name}<UnreadMark item={item} google={google} /></th>
               {dates.map((d) => {
                 const start = Date.parse(isoOf(d, '00:00'));
-                const rs = reservations.filter((r) => r.itemId === item.id && Date.parse(r.startAt) < start + 86_400_000 && Date.parse(r.endAt) > start);
+                const here = (r: { itemId: string; startAt: string; endAt: string }) => r.itemId === item.id && Date.parse(r.startAt) < start + 86_400_000 && Date.parse(r.endAt) > start;
+                const rs = reservations.filter(here);
+                const label = (r: { startAt: string; endAt: string }) => `${dayOf(r.startAt) === d ? timeOf(r.startAt) : '〜'}${dayOf(r.endAt) === d || timeOf(r.endAt) === '00:00' ? `-${timeOf(r.endAt) === '00:00' ? '24:00' : timeOf(r.endAt)}` : ''}`;
                 return (
                   <td key={d} className="rsv-week-cell" onClick={(e) => { if (!(e.target as HTMLElement).closest('button')) onNew(item.id, d); }}>
                     {rs.map((r) => (
                       <button key={r.id} className={`rsv-chip${r.userId === userId ? ' is-mine' : ''}`} onClick={() => onPick(r.id)}>
-                        {dayOf(r.startAt) === d ? timeOf(r.startAt) : '〜'}{dayOf(r.endAt) === d || timeOf(r.endAt) === '00:00' ? `-${timeOf(r.endAt) === '00:00' ? '24:00' : timeOf(r.endAt)}` : ''} {r.userName}
+                        {label(r)} {r.userName}{waitingMark(r)}
                       </button>
                     ))}
+                    {google.uses.filter(here).map((u) => <span key={u.startAt} className="rsv-chip is-google">{label(u)} 使用中</span>)}
                   </td>
                 );
               })}
@@ -281,8 +317,8 @@ function WeekGrid({ first, items, reservations, userId, onPick, onNew }: {
 }
 
 /** スマホ。今日と明日を縦に並べる。 */
-function MobileList({ first, items, reservations, onPick, onNew }: {
-  first: string; items: ReservableItem[]; reservations: Reservation[];
+function MobileList({ first, items, reservations, google, onPick, onNew }: {
+  first: string; items: ReservableItem[]; reservations: Reservation[]; google: GoogleUses;
   onPick: (id: string) => void; onNew: (itemId: string, date: string) => void;
 }) {
   return (
@@ -293,11 +329,16 @@ function MobileList({ first, items, reservations, onPick, onNew }: {
           <section key={d}>
             <h2>{d === first ? '今日' : '明日'} {dayLabel(d)}</h2>
             {items.map((item) => {
-              const rs = reservations.filter((r) => r.itemId === item.id && Date.parse(r.startAt) < start + 86_400_000 && Date.parse(r.endAt) > start);
+              const here = (r: { itemId: string; startAt: string; endAt: string }) => r.itemId === item.id && Date.parse(r.startAt) < start + 86_400_000 && Date.parse(r.endAt) > start;
+              const rs = reservations.filter(here);
+              const uses = google.uses.filter(here);
+              const unread = <UnreadMark item={item} google={google} />;
               return (
                 <div key={item.id} className="rsv-mobile-item">
-                  <div className="row"><strong>{item.name}</strong><button className="btn ghost small" onClick={() => onNew(item.id, d)}>予約する</button></div>
-                  {rs.length ? rs.map((r) => <button key={r.id} className="rsv-chip" onClick={() => onPick(r.id)}>{timeOf(r.startAt)}〜{timeOf(r.endAt)} {r.userName}</button>) : <span className="muted small">空き</span>}
+                  <div className="row"><span><strong>{item.name}</strong>{unread}</span><button className="btn ghost small" onClick={() => onNew(item.id, d)}>予約する</button></div>
+                  {rs.map((r) => <button key={r.id} className="rsv-chip" onClick={() => onPick(r.id)}>{timeOf(r.startAt)}〜{timeOf(r.endAt)} {r.userName}{waitingMark(r)}</button>)}
+                  {uses.map((u) => <span key={u.startAt} className="rsv-chip is-google">{timeOf(u.startAt)}〜{timeOf(u.endAt)} 使用中</span>)}
+                  {!rs.length && !uses.length && !(item.googleRoom && (google.state !== 'ok' || google.unseen.includes(item.id))) && <span className="muted small">空き</span>}
                 </div>
               );
             })}
@@ -333,13 +374,13 @@ function DraftForm({ draft, items, onCancel, onDone }: {
       if (!v.id && v.repeat) {
         const s = await api.reservations.createSeries({ itemId: v.itemId, rule: v.repeat, startsOn: v.date, startTime: v.start, endTime: v.end, endsOn: v.until || null, purpose: v.purpose });
         const skipped = s.skipped.map((x) => dayLabel(x)).join('、');
-        onDone(`${s.item.name}を${RESERVATION_RULE_LABELS[v.repeat]}取りました（90 日先までの ${s.booked} 回）。${skipped ? `重なって取れなかった日: ${skipped}。` : ''}`);
+        onDone(`${s.item.name}を${RESERVATION_RULE_LABELS[v.repeat]}取りました（90 日先までの ${s.booked} 回）。${skipped ? `重なって取れなかった日: ${skipped}。` : ''}${seriesWaitingText(s.waiting)}`);
         return;
       }
       const input = { itemId: v.itemId, startAt: isoOf(v.date, v.start), endAt: isoOf(v.date, v.end), purpose: v.purpose };
       const r = v.id ? await api.reservations.change(v.id, input) : await api.reservations.book(input);
       const name = items.find((i) => i.id === v.itemId)?.name ?? '';
-      onDone(`${name}を ${rangeLabel(r.reservation)} で${v.id ? '変えました' : '取りました'}。${CALENDAR_NOTE[r.calendar]}`);
+      onDone(r.reservation.roomAnswer === 'waiting' ? `${name}を ${rangeLabel(r.reservation)} で頼みました。会議室の返事を待っています。` : `${name}を ${rangeLabel(r.reservation)} で${v.id ? '変えました' : '取りました'}。${CALENDAR_NOTE[r.calendar]}`);
     } catch (e) {
       setD(v);
       const c = e instanceof ApiError ? (e.body['conflict'] as ReservationConflict | undefined) : undefined;
@@ -439,6 +480,7 @@ function ReservationView({ r, item, canChange, onClose, onEdit, onDone, onError 
         {r.purpose && <span className="muted">{r.purpose}</span>}
         {item?.location && <span className="muted">{item.location}</span>}
         {rule && <span className="badge">{rule}</span>}
+        {r.roomAnswer === 'waiting' && <span className="badge">会議室の返事待ち</span>}
       </div>
       <div className="row wrap">
         {canChange && <button className="btn ghost small" disabled={busy} onClick={() => onEdit(ongoing ? null : series)}>変える</button>}
@@ -451,9 +493,10 @@ function ReservationView({ r, item, canChange, onClose, onEdit, onDone, onError 
   );
 }
 
-/** 予約できるもの（管理者だけ）。足す・名前と種類と定員と場所を直す・並べ替え・止める。 */
+/** 予約できるもの（管理者だけ）。足す（Google の会議室からも）・名前と種類と定員と場所を直す・並べ替え・止める。 */
 function ItemManager({ items, onChanged }: { items: ReservableItem[]; onChanged: () => void }) {
   const [name, setName] = useState('');
+  const [google, setGoogle] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const run = async (f: () => Promise<unknown>) => {
     setError(null);
@@ -472,7 +515,9 @@ function ItemManager({ items, onChanged }: { items: ReservableItem[]; onChanged:
         <input value={name} maxLength={40} placeholder="会議室 A・プリウス・プロジェクター" aria-label="足すものの名前" onChange={(e) => setName(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter' && name.trim()) void run(async () => { await api.reservations.addItem({ name: name.trim() }); setName(''); }); }} />
         <button className="btn small" disabled={!name.trim()} onClick={() => void run(async () => { await api.reservations.addItem({ name: name.trim() }); setName(''); })}>追加</button>
+        <button className={google ? 'btn small' : 'btn ghost small'} aria-expanded={google} onClick={() => setGoogle(!google)}>Google の会議室から</button>
       </div>
+      {google && <GoogleRoomPicker items={items} run={run} />}
       {error && <p className="error">{error}</p>}
       {list.length > 0 && (
         /* 左のつまみをつかんで動かす（個人設定のメニューの並び・サイネージの流れと同じ。第37.8節）。止める・使うはスライドのスイッチ */
@@ -495,5 +540,61 @@ function ItemManager({ items, onChanged }: { items: ReservableItem[]; onChanged:
           )} />
       )}
     </section>
+  );
+}
+
+/** Google の会議室をつなぐ。管理者の Google から見える会議室を並べ、選べば足す（いまある会議室にもつなげる）。出てこないものはアドレスを入れる。 */
+function GoogleRoomPicker({ items, run }: { items: ReservableItem[]; run: (f: () => Promise<unknown>) => Promise<void> }) {
+  const [found, setFound] = useState<{ state: GoogleRoomState; rooms: FoundRoom[] } | null>(null);
+  const [address, setAddress] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { api.reservations.googleRooms().then(setFound).catch(() => setFound({ state: 'failed', rooms: [] })); }, []);
+  if (!found) return <p className="muted small">読み込み中…</p>;
+  const linked = new Map(items.filter((i) => i.googleRoom).map((i) => [i.googleRoom!, i]));
+  // 一覧に出てこない会議室でも、つないであれば外せるように並べる
+  const rooms = [...found.rooms, ...[...linked].filter(([email]) => !found.rooms.some((r) => r.email === email)).map(([email, i]) => ({ email, name: i.name, capacity: i.capacity }))];
+  const open = items.filter((i) => i.kind === 'room' && !i.googleRoom);
+  const act = async (f: () => Promise<unknown>) => { setBusy(true); await run(f); setBusy(false); };
+  const link = (room: { email: string; name: string; capacity: number | null }, itemId: string) => act(() => (itemId
+    ? api.reservations.updateItem(itemId, { googleRoom: room.email })
+    : api.reservations.addItem({ name: room.name.slice(0, 40), capacity: room.capacity, googleRoom: room.email })));
+  return (
+    <div className="rsv-google">
+      {found.state !== 'ok' && <p className="muted small">{found.state === 'not-connected' ? 'Google に接続すると、会議室が並びます' : 'いま Google の会議室を読めません'}</p>}
+      {found.state === 'ok' && !rooms.length && <p className="muted small">会議室が見つかりません</p>}
+      {rooms.map((r) => {
+        const item = linked.get(r.email);
+        return (
+          <div key={r.email} className="row wrap rsv-google-room">
+            <span className="rsv-item-name" title={r.email}>{r.name}{r.capacity ? <small className="muted"> {r.capacity}名</small> : null}</span>
+            {item ? (
+              <><span className="badge">{item.name}</span><button className="btn ghost small" disabled={busy} onClick={() => void act(() => api.reservations.updateItem(item.id, { googleRoom: null }))}>切断</button></>
+            ) : (
+              <>
+                {open.length > 0 && (
+                  <select value="" aria-label={`${r.name}を、いまある会議室につなぐ`} disabled={busy} onChange={(e) => e.target.value && void link(r, e.target.value)}>
+                    <option value="">いまある会議室につなぐ</option>
+                    {open.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}
+                  </select>
+                )}
+                <button className="btn small" disabled={busy} onClick={() => void link(r, '')}>追加</button>
+              </>
+            )}
+          </div>
+        );
+      })}
+      {found.state === 'ok' && (
+        <div className="row wrap rsv-google-room">
+          <input className="rsv-item-name" value={address} placeholder="出てこない会議室のアドレス" aria-label="会議室のアドレス" onChange={(e) => setAddress(e.target.value)} />
+          <button className="btn small" disabled={busy || !address.trim()} onClick={() => void act(async () => {
+            // 名前は分からないので仮に付ける（下の一覧で直せる）
+            let n = 1;
+            while (items.some((i) => i.name === `会議室 ${n}`)) n += 1;
+            await api.reservations.addItem({ name: `会議室 ${n}`, googleRoom: address.trim() });
+            setAddress('');
+          })}>追加</button>
+        </div>
+      )}
+    </div>
   );
 }

@@ -2653,6 +2653,9 @@ fieldset.law-eyes legend { padding: 0 0 4px; }
   padding: 2px 6px; border: 1px solid var(--line); border-radius: 4px; background: var(--neutral-soft); color: var(--ink); text-align: left;
   font-size: calc(12px * var(--font-scale)); line-height: 1.25; cursor: pointer; z-index: 1; }
 .rsv-block.is-mine { background: var(--accent-soft); border-color: var(--accent); }
+.rsv-block.is-google, .rsv-chip.is-google { background: var(--subtle-bg); border: 1px dashed var(--muted); color: var(--muted); cursor: default; }
+.rsv-google { display: flex; flex-direction: column; gap: calc(6px * var(--space-scale)); margin: calc(8px * var(--space-scale)) 0; }
+.rsv-google .rsv-item-name { flex: 1 1 14em; min-width: 8em; }
 .rsv-block span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rsv-drag { position: absolute; left: 3px; right: 3px; border: 2px dashed var(--accent); border-radius: 4px; background: var(--accent-soft); opacity: 0.7; pointer-events: none; }
 .rsv-week-wrap { overflow-x: auto; }

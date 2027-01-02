@@ -238,6 +238,7 @@ export const calendarCreate: Tool = {
 /**
  * 会議の予定と一緒に会議室を取る（予約の段 2。第37.18節）。名前を言われればそれを、「会議室」なら定員が人数に近い空いている会議室を取り、
  * 会議の予定の場所に入れる。予約の側ではカレンダーに予定を作らない（会議の予定がそのまま会議室の予定になる）。
+ * Google につないだ会議室は、予約の側が会議の予定に足し、会議室の返事を読む（第37.19.3節）。
  *
  * @returns 取れた会議室か、取れなかった理由（会議の予定はそのまま）
  */
@@ -248,10 +249,13 @@ async function bookRoom(ctx: ToolContext, eventId: string, m: { room: string; ti
   const items = (await rsv.service.items(who)).filter((i) => i.status === 'active');
   const norm = (s: string) => s.normalize('NFKC').replace(/\s+/g, '').toLowerCase();
   const named = items.find((i) => norm(i.name) === norm(m.room)) ?? items.find((i) => norm(m.room).includes(norm(i.name)));
-  const r = named
-    ? await rsv.service.book(who, { itemId: named.id, startAt: m.start, endAt: m.end, purpose: m.title }, { calendar: false })
-    : await rsv.service.pickAndBook(who, { kind: 'room', startAt: m.start, endAt: m.end, people: m.people, purpose: m.title }, { calendar: false });
+  // 予定はもう作ってあるので、Google の問いでは止めない（止めると、続きでもう 1 度作る）
+  const opts = { calendar: false, meetingEventId: eventId };
+  const r = await withoutGoogleQuestions(() => (named
+    ? rsv.service.book(who, { itemId: named.id, startAt: m.start, endAt: m.end, purpose: m.title }, opts)
+    : rsv.service.pickAndBook(who, { kind: 'room', startAt: m.start, endAt: m.end, people: m.people, purpose: m.title }, opts)));
   if ('reservation' in r) {
+    if (r.item.googleRoom) return { booked: r.item.name, ...(r.reservation.roomAnswer === 'waiting' ? { note: '会議室の返事を待っています。断られたらお知らせします' } : {}) };
     const location = r.item.location ? `${r.item.name}（${r.item.location}）` : r.item.name;
     // 会議室はもう取れているので、Google の問いでは止めない（止めると、続きでもう 1 度取る）
     const placed = await withoutGoogleQuestions(() => ctx.connector.calendar.update(who, { eventId, location })).catch(() => null);

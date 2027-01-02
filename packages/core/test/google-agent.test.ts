@@ -205,6 +205,20 @@ test('予定: 時差の無い日本時間で渡し、参加者は足す人と外
   await cal.update(P, { eventId: 'e1', attendees: ['b@x.example', 'c@x.example'] });
   const up = g.calls.at(-1)!;
   assert.deepEqual([up.tool, up.args['addedAttendees'], up.args['removedAttendeeEmails']], ['update_event', [{ email: 'c@x.example' }], ['a@x.example']]);
+  // 会議室は参加者と分けて読み、足すときは会議室の印を付ける。人だけを変えても会議室は外さない
+  const ROOM = 'mihon-r1@resource.calendar.google.com';
+  const r = fakeGoogle((c) => (c.tool === 'list_calendars' ? ok({ calendars: [{ id: 'me@x.example', summary: 'me' }, { id: ROOM, summary: '大会議室 (8)' }] })
+    : ok({ id: 'e1', attendees: [{ email: 'a@x.example' }, { email: ROOM, resource: true, displayName: '大会議室 (8)', responseStatus: 'accepted' }] })));
+  const rc = new GoogleMcpConnector(r.client).calendar;
+  assert.deepEqual(await rc.rooms(P), [{ email: ROOM, name: '大会議室 (8)' }]);
+  const e = (await rc.get(P, { eventId: 'e1' }))!;
+  assert.deepEqual([e.attendees, e.rooms], [['a@x.example'], [{ email: ROOM, name: '大会議室 (8)', answer: 'accepted' }]]);
+  await rc.update(P, { eventId: 'e1', attendees: ['b@x.example'] });
+  assert.deepEqual(r.calls.at(-1)!.args['removedAttendeeEmails'], ['a@x.example']);
+  await rc.update(P, { eventId: 'e1', rooms: { add: ['mihon-r2@resource.calendar.google.com'], remove: [ROOM] }, quiet: true });
+  const sw = r.calls.at(-1)!.args;
+  assert.deepEqual([sw['addedAttendees'], sw['removedAttendeeEmails'], sw['notificationLevel']], [[{ email: 'mihon-r2@resource.calendar.google.com', resource: true }], [ROOM], 'NONE']);
+  await assert.rejects(rc.create(P, { title: 'x', start: '2027-01-20T10:00', end: '2027-01-20T11:00', attendees: [], rooms: ['a@x.example'] }), /会議室のアドレスではありません/);
   const none = fakeGoogle(() => ({ result: { isError: true, content: [], _meta: { 'google.com/error': { code: 404 } } } }));
   assert.equal(await new GoogleMcpConnector(none.client).calendar.cancel(P, { eventId: 'x' }), null);
 });

@@ -15,6 +15,7 @@ import { mcpMeet } from './mcp-meet.js';
 import { CONVERSATION_MAIL, THREADS_MAX, noteOmitted, searchDay, threadsSince, toHead, toSummary, type McpMessage, type McpThread } from './mcp-threads.js';
 import { instant, jstLocal, type McpWhen } from './mcp-time.js';
 import { htmlToText } from './mime.js';
+import { isRoomAddress, nextAttendees, roomAddresses, splitAttendees, type GoogleAttendee } from './rooms.js';
 import { googleSheets } from './sheets.js';
 import { googleSlides } from './slides.js';
 
@@ -41,7 +42,7 @@ const FREE_PARALLEL = 4;
 
 interface McpTask { id?: string; title?: string; scheduledDate?: string; deadlineDate?: string; completed?: boolean; position?: number }
 interface McpSlot { start?: McpWhen; end?: McpWhen; startTime?: string; endTime?: string }
-interface McpEvent { id?: string; htmlLink?: string; summary?: string; location?: string; status?: string; start?: McpWhen; end?: McpWhen; attendees?: { email?: string }[] }
+interface McpEvent { id?: string; htmlLink?: string; summary?: string; location?: string; status?: string; start?: McpWhen; end?: McpWhen; attendees?: GoogleAttendee[] }
 
 /** まだ移していない操作。呼ばれたら断る。 */
 function notYet<T extends object>(label: string, ready: Partial<T> = {}): T {
@@ -88,7 +89,7 @@ function toEvent(e: McpEvent): CalendarEvent {
   const at = (w: McpWhen | undefined) => w?.dateTime ?? (w?.date ? new Date(`${w.date}T00:00:00+09:00`).toISOString() : '');
   return {
     id: e.id ?? '', title: e.summary || '（件名なし）', start: at(e.start), end: at(e.end),
-    attendees: (e.attendees ?? []).map((a) => a.email).filter((x): x is string => !!x), location: e.location ?? null,
+    ...splitAttendees(e.attendees), location: e.location ?? null,
     ...(!e.start?.dateTime && e.start?.date ? { allDay: true } : {}),
     ...(e.htmlLink ? { url: e.htmlLink } : {}),
   };
@@ -249,6 +250,14 @@ export class GoogleMcpConnector implements WorkspaceConnector {
       }
       return out.filter((e) => e.status !== 'cancelled').map(toEvent);
     },
+    get: async (p, q) => {
+      const e = await this.orNull(this.client.call(p, 'calendar', 'get_event', { eventId: q.eventId })) as McpEvent | null;
+      return e && e.status !== 'cancelled' ? toEvent(e) : null;
+    },
+    rooms: async (p) => {
+      const res = await this.client.call(p, 'calendar', 'list_calendars', { pageSize: 250 });
+      return ((res['calendars'] ?? []) as { id?: string; summary?: string }[]).filter((c) => isRoomAddress(c.id ?? '')).map((c) => ({ email: c.id!.toLowerCase(), name: c.summary ?? '' }));
+    },
     freeBusy: async (p, q) => {
       const from = Date.parse(q.from);
       const to = Date.parse(q.to);
@@ -264,25 +273,27 @@ export class GoogleMcpConnector implements WorkspaceConnector {
     },
     create: async (p, ev) => {
       const res = await this.client.call(p, 'calendar', 'create_event', {
-        summary: ev.title, ...this.when(ev), timeZone: 'Asia/Tokyo', attendees: ev.attendees.map((email) => ({ email })), notificationLevel: 'ALL',
+        summary: ev.title, ...this.when(ev), timeZone: 'Asia/Tokyo', notificationLevel: 'ALL',
+        attendees: [...ev.attendees.map((email) => ({ email })), ...roomAddresses(ev.rooms).map((email) => ({ email, resource: true }))],
         ...(ev.location ? { location: ev.location } : {}), ...(ev.description ? { description: ev.description } : {}),
       });
       return { eventId: String(res['id'] ?? '') };
     },
     update: async (p, ev) => {
       let people: Record<string, unknown> = {};
-      if (ev.attendees !== undefined) {
-        // 道具は、足す人と外す人を別々に受け取る。今の参加者と見比べる
+      if (ev.attendees !== undefined || ev.rooms) {
+        // 道具は、足す人と外す人を別々に受け取る。今の参加者と見比べる（人だけを渡されたら、会議室は残す）
         const now = await this.orNull(this.client.call(p, 'calendar', 'get_event', { eventId: ev.eventId })) as McpEvent | null;
         if (!now) return null;
-        const before = (now.attendees ?? []).map((a) => (a.email ?? '').toLowerCase()).filter(Boolean);
-        const after = ev.attendees.map((a) => a.toLowerCase());
-        const added = ev.attendees.filter((a) => !before.includes(a.toLowerCase()));
-        const removed = before.filter((a) => !after.includes(a));
-        people = { ...(added.length ? { addedAttendees: added.map((email) => ({ email })) } : {}), ...(removed.length ? { removedAttendeeEmails: removed } : {}) };
+        const before = (now.attendees ?? []).map((a) => ({ ...a, email: (a.email ?? '').toLowerCase() })).filter((a) => a.email);
+        const next = nextAttendees(before, ev.attendees, ev.rooms);
+        // いる会議室に返事をもらい直すときは、外してから足せないので、そのままにする
+        const added = next.filter((a) => !before.some((b) => b.email === a.email!.toLowerCase())).map((a) => ({ email: a.email!, ...(a.resource ? { resource: true } : {}) }));
+        const removed = before.map((b) => b.email).filter((email) => !next.some((a) => a.email!.toLowerCase() === email));
+        people = { ...(added.length ? { addedAttendees: added } : {}), ...(removed.length ? { removedAttendeeEmails: removed } : {}) };
       }
       const res = await this.orNull(this.client.call(p, 'calendar', 'update_event', {
-        eventId: ev.eventId, notificationLevel: 'ALL', ...people, ...this.when(ev), ...(ev.start !== undefined || ev.end !== undefined ? { timeZone: 'Asia/Tokyo' } : {}),
+        eventId: ev.eventId, notificationLevel: ev.quiet ? 'NONE' : 'ALL', ...people, ...this.when(ev), ...(ev.start !== undefined || ev.end !== undefined ? { timeZone: 'Asia/Tokyo' } : {}),
         ...(ev.title !== undefined ? { summary: ev.title } : {}), ...(ev.location !== undefined ? { location: ev.location } : {}),
         ...(ev.description !== undefined ? { description: ev.description } : {}),
       }));

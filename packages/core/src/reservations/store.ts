@@ -24,13 +24,13 @@ export type SeriesPatch = Partial<Pick<ReservationSeries,
   'status' | 'materializedUntil' | 'skipped' | 'itemId' | 'purpose' | 'rule' | 'weekday' | 'nth' | 'startTime' | 'endTime' | 'startsOn' | 'endsOn'>>;
 
 /** 直せる予約の項目。 */
-export type ReservationPatch = Partial<Pick<StoredReservation, 'itemId' | 'startAt' | 'endAt' | 'purpose' | 'calendarEventId' | 'status' | 'seriesDay' | 'byHand'>>;
+export type ReservationPatch = Partial<Pick<StoredReservation, 'itemId' | 'startAt' | 'endAt' | 'purpose' | 'calendarEventId' | 'status' | 'seriesDay' | 'byHand' | 'roomAnswer' | 'meetingEvent'>>;
 
 /** 新しく足す予約できるもの。 */
-export type NewItem = Pick<ReservableItem, 'name' | 'kind' | 'capacity' | 'location' | 'sortOrder' | 'createdBy'>;
+export type NewItem = Pick<ReservableItem, 'name' | 'kind' | 'capacity' | 'location' | 'sortOrder' | 'googleRoom' | 'createdBy'>;
 
 /** 直せる予約できるものの項目。 */
-export type ItemPatch = Partial<Pick<ReservableItem, 'name' | 'kind' | 'capacity' | 'location' | 'sortOrder' | 'status'>>;
+export type ItemPatch = Partial<Pick<ReservableItem, 'name' | 'kind' | 'capacity' | 'location' | 'sortOrder' | 'status' | 'googleRoom'>>;
 
 /** 同じものの時間が重なる予約を入れようとした。 */
 export class ReservationOverlapError extends Error {
@@ -45,6 +45,14 @@ export class ItemNameTakenError extends Error {
   constructor() {
     super('同じ名前の予約できるものがあります');
     this.name = 'ItemNameTakenError';
+  }
+}
+
+/** その Google の会議室は、もうほかのものにつないである。 */
+export class GoogleRoomTakenError extends Error {
+  constructor() {
+    super('この会議室は、もうつないであります');
+    this.name = 'GoogleRoomTakenError';
   }
 }
 
@@ -78,11 +86,11 @@ const iso = (v: unknown): string => (v instanceof Date ? v.toISOString() : new D
 
 interface ItemRow {
   id: string; name: string; kind: ReservableKind; capacity: number | null; location: string; sort_order: number;
-  status: 'active' | 'stopped'; created_by: string; created_at: unknown;
+  status: 'active' | 'stopped'; google_room: string | null; created_by: string; created_at: unknown;
 }
 interface Row {
   id: string; item_id: string; start_at: unknown; end_at: unknown; purpose: string; user_id: string; calendar_event_id: string | null;
-  status: 'booked' | 'cancelled'; series_id: string | null; series_day: unknown; by_hand: boolean; created_by: string; created_at: unknown; updated_by: string; updated_at: unknown;
+  status: 'booked' | 'cancelled'; series_id: string | null; series_day: unknown; by_hand: boolean; room_answer: StoredReservation['roomAnswer']; meeting_event: boolean; created_by: string; created_at: unknown; updated_by: string; updated_at: unknown;
 }
 interface SeriesRow {
   id: string; item_id: string; user_id: string; purpose: string; rule: ReservationSeries['rule']; weekday: number; nth: number | null;
@@ -101,23 +109,24 @@ const toSeries = (r: SeriesRow): ReservationSeries => ({
 });
 
 const toItem = (r: ItemRow): ReservableItem => ({
-  id: r.id, name: r.name, kind: r.kind, capacity: r.capacity, location: r.location, sortOrder: r.sort_order, status: r.status,
+  id: r.id, name: r.name, kind: r.kind, capacity: r.capacity, location: r.location, sortOrder: r.sort_order, status: r.status, googleRoom: r.google_room ?? null,
   createdBy: r.created_by, createdAt: iso(r.created_at),
 });
 const toReservation = (r: Row): StoredReservation => ({
   id: r.id, itemId: r.item_id, startAt: iso(r.start_at), endAt: iso(r.end_at), purpose: r.purpose, userId: r.user_id,
-  calendarEventId: r.calendar_event_id, status: r.status, seriesId: r.series_id ?? null, seriesDay: day(r.series_day), byHand: !!r.by_hand, createdBy: r.created_by, createdAt: iso(r.created_at),
+  calendarEventId: r.calendar_event_id, status: r.status, seriesId: r.series_id ?? null, seriesDay: day(r.series_day), byHand: !!r.by_hand,
+  roomAnswer: r.room_answer ?? null, meetingEvent: !!r.meeting_event, createdBy: r.created_by, createdAt: iso(r.created_at),
   updatedBy: r.updated_by, updatedAt: iso(r.updated_at),
 });
 const byItemOrder = (a: ReservableItem, b: ReservableItem) => a.sortOrder - b.sortOrder || a.createdAt.localeCompare(b.createdAt);
 
 /** 直せる項目と列の対応（利用者の入力を列名に使わない）。 */
 const ITEM_COLUMNS: Record<keyof ItemPatch, string> = {
-  name: 'name', kind: 'kind', capacity: 'capacity', location: 'location', sortOrder: 'sort_order', status: 'status',
+  name: 'name', kind: 'kind', capacity: 'capacity', location: 'location', sortOrder: 'sort_order', status: 'status', googleRoom: 'google_room',
 };
 const COLUMNS: Record<keyof ReservationPatch, string> = {
   itemId: 'item_id', startAt: 'start_at', endAt: 'end_at', purpose: 'purpose', calendarEventId: 'calendar_event_id', status: 'status',
-  seriesDay: 'series_day', byHand: 'by_hand',
+  seriesDay: 'series_day', byHand: 'by_hand', roomAnswer: 'room_answer', meetingEvent: 'meeting_event',
 };
 
 /** PostgreSQL の置き場。会社ごとに `app.tenant_id` を入れて行単位の制限を効かせる。 */
@@ -144,9 +153,9 @@ export class PostgresReservationStore implements ReservationStore {
     } catch (err) {
       await c.query('rollback').catch(() => undefined);
       // 期間の重なりを断る制約（23P01）と、名前の重なり（23505）
-      const code = (err as { code?: string }).code;
+      const { code, constraint } = err as { code?: string; constraint?: string };
       if (code === '23P01') throw new ReservationOverlapError();
-      if (code === '23505') throw new ItemNameTakenError();
+      if (code === '23505') throw constraint === 'reservable_items_google_room' ? new GoogleRoomTakenError() : new ItemNameTakenError();
       throw err;
     } finally {
       c.release();
@@ -166,8 +175,8 @@ export class PostgresReservationStore implements ReservationStore {
   async createItem(tenantId: string, item: NewItem): Promise<string> {
     const id = `rsi-${randomUUID()}`;
     await this.q(tenantId,
-      `insert into reservable_items (id, tenant_id, name, kind, capacity, location, sort_order, created_by) values ($1, $2, $3, $4, $5, $6, $7, $8)`,
-      [id, tenantId, item.name, item.kind, item.capacity, item.location, item.sortOrder, item.createdBy]);
+      `insert into reservable_items (id, tenant_id, name, kind, capacity, location, sort_order, created_by, google_room) values ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+      [id, tenantId, item.name, item.kind, item.capacity, item.location, item.sortOrder, item.createdBy, item.googleRoom]);
     return id;
   }
 
@@ -289,6 +298,7 @@ export class MemoryReservationStore implements ReservationStore {
 
   async createItem(tenantId: string, item: NewItem): Promise<string> {
     if ([...this.items.values()].some((i) => i.tenantId === tenantId && i.name === item.name)) throw new ItemNameTakenError();
+    this.roomFree(tenantId, item.googleRoom, null);
     const id = `rsi-${randomUUID()}`;
     this.items.set(id, { ...item, id, tenantId, status: 'active', createdAt: new Date(Date.now() + this.items.size).toISOString() });
     return id;
@@ -298,7 +308,12 @@ export class MemoryReservationStore implements ReservationStore {
     const i = this.items.get(id);
     if (!i || i.tenantId !== tenantId) return;
     if (patch.name && [...this.items.values()].some((x) => x.tenantId === tenantId && x.id !== id && x.name === patch.name)) throw new ItemNameTakenError();
+    this.roomFree(tenantId, patch.googleRoom, id);
     for (const [k, v] of Object.entries(patch)) if (v !== undefined) (i as unknown as Record<string, unknown>)[k] = v;
+  }
+
+  private roomFree(tenantId: string, room: string | null | undefined, exceptId: string | null): void {
+    if (room && [...this.items.values()].some((x) => x.tenantId === tenantId && x.id !== exceptId && x.googleRoom === room)) throw new GoogleRoomTakenError();
   }
 
   private overlaps(tenantId: string, itemId: string, startAt: string, endAt: string, exceptId: string | null): boolean {
@@ -331,7 +346,7 @@ export class MemoryReservationStore implements ReservationStore {
     const id = `rsv-${randomUUID()}`;
     const at = new Date().toISOString();
     this.rows.set(id, {
-      ...r, startAt, endAt, id, tenantId, calendarEventId: null, status: 'booked', seriesId: r.seriesId ?? null, seriesDay: r.seriesDay ?? null, byHand: false, updatedBy: r.createdBy, createdAt: at, updatedAt: at,
+      ...r, startAt, endAt, id, tenantId, calendarEventId: null, status: 'booked', seriesId: r.seriesId ?? null, seriesDay: r.seriesDay ?? null, byHand: false, roomAnswer: null, meetingEvent: false, updatedBy: r.createdBy, createdAt: at, updatedAt: at,
     });
     return id;
   }

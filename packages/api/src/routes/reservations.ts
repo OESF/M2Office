@@ -1,6 +1,7 @@
 /**
  * @file 会議室・社用車・備品の予約（内蔵の拡張）の API。予約できるもの（一覧・足す・直す・止める・並べ替え。管理者）、
- * 期間の予約・自分の予約・予約する・変える・取り消す・終わった、繰り返しを作る・これからの回をまとめて変える・止める。
+ * 期間の予約・自分の予約・予約する・変える・取り消す・終わった、繰り返しを作る・これからの回をまとめて変える・止める、
+ * つなぐ Google の会議室の候補と、そこで直接取ってある時間。
  *
  * 会社が予約を切っているときと、利用範囲の外の人には、どの口も使わせない。重なる予約は 409 と、空いている時間・ほかのものを返す。
  *
@@ -14,6 +15,8 @@ import type { AppDeps } from '../context.js';
 import type { AppEnv } from '../middleware/tenant.js';
 
 const ID = /^[A-Za-z0-9_-]{1,80}$/;
+/** 取り消せない・終われない理由の番号（見つからない・本人と管理者だけ・Google の都合など）。 */
+const refused = (problem: string) => (problem.includes('見つかりません') ? 404 : problem.includes('だけです') ? 403 : 409);
 /** 一度に読む期間の長さ（週の表と、またがる予約の分） */
 const RANGE_MAX_MS = 15 * 86_400_000;
 
@@ -86,6 +89,23 @@ export function reservationsRoute(deps: AppDeps) {
     return c.json({ items, reservations, me: w.userId, admin: isAdmin(c) });
   });
 
+  /**
+   * つないだ Google の会議室で、直接取ってある時間（期間は一覧と同じ。題名と取った人は返さない。第37.19.3節）。本人の Google で読む。
+   * 本人の予約を Google に合わせて変えたら `changed` が真になる。
+   */
+  app.get('/google-uses', async (c) => {
+    const from = Date.parse(c.req.query('from') ?? '');
+    const to = Date.parse(c.req.query('to') ?? '');
+    if (Number.isNaN(from) || Number.isNaN(to) || to <= from || to - from > RANGE_MAX_MS) return c.json({ error: '期間が違います（15 日まで）' }, 400);
+    return c.json(await service.googleUses(who(c), { from: new Date(from).toISOString(), to: new Date(to).toISOString() }));
+  });
+
+  /** つなぐ候補の会議室（管理者だけ。管理者の Google から見えるもの）。 */
+  app.get('/google-rooms', async (c) => {
+    const r = await service.findRooms(who(c));
+    return 'error' in r ? c.json(r, 403) : c.json(r);
+  });
+
   /** 本人のこれからの予約。 */
   app.get('/mine', async (c) => c.json({ reservations: await service.mine(who(c)) }));
 
@@ -137,7 +157,7 @@ export function reservationsRoute(deps: AppDeps) {
     const id = c.req.param('id');
     if (!ID.test(id)) return c.json({ error: '繰り返しが見つかりません' }, 404);
     const problem = await service.stopSeries(who(c), id);
-    if (problem) return c.json({ error: problem }, problem.includes('見つかりません') ? 404 : 403);
+    if (problem) return c.json({ error: problem }, refused(problem));
     return c.json({ ok: true });
   });
 
@@ -158,7 +178,7 @@ export function reservationsRoute(deps: AppDeps) {
     const id = c.req.param('id');
     if (!ID.test(id)) return c.json({ error: '予約が見つかりません' }, 404);
     const problem = await service.cancel(who(c), id);
-    if (problem) return c.json({ error: problem }, problem.includes('見つかりません') ? 404 : 403);
+    if (problem) return c.json({ error: problem }, refused(problem));
     return c.json({ ok: true });
   });
 
@@ -167,7 +187,7 @@ export function reservationsRoute(deps: AppDeps) {
     const id = c.req.param('id');
     if (!ID.test(id)) return c.json({ error: '予約が見つかりません' }, 404);
     const problem = await service.finish(who(c), id);
-    if (problem) return c.json({ error: problem }, problem.includes('見つかりません') ? 404 : 403);
+    if (problem) return c.json({ error: problem }, refused(problem));
     return c.json({ ok: true });
   });
 

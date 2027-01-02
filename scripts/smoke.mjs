@@ -6722,6 +6722,24 @@ console.log('\n■ 78. 予約（入り切り・予約できるもの・重なり
     otherStop.status === 200 && !seriesList.body.reservations.some((r) => r.seriesId === series.body.series?.id)
       ? ok('繰り返しを止めると、これからの回をまとめて取り消す') : ng('繰り返しを止められない', JSON.stringify({ stop: otherStop.status }));
 
+    // Google の会議室とのつなぎ（第37.19.3節。見本の会議室）
+    const rooms = await call('a', '/v1/reservations/google-rooms');
+    const roomsByMember = await call('a', '/v1/reservations/google-rooms', {}, 'member');
+    rooms.status === 200 && rooms.body.state === 'ok' && rooms.body.rooms.length >= 2 && roomsByMember.status === 403
+      ? ok('Google の会議室の候補を読めるのは管理者だけ') : ng('会議室の候補が違う', JSON.stringify({ rooms: rooms.body, member: roomsByMember.status }));
+    const room = rooms.body.rooms?.[0];
+    const person = await call('a', `/v1/reservations/items/${itemB}`, { method: 'PATCH', body: JSON.stringify({ googleRoom: 'taro@alpha.example' }) });
+    const link = await call('a', `/v1/reservations/items/${itemB}`, { method: 'PATCH', body: JSON.stringify({ googleRoom: room?.email }) });
+    person.status === 400 && link.status === 200 ? ok('いまある会議室に Google の会議室をつなげる。人のアドレスはつなげない') : ng('つなぎ方が違う', JSON.stringify({ person: person.status, link }));
+    const inRoom = await call('a', '/v1/reservations', { method: 'POST', body: JSON.stringify({ itemId: itemB, startAt: at('15:00'), endAt: at('16:00'), purpose: '' }) }, 'member');
+    inRoom.status === 201 && inRoom.body.reservation.roomAnswer === 'accepted' && inRoom.body.calendar === 'added'
+      ? ok('つないだ会議室は、会議室が受けて取れる') : ng('つないだ会議室を取れない', JSON.stringify(inRoom).slice(0, 400));
+    const uses = await call('a', `/v1/reservations/google-uses?from=${encodeURIComponent(at('00:00'))}&to=${encodeURIComponent(at('23:00'))}`, {}, 'member');
+    uses.status === 200 && uses.body.state === 'ok' && uses.body.uses.length === 0 ? ok('M2Office で取った時間は「使用中」と重ねて出さない') : ng('直接取った時間が違う', JSON.stringify(uses));
+    const giveUp = await call('a', `/v1/reservations/${inRoom.body.reservation?.id}`, { method: 'DELETE' }, 'member');
+    const unlink = await call('a', `/v1/reservations/items/${itemB}`, { method: 'PATCH', body: JSON.stringify({ googleRoom: null }) });
+    giveUp.status === 200 && unlink.status === 200 ? ok('取り消しと、つなぎの切断ができる') : ng('取り消しか切断ができない', JSON.stringify({ giveUp, unlink }));
+
     await call('b', '/v1/admin/extensions/reservations/enabled', { method: 'PUT', body: JSON.stringify({ enabled: true }) });
     const otherItems = await call('b', '/v1/reservations/items', {}, 'member');
     const otherBook = await call('b', '/v1/reservations', { method: 'POST', body: JSON.stringify({ itemId: itemB, startAt: at('13:00'), endAt: at('14:00'), purpose: '' }) }, 'member');

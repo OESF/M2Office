@@ -117,6 +117,7 @@ export {
   LeftPeople, LastAdminError, PostgresPersonalDataStore, cleanUpSuspended, suspendUser, PERSONAL_DATA_KEEP_DAYS,
   type DueStopLogin, type LeftPeopleDeps, type PersonalDataStore, type StopLoginSource, type SuspendDeps,
 } from './retention/left-people.js';
+export { isRoomAddress } from './connectors/google/rooms.js';
 export { GoogleMcpConnector } from './connectors/google/mcp.js';
 export { fromGooglePerson } from './connectors/google/people.js';
 

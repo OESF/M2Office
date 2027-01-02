@@ -55,14 +55,25 @@ const BOOKINGS = [
   book(6, 'r3', '09:00', '12:00', 2, '配達と集金'), book(7, 'r3', '13:30', '16:30', 1, '見本工房へ訪問'), book(8, 'r4', '10:30', '12:00', 0, '会議室 A で使う'),
   book(9, 'r1', '13:00', '14:00', 0, '来週の準備', '2026-12-23'), book(10, 'r3', '10:00', '15:00', 3, '展示会の下見', '2026-12-24'), book(11, 'r2', '10:00', '11:00', 1, '採用の面接', '2026-12-22'),
 ];
+/** Google の会議室（`googleRoom` を入れると、会議室 A・B がつながった会社の画面になる）。 */
+const G = (n) => `mihon-${n}@resource.calendar.google.com`;
+const FOUND = [['a', '本社-3-大会議室', 8, 'r1'], ['b', '本社-3-小会議室', 4, null], ['c', '本社-1-応接室', 6, null]].map(([n, name, capacity, itemId]) => ({ email: G(n), name, capacity, itemId }));
 const inRange = (path) => { const q = new URL(`http://x${path}`).searchParams; const [from, to] = [q.get('from'), q.get('to')]; return BOOKINGS.filter((b) => (!to || b.startAt < to) && (!from || b.endAt > from)); };
 const reservationAnswer = ({ path, method }) => {
   const p = path.replace(/^\/v1/, '').split('?')[0];
   if (p === '/reservations' && method === 'POST') return json({ error: '重なっています', conflict: { taken: { startAt: jst('2026-12-21', '14:00'), endAt: jst('2026-12-21', '15:30'), userName: '高橋 健' }, nextFree: { startAt: jst('2026-12-21', '15:30'), endAt: jst('2026-12-21', '16:30') }, others: [ROOMS[1]] } }, 409);
   if (p === '/reservations') return json({ items: ROOMS, reservations: inRange(path), me: 'u1', admin: true });
+  if (p === '/reservations/google-rooms') return json({ state: 'ok', rooms: FOUND });
   if (p === '/reservations/mine') return json({ reservations: BOOKINGS.filter((b) => b.userId === 'u1') });
   if (p === '/reservations/series/s1') return json({ series: { id: 's1', itemId: 'r1', purpose: '朝の打ち合わせ', rule: 'weekly', weekday: 1, nth: null, startTime: '09:00', endTime: '10:00', startsOn: '2026-10-05', endsOn: null, status: 'active', ruleText: '毎週月曜 9:00〜10:00', itemName: '会議室 A', userName: '鈴木 美咲' } });
   return json({ error: `見本の答えがありません: ${p}` }, 404);
+};
+/** 会議室 A を Google につないだ会社。 */
+const linkedAnswer = (q) => {
+  const p = q.path.replace(/^\/v1/, '').split('?')[0];
+  if (p === '/reservations' && q.method !== 'POST') return json({ items: ROOMS.map((r) => (r.id === 'r1' ? { ...r, googleRoom: G('a') } : r)), reservations: inRange(q.path), me: 'u1', admin: true });
+  if (p === '/reservations/google-uses') return json({ state: 'ok', uses: [{ itemId: 'r1', startAt: jst('2026-12-21', '16:00'), endAt: jst('2026-12-21', '17:00') }], unseen: [], changed: false });
+  return reservationAnswer(q);
 };
 const reservations = mount('予約', '/src/Reservations.tsx', 'Reservations', null, { userId: 'u1' });
 /** 日の表の、会議室 A の 14 時の少し下を押して予約の欄を開く。 */
@@ -76,6 +87,10 @@ await take(reservationAnswer, [
   ['rs-repeat', reservations, "document.querySelector('.rsv-block').click()", wait(), "click('変える')", wait(300), "click('この回から後をすべて')", wait(300), "document.querySelectorAll('.rsv-bar, .rsv-day, .rsv-mine').forEach((x) => { x.style.display = 'none'; })", marks([[1, '.rsv-form .seg', '', 'after'], [2, 'select[aria-label="繰り返し"]', '', 'top'], [3, 'input[aria-label="繰り返しの終わり"]', '', 'top'], [4, 'button', '変える', 'top']])],
   ['rs-items', reservations, "click('予約できるもの')", wait(300), "document.querySelectorAll('.rsv-bar, .rsv-day, .rsv-mine').forEach((x) => { x.style.display = 'none'; })", marks([[1, 'input[aria-label="足すものの名前"]'], [2, '.rsv-items-list li, .rsv-items-list > *'], [3, 'button[role=switch]', '', 'after']])],
 ], NOW, { 'rs-form': 1180, 'rs-week': 1160, 'rs-repeat': 1180 });
+await take(linkedAnswer, [
+  ['rs-linked', reservations, "document.querySelectorAll('.rsv-mine').forEach((x) => { x.style.display = 'none'; })", marks([[1, '.rsv-block.is-google', '', 'bottom']])],
+  ['rs-google', reservations, "click('予約できるもの')", wait(300), "click('Google の会議室から')", wait(), "document.querySelectorAll('.rsv-bar, .rsv-day, .rsv-mine, .rsv-items-list').forEach((x) => { x.style.display = 'none'; })", marks([[1, 'button', '切断', 'after'], [2, '.rsv-google select', '', 'top'], [3, '.rsv-google-room button', '追加', 'after'], [4, 'input[aria-label="会議室のアドレス"]']])],
+], NOW, { 'rs-google': 1180 });
 
 // ---- お知らせの作成 ----
 const HOLIDAY = { headline: '年末年始の休み', period: '12 月 29 日（火）〜 1 月 4 日（月）', detail: '新年は 1 月 5 日（火）の 10 時から開けます。', note: 'どうぞよいお年をお迎えください', color: '#1f6f5c' };

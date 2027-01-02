@@ -12,8 +12,12 @@ import type { SlidePlan } from '../slides/plan.js';
 import { renderDocx } from '../files/docx.js';
 import { renderSheet } from '../files/sheet.js';
 import { renderSvgPng } from '../columns/cover.js';
+import { isRoomAddress, roomAddresses } from './google/rooms.js';
+import {
+  ConnectorUnavailableError, type BusySlot, type CalendarConnector, type CalendarEvent, type CalendarRoom, type ConnectorPrincipal, type EventRoom,
+} from './types.js';
 import type {
-  BusySlot, CalendarEvent, ConnectorPrincipal, DriveFile, DrivePermission, SheetReportLayout, MailAttachment, MailAttachmentList, MailAttachmentQuery, MailHead, MailMessage, TaskItem, WorkspaceConnector, EndedMeeting, PeoplePerson
+   DriveFile, DrivePermission, SheetReportLayout, MailAttachment, MailAttachmentList, MailAttachmentQuery, MailHead, MailMessage, TaskItem, WorkspaceConnector, EndedMeeting, PeoplePerson
 } from './types.js';
 
 /** 見本のスライドのページ（横長の PNG。ページの数だけ丸を並べる）。 */
@@ -40,6 +44,12 @@ const MOCK_SPACES = [
   { space: 'spaces/mock-sales', displayName: '営業部（見本）', external: false },
   { space: 'spaces/mock-tech-team', displayName: '技術チーム（見本）', external: false },
   { space: 'spaces/mock-all', displayName: '全社（見本）', external: false },
+];
+
+/** 見本の会議室（Google に登録したことにする。仕様書 第37.19.3節）。 */
+const MOCK_ROOMS: CalendarRoom[] = [
+  { email: 'mihon-large@resource.calendar.google.com', name: '本社-2-大会議室 (12)' },
+  { email: 'mihon-small@resource.calendar.google.com', name: '本社-2-小会議室 (4)' },
 ];
 
 /** 見本の写真（名前と色）。 */
@@ -81,6 +91,10 @@ export class MockWorkspaceConnector implements WorkspaceConnector {
   }[] = [];
   /** 完了にした ToDo（見本の ToDo にも効かせる）。 */
   private readonly completedTasks = new Set<string>();
+  /** 会議室で直接取ってある時間（テストが足す。仕様書 第37.19.3節）。 */
+  readonly roomBusy: BusySlot[] = [];
+  /** 会議室の返事を決める（テスト用。決めなければ、空いていれば受け、重なれば断る）。 */
+  readonly roomAnswers = new Map<string, EventRoom['answer']>();
   /** 取り消した予定。 */
   private readonly cancelledEvents = new Set<string>();
   /** 変更して、作った予定の側に置き換えた見本の予定。 */
@@ -280,34 +294,46 @@ export class MockWorkspaceConnector implements WorkspaceConnector {
         .filter((e) => Date.parse(e.start) < to && Date.parse(e.end) > from)
         .sort((a, b) => a.start.localeCompare(b.start));
     },
+    get: async (p: ConnectorPrincipal, q: { eventId: string }): Promise<CalendarEvent | null> => {
+      if (this.cancelledEvents.has(q.eventId)) return null;
+      const ev = (this.createdEvents.get(key(p)) ?? []).find((e) => e.id === q.eventId) ?? this.events(p).find((e) => e.id === q.eventId);
+      // 別のプロセスか、起動し直す前に作った予定は分からない。「消された」とは答えない
+      if (!ev) throw new ConnectorUnavailableError('unreachable', '見本のカレンダーでは、この予定を読めません');
+      return ev;
+    },
+    rooms: async (_p: ConnectorPrincipal): Promise<CalendarRoom[]> => MOCK_ROOMS.map((r) => ({ ...r })),
     freeBusy: async (
-      _p: ConnectorPrincipal,
+      p: ConnectorPrincipal,
       q: { emails: string[]; from: string; to: string },
     ): Promise<{ busy: BusySlot[]; unknown: string[] }> => {
       // 参加者ごとに、平日の午前 10 時台と午後 3 時台を埋まっているものとする
       const slots: BusySlot[] = [];
       for (const day of businessDays(q.from, q.to)) {
-        for (const email of q.emails) {
+        for (const email of q.emails.filter((e) => !isRoomAddress(e))) {
           slots.push({ email, start: jst(day, 10), end: jst(day, 11) });
           slots.push({ email, start: jst(day, 15), end: jst(day, 16) });
         }
+      }
+      for (const email of q.emails.filter(isRoomAddress)) {
+        slots.push(...this.roomSlots(p, email).filter((s) => Date.parse(s.start) < Date.parse(q.to) && Date.parse(s.end) > Date.parse(q.from)).map(({ email: e, start, end }) => ({ email: e, start, end })));
       }
       // 見本では、全員の予定が見えるものとする
       return { busy: slots, unknown: [] };
     },
     create: async (
       p: ConnectorPrincipal,
-      ev: { title: string; start: string; end: string; attendees: string[]; location?: string; description?: string; allDay?: boolean },
+      ev: { title: string; start: string; end: string; attendees: string[]; rooms?: string[]; location?: string; description?: string; allDay?: boolean },
     ) => {
       const id = `mock-event-${randomUUID().slice(0, 8)}`;
       const list = this.createdEvents.get(key(p)) ?? [];
-      list.push({ id, title: ev.title, start: ev.start, end: ev.end, attendees: ev.attendees, location: ev.location ?? null });
+      const rooms = roomAddresses(ev.rooms).map((email) => this.roomAnswer(p, email, { id, start: ev.start, end: ev.end }));
+      list.push({ id, title: ev.title, start: ev.start, end: ev.end, attendees: ev.attendees, location: ev.location ?? null, ...(rooms.length ? { rooms } : {}) });
       this.createdEvents.set(key(p), list);
       return { eventId: id };
     },
     update: async (
       p: ConnectorPrincipal,
-      ev: { eventId: string; title?: string; start?: string; end?: string; attendees?: string[]; location?: string; description?: string; allDay?: boolean },
+      ev: Parameters<CalendarConnector['update']>[1],
     ) => {
       const created = this.createdEvents.get(key(p)) ?? [];
       const target = created.find((e) => e.id === ev.eventId) ?? this.events(p).find((e) => e.id === ev.eventId);
@@ -320,6 +346,11 @@ export class MockWorkspaceConnector implements WorkspaceConnector {
         ...(ev.attendees !== undefined ? { attendees: ev.attendees } : {}),
         ...(ev.location !== undefined ? { location: ev.location } : {}),
       };
+      const added = roomAddresses(ev.rooms?.add);
+      const gone = roomAddresses(ev.rooms?.remove);
+      const emails = [...new Set([...(target.rooms ?? []).map((r) => r.email), ...added])].filter((e) => !gone.includes(e));
+      if (emails.length) next.rooms = emails.map((email) => this.roomAnswer(p, email, next));
+      else delete next.rooms;
       this.createdEvents.set(key(p), [...created.filter((e) => e.id !== ev.eventId), next]);
       this.replacedEvents.add(ev.eventId);
       this.outbox.push({ kind: 'event.update', principal: p, body: ev });
@@ -333,6 +364,20 @@ export class MockWorkspaceConnector implements WorkspaceConnector {
       return { eventId: ev.eventId };
     },
   };
+
+  /** 会議室の埋まり（同じ会社の、会議室が受けた予定と、直接取ってある時間）。 */
+  private roomSlots(p: ConnectorPrincipal, email: string): (BusySlot & { id?: string })[] {
+    const events = [...this.createdEvents].filter(([k]) => k.startsWith(key({ tenantId: p.tenantId, userId: '' }))).flatMap(([, list]) => list);
+    return [
+      ...this.roomBusy.filter((s) => s.email === email),
+      ...events.filter((e) => !this.cancelledEvents.has(e.id) && e.rooms?.some((r) => r.email === email && r.answer === 'accepted')).map((e) => ({ email, start: e.start, end: e.end, id: e.id })),
+    ];
+  }
+
+  private roomAnswer(p: ConnectorPrincipal, email: string, ev: { id: string; start: string; end: string }): EventRoom {
+    const taken = this.roomSlots(p, email).some((s) => s.id !== ev.id && Date.parse(s.start) < Date.parse(ev.end) && Date.parse(s.end) > Date.parse(ev.start));
+    return { email, name: MOCK_ROOMS.find((r) => r.email === email)?.name ?? '', answer: this.roomAnswers.get(email) ?? (taken ? 'declined' : 'accepted') };
+  }
 
   tasks = {
     list: async (p: ConnectorPrincipal, opts: { includeCompleted?: boolean }) =>
