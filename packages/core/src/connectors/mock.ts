@@ -154,9 +154,12 @@ export class MockWorkspaceConnector implements WorkspaceConnector {
     threadCount: async (p: ConnectorPrincipal, q: Pick<MailAttachmentQuery, 'after' | 'before'>) =>
       new Set(this.mails(p).filter((m) => !m.labels.includes('CATEGORY_PROMOTIONS') && this.inRange(m.receivedAt, q)).map((m) => m.threadId ?? m.id)).size,
     search: async (p: ConnectorPrincipal, q: { query: string; limit?: number }) => {
-      // 見本では、件名・差出人・本文の部分一致で探す（Gmail の検索の書き方のうち、言葉だけを見る）
-      const words = q.query.replace(/\b(from|subject|is|in|label):\S+/g, ' ').split(/\s+/).filter(Boolean);
+      // 見本では、件名・差出人・本文の部分一致で探す（Gmail の検索の書き方のうち、言葉と、from:・to: のアドレスだけを見る）
+      const parts = q.query.split(/[\s(){}]+/).filter((w) => w && w !== 'OR');
+      const people = parts.filter((w) => /^(from|to):.*@/.test(w)).map((w) => w.slice(w.indexOf(':') + 1).toLowerCase());
+      const words = parts.filter((w) => !/^-?(from|to|subject|is|in|label|category|newer_than|older_than):/.test(w));
       return this.mails(p)
+        .filter((m) => !people.length || people.some((a) => m.from.toLowerCase().includes(a)))
         .filter((m) => words.every((w) => `${m.from} ${m.subject} ${m.body}`.includes(w)))
         .slice(0, q.limit ?? 20)
         .map(({ body: _body, html: _html, ...summary }) => summary);

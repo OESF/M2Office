@@ -43,12 +43,67 @@ export const gmailSearch: Tool = {
   /** 返すもの（仕様書 第54.4.2節）。 */
   returns: { properties: { ...common('count'), items: rArr(rObj({ ...MAIL_SUMMARY.properties!, url: rStr('本人が Gmail で開くリンク') }, '見つけたメール'), '見つけたメール（新しい順）') } },
   async invoke(args, ctx) {
-    const items = await ctx.connector.mail.search(principal(ctx), {
-      query: str(args['query']), limit: Math.min(Number(args['limit'] ?? 20) || 20, 100),
-    });
-    // 見つけたメールを本人が開けるよう、Gmail のリンクを添える（本人のアカウントで開く。第10.9.6節「メールを探す」）
-    const email = (await ctx.repo.findUserById?.(ctx.tenantId, ctx.userId)?.catch(() => null))?.email ?? null;
-    return { source: ctx.connector.sourceFor(ctx.tenantId), count: items.length, items: items.map((m) => ({ ...m, url: gmailThreadUrl(m.threadId ?? m.id, email) })) };
+    return searchMails(ctx, str(args['query']), args['limit'], await ownEmail(ctx));
+  },
+};
+
+/** 依頼した本人のメールアドレス。分からなければ `null`。 */
+const ownEmail = async (ctx: ToolContext): Promise<string | null> =>
+  (await ctx.repo.findUserById?.(ctx.tenantId, ctx.userId)?.catch(() => null))?.email ?? null;
+
+/** メールを探し、見つけたメールを本人が開けるよう、Gmail のリンクを添える（本人のアカウントで開く。第10.9.6節「メールを探す」）。 */
+async function searchMails(ctx: ToolContext, query: string, limit: unknown, email: string | null) {
+  const items = await ctx.connector.mail.search(principal(ctx), { query, limit: Math.min(Number(limit ?? 20) || 20, 100) });
+  return { source: ctx.connector.sourceFor(ctx.tenantId), count: items.length, items: items.map((m) => ({ ...m, url: gmailThreadUrl(m.threadId ?? m.id, email) })) };
+}
+
+/** 1 度に探せる相手の数。検索の式が長くなりすぎるのを防ぐためだけの上限。 */
+const PEOPLE_MAX = 50;
+
+/** 渡された文字から、メールアドレス（`@example.jp` ならそのドメインの全員）を取り出す。`青木 <aoki@…>` の形でもよい。無ければ `null`。 */
+function addressOf(v: string): string | null {
+  const word = v.split(/[\s<>()[\]{}"'|,;:]+/).find((w) => w.includes('@') && !w.endsWith('@'));
+  return word ? word.toLowerCase() : null;
+}
+
+/**
+ * 決まった相手とやり取りしたメールを探す。本文は返さない。
+ *
+ * @remarks
+ * 危険度 `read`。権限 `gmail.readonly`（制限付き。CASA の対象）。
+ *
+ * 「相手から届いたか、相手に送ったか」は、検索の式では「または」の記号が要る。推論に式を書かせると、記号を落として
+ * 「相手が自分に送ったメール」になり、何も見つからないことがある。そこで、推論は相手を渡すだけにし、式はここで組み立てる。
+ * 依頼した本人のアドレスが混ざっていても除く（自分で探すと、すべてのメールに当たるため）。
+ */
+export const gmailWithPeople: Tool = {
+  name: 'gmail.with_people',
+  risk: 'read',
+  activityLabel: '相手とのメールを探しています',
+  helpText: '決まった相手とやり取りしたメールを探します。本文は読みません',
+  description: '決まった相手とやり取りしたメール（相手から届いたものと、相手に送ったもの）を、アドレスで探す。本文は返さない。url は Gmail でそのメールを開くリンク（答えに添える）。アドレスが分からないときは gmail.search を使う',
+  args: {
+    properties: { people: SA('相手のメールアドレス（何人でも。会社の全員なら @example.jp）'), days: N('何日前までか（既定 30）'), limit: N('件数（既定 20）') },
+    required: ['people'],
+  },
+  google: { scope: 'gmail.readonly', level: 'restricted' },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: { ...common('count', 'note'), items: rArr(rObj({ ...MAIL_SUMMARY.properties!, url: rStr('本人が Gmail で開くリンク') }, '見つけたメール'), '見つけたメール（新しい順。宣伝と SNS の知らせを除く）') } },
+  async invoke(args, ctx) {
+    const given = list(args['people']);
+    const email = await ownEmail(ctx);
+    const people = [...new Set(given.map(addressOf).filter((a): a is string => !!a && a !== email?.toLowerCase()))];
+    const unread = given.filter((v) => !addressOf(v));
+    const notes = [
+      ...(unread.length ? [`メールアドレスでないため探していない: ${unread.join('、')}`] : []),
+      ...(people.length > PEOPLE_MAX ? [`相手が多いため、初めの ${PEOPLE_MAX} 人だけを探した（ほかに ${people.length - PEOPLE_MAX} 人）`] : []),
+      ...(!people.length && !unread.length ? ['依頼した本人のほかに、探す相手がいない'] : []),
+    ];
+    const note = notes.length ? { note: notes.join('。') } : {};
+    if (!people.length) return { source: ctx.connector.sourceFor(ctx.tenantId), count: 0, items: [], ...note };
+    const days = Math.max(1, Math.round(Number(args['days'] ?? 30)) || 30);
+    const either = people.slice(0, PEOPLE_MAX).flatMap((a) => [`from:${a}`, `to:${a}`]).join(' OR ');
+    return { ...await searchMails(ctx, `(${either}) newer_than:${days}d -category:promotions -category:social`, args['limit'], email), ...note };
   },
 };
 
@@ -618,7 +673,7 @@ export const formsResponses: Tool = {
 
 /** Google Workspace を操作するツール（第 1 弾〜第 3 弾。仕様書 第9.4.4節）。 */
 export const GOOGLE_TOOLS: Tool[] = [
-  gmailSearch, gmailSend, calendarUpdate, calendarCancel, tasksComplete,
+  gmailSearch, gmailWithPeople, gmailSend, calendarUpdate, calendarCancel, tasksComplete,
   driveSearch, driveRead, driveCreateFolder, docsCreate, docsAppend, sheetsCreate, sheetsRead, sheetsAppend,
   // 第 2 弾
   driveShare, directorySearch, meetTranscript,

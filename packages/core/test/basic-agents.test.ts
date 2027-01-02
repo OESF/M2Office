@@ -52,8 +52,9 @@ test('会議の準備: ほかの参加者とのやり取りだけでメールを
   const def = OFFICIAL_AGENTS.find((a) => a.id === 'meeting-prep')!;
   const gather = def.steps.find((s) => s.id === 'gather')!.instruction!;
   const write = def.steps.find((s) => s.id === 'write')!.instruction!;
-  assert.match(gather, /本人以外の参加者のアドレス/);
-  assert.match(gather, /本人（依頼した人）のアドレスと名前では探さない/);
+  // 本人のアドレスを除くのと、検索の式を組み立てるのは、道具の側（google-tools.test.ts で確かめる）
+  assert.match(gather, /gmail\.with_people に参加者のアドレス/);
+  assert.ok(!/from:|to:|newer_than:/.test(gather), '検索の式は推論に書かせない');
   assert.match(gather, /人の名前だけの題名では探さない/);
   assert.match(write, /関係するメールは見つかりませんでした/);
   assert.match(write, /銀行・カード・買い物・SNS/);

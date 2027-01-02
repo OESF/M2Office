@@ -30,7 +30,7 @@ test('すべての内蔵ツールが引数の定義を持ち、Google を使う�
 
 test('制限付きの権限を使うツールは Gmail の読み取り・下書きと、スライドの会社のテンプレートだけ（第14.3.2節 規定 3）', () => {
   const restricted = BUILTIN_TOOLS.filter((t) => toolGoogleScopes(t).some((g) => g.level === 'restricted')).map((t) => t.name).sort();
-  assert.deepEqual(restricted, ['gmail.create_draft', 'gmail.get', 'gmail.list', 'gmail.search', 'gmail.unread', 'slides.create', 'slides.template']);
+  assert.deepEqual(restricted, ['gmail.create_draft', 'gmail.get', 'gmail.list', 'gmail.search', 'gmail.unread', 'gmail.with_people', 'slides.create', 'slides.template']);
   assert.ok(BUILTIN_TOOLS.filter((t) => t.name.startsWith('drive.')).every((t) => t.google?.scope === 'drive.file'), 'ドライブは drive.file だけ');
 });
 
@@ -170,6 +170,24 @@ test('未読の一覧は数と新しい順の一覧を返し、多ければ残�
   assert.equal(res.total, 120);
   assert.equal(res.count, 50, '既定は 50 通');
   assert.match(res.remaining ?? '', /ほかに 70 通の未読があります/);
+});
+
+test('gmail.with_people: 検索の式はプログラムが組み立てる。本人と、アドレスでないものは除く', async () => {
+  const asked: string[] = [];
+  const connector = { sourceFor: () => 'mock', mail: { search: async (_p: unknown, q: { query: string }) => { asked.push(q.query); return []; } } };
+  const ctx = {
+    tenantId: 't1', userId: 'u1', runId: 'r1', compartment: null, connector, files: {} as never,
+    repo: { findUserById: async () => ({ id: 'u1', email: 'Hanako@example.jp' }) } as never,
+  } as unknown as ToolContext;
+  const one = await run('gmail.with_people', { people: ['青木 <aoki@maruha.example>', 'hanako@example.jp', 'AOKI@maruha.example', '@mihon.example', '佐藤さん'] }, ctx);
+  assert.equal(asked[0], '(from:aoki@maruha.example OR to:aoki@maruha.example OR from:@mihon.example OR to:@mihon.example) newer_than:30d -category:promotions -category:social');
+  assert.match(one['note'], /探していない: 佐藤さん/);
+  const none = await run('gmail.with_people', { people: ['hanako@example.jp'], days: 7 }, ctx);
+  assert.equal(asked.length, 1, '相手がいなければ、全部のメールに当たる検索をしない');
+  assert.deepEqual([none['count'], none['items']], [0, []]);
+  assert.match(none['note'], /探す相手がいない/);
+  await run('gmail.with_people', { people: Array.from({ length: 60 }, (_, i) => `p${i}@a.example`), days: 7 }, ctx);
+  assert.match(asked[1]!, /OR to:p49@a\.example\) newer_than:7d /);
 });
 
 test('gmail.search: 見つけたメールに、本人のアカウントで開く Gmail のリンクを添える（第10.9.6節「メールを探す」）', async () => {

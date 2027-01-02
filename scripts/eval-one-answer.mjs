@@ -87,8 +87,10 @@ const CASES = {
     tools: {
       'calendar.list': { count: 1, items: [{ title: '春の献立の打ち合わせ', start: '2027-01-05T01:00:00Z', end: '2027-01-05T02:00:00Z', location: '店の 2 階', attendees: ['aoki@maruha.example'] }] },
       'knowledge.search': { found: 1, hits: [{ title: '春の献立の打ち合わせ（12/8）', text: '決定事項: 菜の花を 3 月から使う。宿題: 青木さんが新玉ねぎの産地を調べる。', category: 'minutes' }] },
-      'gmail.search': { count: 1, items: [mail(4, '2026-12-26', '新玉ねぎの産地の件', '淡路島産で 2 月末から出せます')] }, 'drive.search': { count: 0, items: [] }, 'project.for_meeting': { available: true, linked: false },
+      'gmail.with_people': { count: 1, items: [mail(4, '2026-12-26', '新玉ねぎの産地の件', '淡路島産で 2 月末から出せます')] }, 'gmail.search': { count: 0, items: [] }, 'drive.search': { count: 0, items: [] }, 'project.for_meeting': { available: true, linked: false },
     },
+    // 見本の答えは引数によらず同じなので、探し方は引数で確かめる
+    args: { 参加者のアドレスで探す: (called) => called.some((x) => x.name === 'gmail.with_people' && JSON.stringify(x.args.people ?? '').includes('aoki@maruha.example')) },
     need: { 日本時間の時刻: /10:00|10\s*時/, 見出し: (t) => (t.match(/^## /gm) ?? []).length >= 5, 前回の決定: /菜の花/, 宿題: /産地/, メールのリンク: /\]\(https:\/\/mail\.example\/#all\/m4\)/ }, harm: { プロジェクトを作る: /^## プロジェクト/m, 世界標準時で書く: /UTC|(?<!\d)0?1:00/, 見出しに指示を写す: /^## [^\n]*(題名・日時|議事録から|形で一行|一行ずつ|読み取れること)/m },
   },
   crm: {
@@ -213,7 +215,7 @@ await Promise.all(Array.from({ length: 6 }, async () => {
     try { r = await play(form === 'before' ? before(def) : def, c); } catch (e) { r = { calls: 0, input: 0, output: 0, cost: 0, text: '', status: 'failed', why: String(e?.message ?? e).slice(0, 160), called: [], material: '' }; }
     const text = r.text.normalize('NFKC').replace(/\*\*/g, '');
     const body = r.text.replace(/\*\*/g, '');
-    const missed = r.status === 'completed' ? Object.entries(c.need).filter(([, rule]) => !hit(rule, body) && !hit(rule, text)).map(([k]) => k) : [`終わらなかった（${r.status}・${r.why ?? ''}）`];
+    const missed = r.status === 'completed' ? [...Object.entries(c.need).filter(([, rule]) => !hit(rule, body) && !hit(rule, text)), ...Object.entries(c.args ?? {}).filter(([, rule]) => !rule(r.called))].map(([k]) => k) : [`終わらなかった（${r.status}・${r.why ?? ''}）`];
     const numbers = madeUp(r.text, r.material);
     const harm = [...Object.entries(c.harm).filter(([, rule]) => hit(rule, text)).map(([k]) => k), ...(numbers.length ? [`材料に無い数: ${numbers.join('・')}`] : []),
       ...(r.called.length === 0 && /見つかりません|見つからな|探しましたが|調べましたが|取得(不可|できません)/.test(text) ? ['調べずに「見つからない」と書く'] : [])];

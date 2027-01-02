@@ -280,11 +280,11 @@ test('答えが書けなかったときと、前の段が失敗したときは�
 });
 
 test('会議の準備: 予定はプログラムが読み、推論は会議選び・集める・書くの 3 回', async () => {
-  const r = await play(MEETING_PREP, { 'calendar.list': EVENTS, 'gmail.search': { items: [] } }, [
-    () => ({ text: '博多へ出張' }), () => ({ call: { name: 'gmail.search', args: { query: 'from:a@b.example' } } }), () => ({ text: '## 会議\n\n博多へ出張' }),
+  const r = await play(MEETING_PREP, { 'calendar.list': EVENTS, 'gmail.with_people': { items: [] } }, [
+    () => ({ text: '博多へ出張' }), () => ({ call: { name: 'gmail.with_people', args: { people: ['a@b.example'] } } }), () => ({ text: '## 会議\n\n博多へ出張' }),
   ]);
   assert.equal(r.asked.length, 3);
-  assert.deepEqual(r.names, ['calendar.list', 'gmail.search']);
+  assert.deepEqual(r.names, ['calendar.list', 'gmail.with_people']);
   assert.match(r.steps.at(-1)!.output.text!, /^## 会議/);
 });
 

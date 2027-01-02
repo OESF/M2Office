@@ -34,7 +34,7 @@ export const MEETING_PREP: AgentDefinition = {
       meeting: { type: 'string', title: '会議（空なら次の会議）', examples: ['明日の営業定例'] },
     },
   },
-  tools: ['calendar.list', 'knowledge.search', 'gmail.search', 'drive.search', 'drive.read', 'project.for_meeting'],
+  tools: ['calendar.list', 'knowledge.search', 'gmail.with_people', 'gmail.search', 'drive.search', 'drive.read', 'project.for_meeting'],
   steps: [
     {
       id: 'find',
@@ -55,13 +55,13 @@ export const MEETING_PREP: AgentDefinition = {
       type: 'agent',
       answer: 'final',
       label: '集める',
-      tools: ['knowledge.search', 'gmail.search', 'drive.search', 'drive.read', 'project.for_meeting'],
+      tools: ['knowledge.search', 'gmail.with_people', 'gmail.search', 'drive.search', 'drive.read', 'project.for_meeting'],
       instruction: [
         '前の段で会議が見つからなかったときは、ツールを呼ばない。',
         '前の段で選んだ会議について、要るものを同時に集める。',
         '・knowledge.search で、同じ会議（題名の主な言葉）の前回の議事録を探す',
-        '・gmail.search で、本人以外の参加者のアドレスとのここ 30 日のやり取りを探す（例: {from:相手のアドレス to:相手のアドレス} newer_than:30d -category:promotions -category:social）。'
-          + '本人（依頼した人）のアドレスと名前では探さない。題名の言葉で探すのは、題名が会議の中身を表すときだけ（人の名前だけの題名では探さない）',
+        '・gmail.with_people に参加者のアドレスを全員分渡し、ここ 30 日のやり取りを探す',
+        '・題名が会議の中身を表すときは、gmail.search で題名の主な言葉でも探す（人の名前だけの題名では探さない）',
         '・drive.search で、題名の言葉を含む資料を探し、関係の深いものは drive.read で読む（2 件まで）',
         '・project.for_meeting に会議の題名を渡し、会議に結んだプロジェクトの進み具合を得る（linked が false か、使えないと返ったら、プロジェクトのことは書かない）',
         'ツールが失敗して読めなかったものだけ「取得できなかった」と書く。探して無かったものは「見つかりませんでした」と書く。',
