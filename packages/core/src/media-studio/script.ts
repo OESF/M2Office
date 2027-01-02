@@ -325,7 +325,7 @@ export async function planScript(llm: LlmProvider, a: ScriptAsk): Promise<Script
   let best: ReturnType<typeof readScript> | null = null;
   let note = '';
   for (let i = 0; i < WRITE_TRIES; i++) {
-    const res = await llm.complete({ tier: 'advanced', messages: [{ role: 'system', content: system }, { role: 'user', content: note ? `${told(a)}\n\n（M2Office から: ${note}）` : told(a) }] }).catch(() => null);
+    const res = await llm.complete({ tier: 'advanced', effort: 'medium', messages: [{ role: 'system', content: system }, { role: 'user', content: note ? `${told(a)}\n\n（M2Office から: ${note}）` : told(a) }] }).catch(() => null);
     const o = readPlan(res?.text);
     const got = o ? readScript(o, a) : null;
     if (got && got.script.scenes.length > 1 && (!best || got.tooLong < best.tooLong)) best = got;

@@ -57,11 +57,12 @@ test('値段の分からないモデルは、最も高い単価で見積もる�
   }
 });
 
-test('既定の見直し（2026-12-09。ADR-0152）: 高性能は gemini-4-hydrogen、音声は gemini-4-live、高速・標準は据え置き', () => {
+test('既定のモデル（ADR-0243）: 高性能は gemini-helium、音声は gemini-live-1、高速・標準と点検は据え置き', () => {
   assert.equal(DEFAULT_MODELS.fast, 'gemini-3.5-flash-lite');
   assert.equal(DEFAULT_MODELS.standard, 'gemini-3.5-flash-lite');
-  assert.equal(DEFAULT_MODELS.advanced, 'gemini-4-hydrogen');
-  assert.equal(DEFAULT_LIVE_MODEL, 'gemini-4-live');
+  assert.equal(DEFAULT_MODELS.advanced, 'gemini-helium');
+  assert.equal(DEFAULT_MODELS.review, 'gemini-3.8-flash');
+  assert.equal(DEFAULT_LIVE_MODEL, 'gemini-live-1');
   assert.ok(MODEL_PRICES[DEFAULT_LIVE_MODEL], '音声の既定が値段の表に無い');
 });
 
@@ -89,16 +90,16 @@ test('為替は環境変数で変えられ、おかしな値は既定に戻す',
   assert.equal(usdJpy({}), 155);
 });
 
-test('画像のモデル: 既定は Nano Banana 2.1（終了する gemini-3.1-flash-image を使わない）。MODEL_IMAGE で変えられる', () => {
+test('画像のモデル: 既定は Nano Banana 3。MODEL_IMAGE で変えられる', () => {
   const saved = process.env['MODEL_IMAGE'];
   try {
     delete process.env['MODEL_IMAGE'];
-    assert.equal(imageModel(), 'gemini-nano-banana-2.1');
-    assert.equal(DEFAULT_IMAGE_MODEL, 'gemini-nano-banana-2.1');
+    assert.equal(imageModel(), 'gemini-nano-banana-3');
+    assert.equal(DEFAULT_IMAGE_MODEL, 'gemini-nano-banana-3');
     process.env['MODEL_IMAGE'] = '  gemini-next-image  ';
     assert.equal(imageModel(), 'gemini-next-image');
     process.env['MODEL_IMAGE'] = ' ';
-    assert.equal(imageModel(), 'gemini-nano-banana-2.1');
+    assert.equal(imageModel(), 'gemini-nano-banana-3');
   } finally {
     if (saved === undefined) delete process.env['MODEL_IMAGE'];
     else process.env['MODEL_IMAGE'] = saved;

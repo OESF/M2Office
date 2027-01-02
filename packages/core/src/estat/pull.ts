@@ -12,6 +12,8 @@ import { ESTAT_SOURCES, plainName, type EstatSource, type StatView } from './sou
 
 /** 統計を選ぶモデル。標準のモデルでは、使える統計を選び落とすことが多く、同じ相談でも答えが揺れた（2026-12-31 の評価） */
 const PICK_TIER = 'advanced';
+/** 並んだものから選ぶだけなので、少しだけ考えさせる（仕様書 第20.2.8.3節） */
+const PICK_EFFORT = 'low';
 /** 1 つの相談で使う統計の数。 */
 export const STATS_MAX = 4;
 /** 表の番号と分類を覚えておく時間。表が新しくなるのは月に 1 度ほど。 */
@@ -190,7 +192,7 @@ export class EstatReader {
    * @returns 選んだものと、一覧の統計では分からないもの。分類に合うものが無かった統計は、分からないものに入れる
    */
   async choose(llm: LlmProvider, q: StatQuestion): Promise<{ picks: StatPick[]; missing: string[] }> {
-    const o = await completeJson(llm, needsAsk(q), PICK_TIER) as { needs?: unknown; missing?: unknown };
+    const o = await completeJson(llm, needsAsk(q), PICK_TIER, PICK_EFFORT) as { needs?: unknown; missing?: unknown };
     const missing = (Array.isArray(o.missing) ? o.missing : []).map((x) => s(x, 60)).filter(Boolean).slice(0, 2);
     const needs = new Map<string, { src: EstatSource; look: string; why: string; pref: string; city: string }>();
     for (const x of rows(o.needs)) {
@@ -203,7 +205,7 @@ export class EstatReader {
       const meta = await this.meta(src);
       const list = (meta.axes[src.axis] ?? []).filter((c) => !src.item || src.item(c));
       const ask = async (unknown: string[]) => {
-        const a = await completeJson(llm, itemsAsk(src, q, need.look, need.why, list, unknown), PICK_TIER) as { items?: unknown; fit?: unknown };
+        const a = await completeJson(llm, itemsAsk(src, q, need.look, need.why, list, unknown), PICK_TIER, PICK_EFFORT) as { items?: unknown; fit?: unknown };
         return { ...itemsOf(list, a.items), fit: a.fit };
       };
       // 答えを読み取れないか、一覧に無い名前があれば、1 度だけ頼み直す

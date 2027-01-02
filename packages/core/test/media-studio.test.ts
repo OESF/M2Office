@@ -90,8 +90,8 @@ test('絵の指示には頼みの文を入れず、字を描かせない。医�
   assert.match(p, /字・数字・記号・看板・ロゴを描かない/);
   assert.match(p, /中央に寄せる/);
   assert.match(p, /前/);
-  assert.equal(imageUsd('gemini-nano-banana-2.1', '2K'), 0.0504);
-  assert.equal(imageUsd('gemini-nano-banana-2.1'), 0.0336);
+  assert.equal(imageUsd('gemini-nano-banana-3', '2K'), 0.0504);
+  assert.equal(imageUsd('gemini-nano-banana-3'), 0.0336);
 });
 
 /** 案・直し・点検に決まった答えを返し、絵を描く推論。 */

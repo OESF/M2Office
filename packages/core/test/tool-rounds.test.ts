@@ -329,6 +329,17 @@ test('書ける量の上限で切れて何も無ければ、空のまま完了�
   assert.match(String((step['output'] as { error?: string }).error), /書ける量の上限で切れ/);
 });
 
+test('道具を渡していないのに呼ぼうとして提供者に止められ、何も返らなければ、空のまま完了にせず失敗にする', async () => {
+  const llm = new NativeLlm([{ finishReason: 'function_call_filter: MALFORMED_FUNCTION_CALL' }]);
+  const { engine, run, repo } = engineFor(QA_DEF, llm);
+
+  const res = await engine.advance(run);
+  assert.notEqual(res.outcome, 'completed');
+  const step = repo.steps[0]!;
+  assert.equal(step['status'], 'failed');
+  assert.match(String((step['output'] as { error?: string }).error), /答えを書けずに終わりました/);
+});
+
 test('上限で切れても文が残っていれば、その文で終える', async () => {
   const llm = new NativeLlm([{ text: '途中までの答えです。', finishReason: 'length' }]);
   const { engine, run, repo } = engineFor(QA_DEF, llm);

@@ -15,6 +15,7 @@ const split = (s: string) => s.split(/[、,・\/→\s]+/).filter(Boolean);
  * 定期の起点から終点までの間の駅を推論に並べてもらう。分からなければ空（起点・経由・終点だけで比べる）。
  *
  * 推論は、その駅から行けるほかの路線の駅まで並べることがある。路線ごとに並べさせ、起点から終点まで 1 本につながっている答えだけを使う。
+ * 駅が抜けると重なりを知らせられず、定期の登録は 1 人 3 つまでで費用も小さいので、考える量は下げない（第20.2.8.3節）。
  */
 export async function passStations(llm: LlmProvider, p: Pick<ExpensePass, 'from' | 'to' | 'via'>): Promise<string[]> {
   const clean = (s: string) => s.replace(/[「」]/g, '');

@@ -173,7 +173,7 @@ test('画像と動画の費用: 画像はモデルごとの 1 枚の値段、動
     generateVideo: async () => (made ? { bytes: new Uint8Array([1]), mimeType: 'video/mp4' as const } : null),
   }, s.meter);
   const video = { model: 'gemini-omni-1.2-flash', prompt: 'p', seconds: 15, aspectRatio: '16:9' as const };
-  await llm.generateImage!({ model: 'gemini-nano-banana-2.1', prompt: 'p', aspectRatio: '16:9' });
+  await llm.generateImage!({ model: 'gemini-nano-banana-3', prompt: 'p', aspectRatio: '16:9' });
   await llm.generateVideo!(video);
   made = false;
   await llm.generateVideo!(video);

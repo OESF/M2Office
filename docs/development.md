@@ -138,6 +138,7 @@ npm run eval:accounting-bank     # 銀行に出す資料と打ち手の頼み 20
 npm run eval:accounting-budget   # 予算と部門の頼み 37 問（本物の推論。--yes --tenant <会社> で回す。--stub なら仕組みだけ。仕様書 第58.31.17節）
 npm run eval:accounting-cash     # お金の予定の「もしも」の読み取り 25 問（本物の推論。--yes --tenant <会社> で回す。仕様書 第58.31.12節）
 npm run eval:accounting-parties  # 相手ごとの会計の頼みと、入金をたずねるメール 21 問（本物の推論。--yes --tenant <会社> で回す。--stub なら仕組みだけ。仕様書 第58.31.16節）
+npm run eval:effort              # 高性能のモデルに考えさせる量を、仕事ごとに下げてよいかの比べ（本物の推論。--yes --tenant <会社> で回す。--only card,record で一部だけ。--images で画像を 2 枚だけ描く。仕様書 第20.2.8.3節）
 npm run eval:tax-questions       # 税の質問の 44 問と、聞くべき 6 問と、断る 12 問（本物の推論。--yes --tenant <会社> で回す。--only S-01,H-04 で一部だけ。--sources は正解のもとのページを読めるかだけを見る。仕様書 第58.22.8節）
 npm run eval:law-triage          # 制度の見張りの仕分けの 32 件（法令の改正 25・公式のページ 7。本物の推論。--yes --tenant <会社> で回す。--only R-01,N-04 で一部だけ。--sources は、e-Gov から変わった条を取り出せるかだけを見る。仕様書 第59.12.10節・第59.12.13節）
 npm run eval:owner-taxes       # 個人事業の税の質問 43 問と、国民健康保険の通知書の読み取り 4 件（本物の推論。通知書は 2 回ずつ。--yes --tenant <会社> で回す。--only Q-01,N-02 で一部だけ。--stub で仕組みだけを確かめる。仕様書 第61.22.7節）
@@ -255,15 +256,15 @@ docs/            開発規約・リリース規定・設計判断記録
 | `YAHOO_CLIENT_ID` | — | JAN から商品名を引く Yahoo!ショッピングの商品検索の Client ID の運営の既定（会社が管理者ページの在庫管理の設定で入れていなければこれを使う。無ければ使わない。使うと JAN から商品名を引く画面の下にクレジットを出す。仕様書 第29.11.3節） |
 | `MODEL_FAST` | `gemini-3.5-flash-lite` | 振り分け・分類・その場の学習と要約。安いものを既定にする（仕様書 第20.2.2節） |
 | `MODEL_STANDARD` | `gemini-3.5-flash-lite` | 業務のステップ・秘書の対話・文字の読み取り |
-| `MODEL_ADVANCED` | `gemini-4-hydrogen` | 難しい業務（`effort` が `xhigh`・`max`）・記憶の整理・コラムの執筆（2026-12-09 に `gemini-3.8-flash` から替えた。仕様書 第20.2.2節） |
+| `MODEL_ADVANCED` | `gemini-helium` | 難しい業務（`effort` が `xhigh`・`max`）・会計・意思決定支援・記憶の整理・コラムの執筆・動画の台本・録音の文字起こし（仕様書 第20.2.2節）。考える量は仕事ごとに決まる（第20.2.8.3節） |
 | `MODEL_REVIEW` | `gemini-3.8-flash` | 点検の役（別の AI による点検と評価の判定。高性能と違う系統にする。仕様書 第55.9節） |
 | `MODEL_RESEARCH` | `MODEL_STANDARD` と同じ | Web の調査（`web.research`） |
-| `MODEL_IMAGE` | `gemini-nano-banana-2.1` | 画像を作るモデル（コラムのカバーとサイネージの挿絵・販促物の画像。Nano Banana 2.1。それまでの `gemini-3.1-flash-image` は 2026-10-29 に終了） |
+| `MODEL_IMAGE` | `gemini-nano-banana-3` | 画像を作るモデル（コラムのカバーとサイネージの挿絵・販促物の画像。Nano Banana 3） |
 | `MODEL_VIDEO` | `gemini-omni-1.2-flash` | 動画を作るモデル（コラムのサイネージ用の動画と、画像と動画の作成の AI の動画。720p。仕様書 第64.8節・第32.18.6節）。終了した Veo の名前が入っていれば、既定を使う |
 | `MODEL_TTS` | `gemini-3.8-flash-tts` | コラムのナレーション付きスライドと、画像と動画の作成の読み上げ（仕様書 第32.18.6節 段 3、第64.9節） |
 | `FFMPEG_PATH` | `ffmpeg`（`PATH` のもの） | ナレーション付きスライドを MP4 にまとめる ffmpeg。**M2Office には同梱しない**（ライセンスのため）。クラウドは組み立てで、ローカルの形は `setup.sh` が Homebrew で入れる。無いサーバーではナレーション付きスライドを作れない |
 | `MODEL_FALLBACK` | — | 推論が混雑・障害などで失敗したときに最初に試す退避先。未設定なら、ほかの役割のモデルに退避する（同じ鍵の中だけ。仕様書 第20.2.5節） |
-| `MODEL_LIVE` | `gemini-4-live` | 音声の対話（Gemini Live。2026-12-09 に `gemini-3.1-flash-live-preview` から替えた） |
+| `MODEL_LIVE` | `gemini-live-1` | 音声の対話（Gemini Live） |
 | `USD_JPY` | 155 | 費用を円で示すときの為替（概算） |
 | `GOOGLE_LOGIN_CLIENT_ID` / `GOOGLE_LOGIN_CLIENT_SECRET` | — | Google ログインに使う**運営の** OAuth クライアント（仕様書 第16.1.1節）。求める権限は openid・email・profile だけ。未設定なら Google ログインは無効 |
 | `GOOGLE_LOGIN_REDIRECT_URI` | `http://localhost:<API_PORT>/v1/oauth/google/login-callback` | Google に登録する戻り先。**運営のホスト 1 本**（第16.1.2節） |

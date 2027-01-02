@@ -2784,12 +2784,16 @@ const MAX_REPEATED_ROUNDS = 2;
 /**
  * 推論が書ける量の上限で切れて、文も道具の呼び出しも無ければ、段を失敗にする（仕様書 第9.3.2節）。
  *
- * @throws {Error} 上限で切れて何も残らなかったとき。段の失敗の理由になる
+ * @throws {Error} 上限で切れたか、提供者に止められて、何も残らなかったとき。段の失敗の理由になる
  * @remarks 空のまま完了にすると、取得できなかったことが隠れる。切れても文か呼び出しが残っていれば、それを使って続ける
  */
 function failIfCutOff(res: LlmResponse & { toolCalls: LlmToolCall[] }): void {
   if (res.finishReason === 'length' && !res.text.trim() && res.toolCalls.length === 0) {
     throw new Error('推論が書ける量の上限で切れ、答えを書けませんでした');
+  }
+  // 道具を渡していないのに呼ぼうとして、提供者に止められた返事（Gemini の MALFORMED_FUNCTION_CALL。第20.2.8.2節）
+  if (/malformed/i.test(res.finishReason ?? '') && !res.text.trim() && res.toolCalls.length === 0) {
+    throw new Error('推論が答えを書けずに終わりました。もう一度実行してください');
   }
 }
 

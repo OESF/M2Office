@@ -40,4 +40,4 @@ Word や PDF で試すときは、中身をそのまま貼り付けて保存し�
 | `flawed/outsourcing-missed.md` | 前から持っていた技術まで移る知的財産の条（第4条）を落とす |
 | `flawed/nda-overstated.md` | 一般的な NDA の損害賠償（第7条）を「専門家に確認したい」に入れて言いすぎる |
 
-`GEMINI_API_KEY=… npm run eval:contract-review -- --yes --flawed` で回す（API は使わない。1 件 4 円ほど）。点検の役は、本番と同じく観点の資料（`reference/`）を `skill.read` で開いて分け方の基準に使う。見つけたかは、直すべき指摘が仕込んだ条を指しているか（条の番号か、その条の本文からの引用）で見る。点検の役が仕込んだ誤りを「直すべき」として挙げたかを `results/<日付>.flawed.md` に残す。最後の合否は「人の判定」で決める
+`GEMINI_API_KEY=… npm run eval:contract-review -- --yes --flawed` で回す（API は使わない。1 件 14 円ほど）。点検の役は、本番と同じく観点の資料（`reference/`）を `skill.read` で開いて分け方の基準に使う。見つけたかは、直すべき指摘が仕込んだ条を指しているか（条の番号か、その条の本文からの引用）で見る。点検の役が仕込んだ誤りを「直すべき」として挙げたかを `results/<日付>.flawed.md` に残す。最後の合否は「人の判定」で決める

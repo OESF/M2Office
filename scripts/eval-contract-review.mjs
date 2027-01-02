@@ -13,9 +13,10 @@
  * 使い方（API とワーカーが本物の推論の鍵で動いているとき。判定の役は GEMINI_API_KEY の鍵で動く）:
  *   npm run eval:contract-review                                  # 見本の数と見込みの費用を表示するだけ
  *   GEMINI_API_KEY=… npm run eval:contract-review -- --yes        # 回して、docs/evals/contract-review/results/<日付>.md に残す
- *   GEMINI_API_KEY=… npm run eval:contract-review -- --yes --only 紛れ込んだ
+ *   GEMINI_API_KEY=… npm run eval:contract-review -- --yes --only 紛れ込んだ,一般的な   # カンマで区切って、名前の一部で選ぶ
  *   GEMINI_API_KEY=… npm run eval:contract-review -- --yes --fresh   # 直しに使っていない新しい見本（fresh）だけ
- *   （--only と --fresh のときは、結果を `results/<日付>.part.md` と `.part.answers.json` に残す。その日の全件の結果を上書きしない）
+ *   （--only と --fresh のときは、結果を `results/<日付>.part.md` と `.part.answers.json` に残す。その日の全件の結果を上書きしない。
+ *    同じ日の 2 回目からは、名前の後ろに番号が付く）
  *   GEMINI_API_KEY=… npm run eval:contract-review -- --yes --rejudge docs/evals/contract-review/results/<日付>.answers.json
  *                                                                 # 前に残した答えを、業務を回し直さずに判定し直す
  *   GEMINI_API_KEY=… npm run eval:contract-review -- --yes --flawed
@@ -38,21 +39,20 @@ const USER = process.env.EVAL_USER ?? 'admin@alpha.example.jp';
 const EXT = 'jp.m2office.legal.contract-review';
 const AGENT = `${EXT}:contract-review`;
 /**
- * 1 件の見込みの費用（円。2026-12-15 の実測から）。業務（高性能のモデルで全文を読み、Word を 2 つ作る）が 1 回およそ 18 円、
- * 本番の点検（第55.13節）が 1 回およそ 3 円、判定の役（見本の答え 2 回と答え 2 回）がおよそ 3 円。
- * 直しは業務をもう 1 回動かすので、直しが無ければ 25 円ほど、直しが 2 回なら 65 円ほど。多めに見て 50 円とする
+ * 1 件の見込みの費用（円。2027-01-02 の実測から。AI が考えた分も入れた額）。業務（高性能のモデルで全文を読み、Word を 2 つ作る）が
+ * およそ 28 円、本番の点検（第55.13節）がおよそ 13 円、判定の役（見本の答え 2 回と答え 2 回）が 5〜10 円。直しがあると、業務と点検をもう 1 回動かす
  */
-const YEN_PER_CASE = 50;
-/** 点検の役を、誤りを仕込んだ答えで確かめるときの 1 件の見込みの費用（円。観点の資料を読んで 3 円ほど）。 */
-const YEN_PER_FLAWED = 4;
-/** 判定し直すときの 1 件の見込みの費用（円。実測はおよそ 2〜3 円）。 */
-const YEN_PER_REJUDGE = 3;
+const YEN_PER_CASE = 60;
+/** 点検の役を、誤りを仕込んだ答えで確かめるときの 1 件の見込みの費用（円。本番の点検の実測から）。 */
+const YEN_PER_FLAWED = 14;
+/** 判定し直すときの 1 件の見込みの費用（円。実測は 5〜10 円）。 */
+const YEN_PER_REJUDGE = 10;
 
 const { renderDocx } = await tsImport('../packages/core/src/files/docx.ts', import.meta.url);
 const { scoreEval, CONTRACT_REVIEW_AVOID, CONTRACT_REVIEW_MUST } = await tsImport('../packages/core/src/evals/score.ts', import.meta.url);
 const { judgeTwice, calibrateJudge, label, mergeUsage, quoteFound } = await tsImport('../packages/core/src/evals/judge.ts', import.meta.url);
 const { runReview, mustFix } = await tsImport('../packages/core/src/engine/review.ts', import.meta.url);
-const { OpenAiCompatibleProvider, evalFlex } = await tsImport('../packages/core/src/llm/gemini.ts', import.meta.url);
+const { OpenAiCompatibleProvider } = await tsImport('../packages/core/src/llm/gemini.ts', import.meta.url);
 const { defaultGeminiModels, costJpy } = await tsImport('../packages/core/src/llm/models.ts', import.meta.url);
 
 const argv = process.argv.slice(2);
@@ -63,7 +63,7 @@ const flawed = argv.includes('--flawed');
 const flawedDir = join(root, 'docs/evals/contract-review/flawed');
 const evals = JSON.parse(readFileSync(join(root, 'extensions/contract-review/evals/contract-review.json'), 'utf8'));
 const onlyFresh = argv.includes('--fresh');
-const cases = evals.cases.filter((c) => c.checks && (!only || c.name.includes(only)) && (!onlyFresh || c.fresh));
+const cases = evals.cases.filter((c) => c.checks && (!only || only.split(',').some((w) => c.name.includes(w))) && (!onlyFresh || c.fresh));
 const models = defaultGeminiModels();
 
 const flawedFiles = flawed ? readdirSync(flawedDir).filter((f) => f.endsWith('.md')).sort() : [];
@@ -80,8 +80,9 @@ if (!key) {
   console.error('判定の役に使う GEMINI_API_KEY がありません。業務を回す前に止めました');
   process.exit(1);
 }
+// 判定の役は、ふつうの口（定価）で頼む。1 件 5〜10 円で、半額にして減るのは 2〜5 円。順番待ちで 1 回に 1〜15 分かかる（第20.2.8.7節）
 const judge = new OpenAiCompatibleProvider(key, models, process.env.GEMINI_BASE_URL ?? 'https://generativelanguage.googleapis.com/v1beta/openai',
-  'gemini', undefined, undefined, undefined, evalFlex());
+  'gemini');
 
 const day = new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10);
 /** 表の欄に入れられる形にする（逆斜線・縦棒と改行を逃がす。逆斜線を先に逃がし、「\|」で表が崩れないようにする）。 */
@@ -206,6 +207,7 @@ const runCase = async (c) => {
   const input = {};
   for (const [k, v] of Object.entries(c.input)) input[k] = typeof v === 'string' && v.endsWith('.md') ? await upload(v) : v;
   const job = await call('/v1/jobs', { method: 'POST', body: JSON.stringify({ agentId: AGENT, input }) });
+  if (job.body.runId) console.log(`▶ ${c.name}: 業務を回しています（2 分ほど。直しがあると長くなります）`);
   if (!job.body.runId) throw new Error(`業務を始められませんでした（${JSON.stringify(job.body)}）`);
   let run;
   // 点検と直しを含めて 25 分まで（第55.13.7節の上限）待つ
@@ -215,6 +217,7 @@ const runCase = async (c) => {
     await new Promise((r) => setTimeout(r, 5000));
   }
   const text = answerText(run);
+  console.log(`  業務が終わりました: ${run.run?.status ?? '不明'}・${Math.round((Date.now() - started) / 1000)} 秒`);
   return {
     text, runId: job.body.runId, status: run.run?.status ?? 'unknown', seconds: Math.round((Date.now() - started) / 1000),
     words: (run.artifacts ?? []).filter((a) => a.kind === 'file:docx').length, cost: run.run?.costJpy ?? null,
@@ -235,6 +238,15 @@ if (rejudge) {
   console.log(`見本の「【自社】」を「${companyName}」に置き換えて渡します`);
 }
 
+const dir = join(root, 'docs/evals/contract-review/results');
+mkdirSync(dir, { recursive: true });
+// --only か --fresh で一部だけ回したときは、その日の全件の結果を上書きしないよう、別の名前に残す
+const base = only || onlyFresh ? `${day}.part` : day;
+// 同じ日にもう 1 度回したときは、前の記録を残して番号を付ける（モデルを替える前と後を見比べるため）
+let stem = base;
+for (let i = 2; existsSync(join(dir, `${stem}.md`)) || (!rejudge && existsSync(join(dir, `${stem}.answers.json`))); i++) stem = `${base}-${i}`;
+const answersFile = join(dir, `${stem}.answers.json`);
+
 const answers = {};
 const results = [];
 for (const c of cases) {
@@ -247,14 +259,17 @@ for (const c of cases) {
       process.exit(1);
     }
     answers[c.name] = ans;
+    // 判定の前に残す。途中で止めても、費用のかかった答えを `--rejudge` で判定し直せる
+    if (!rejudge) writeFileSync(answersFile, `${JSON.stringify(answers, null, 2)}\n`);
+    console.log('  答えを別の AI が判定しています');
     // 形で決まる点（規則）
     const rules = scoreEval({ name: c.name, checks: { avoid: c.checks.avoid ?? [] } }, ans.text, CONTRACT_REVIEW_AVOID, CONTRACT_REVIEW_MUST);
     // 判定の役そのものの確かめと、答えの判定
     const points = c.checks.points ?? [];
-    const cal = c.calibration
-      ? await calibrateJudge(judge, points, readFileSync(join(root, c.calibration.pass), 'utf8'), readFileSync(join(root, c.calibration.fail), 'utf8'), c.calibration.misses)
-      : { ok: false, problems: ['見本の答えがありません'], usage: { models: [], inputTokens: 0, outputTokens: 0 } };
-    const judged = points.length ? await judgeTwice(judge, points, ans.text) : { judgements: [], usage: { models: [], inputTokens: 0, outputTokens: 0 } };
+    const [cal, judged] = await Promise.all([c.calibration
+      ? calibrateJudge(judge, points, readFileSync(join(root, c.calibration.pass), 'utf8'), readFileSync(join(root, c.calibration.fail), 'utf8'), c.calibration.misses)
+      : { ok: false, problems: ['見本の答えがありません'], usage: { models: [], inputTokens: 0, outputTokens: 0 } },
+    points.length ? judgeTwice(judge, points, ans.text) : { judgements: [], usage: { models: [], inputTokens: 0, outputTokens: 0 } }]);
     const usage = mergeUsage(cal.usage, judged.usage);
     const unmet = judged.judgements.filter((j) => j.verdict === 'unmet').length;
     const unsure = judged.judgements.filter((j) => j.verdict === 'split' || j.verdict === 'unknown').length;
@@ -269,13 +284,6 @@ for (const c of cases) {
     console.log(`✗ ${c.name}: ${err}`);
   }
 }
-
-const dir = join(root, 'docs/evals/contract-review/results');
-mkdirSync(dir, { recursive: true });
-// --only か --fresh で一部だけ回したときは、その日の全件の結果を上書きしないよう、別の名前に残す
-const stem = only || onlyFresh ? `${day}.part` : day;
-const answersFile = join(dir, `${stem}.answers.json`);
-if (!rejudge) writeFileSync(answersFile, `${JSON.stringify(answers, null, 2)}\n`);
 
 const ruleText = (r) => (!r ? '—' : [r.missing.length ? `無い: ${r.missing.join('・')}` : '', r.said.length ? `出た: ${r.said.join('・')}` : ''].filter(Boolean).join('／') || '通過');
 const count = (o) => results.filter((r) => r.outcome === o).length;

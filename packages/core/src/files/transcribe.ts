@@ -87,6 +87,8 @@ export async function transcribeRecording(bytes: Uint8Array, kind: AudioKind, de
     const previous = out.join('\n').split('\n').filter(Boolean).slice(-3).join('\n');
     const res = await withAiUsage({ ...(scope ?? {}), purpose: 'transcribe' }, () => llm.transcribeAudio!({
       bytes: part.bytes, kind, range: part.range, hints: deps.hints, speakers, previous,
+      // 聞こえたことを写す仕事なので、少しだけ考えさせる（仕様書 第20.2.8.3節）
+      effort: 'low',
     }));
     const text = shiftTimes(res.text.trim(), part.offset);
     if (text && !/^（話はありません）$/.test(text)) out.push(text);

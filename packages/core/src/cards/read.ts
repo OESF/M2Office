@@ -139,7 +139,7 @@ export interface CardLocation {
  */
 async function locateCards(llm: LlmProvider, bytes: Uint8Array, mimeType: string): Promise<CardLocation[]> {
   if (!llm.extractFromImage) return [];
-  const res = await llm.extractFromImage({ bytes, mimeType, prompt: LOCATE_PROMPT, tier: 'advanced' });
+  const res = await llm.extractFromImage({ bytes, mimeType, prompt: LOCATE_PROMPT, tier: 'advanced', effort: 'low' });
   return parseLocations(res.text);
 }
 

@@ -279,7 +279,7 @@ test('動画と画像のモデル: 終了した Veo の名前が設定に残っ�
   assert.equal(videoModel({}), DEFAULT_VIDEO_MODEL);
   assert.equal(videoModel({ MODEL_VIDEO: 'veo-3.1-lite-generate-preview' }), DEFAULT_VIDEO_MODEL);
   assert.equal(videoModel({ MODEL_VIDEO: ' gemini-omni-2-flash ' }), 'gemini-omni-2-flash');
-  assert.equal(imageUsd('gemini-nano-banana-2.1'), 0.0336);
+  assert.equal(imageUsd('gemini-nano-banana-3'), 0.0336);
   assert.equal(imageUsd('unknown-image'), 0.134);
 });
 

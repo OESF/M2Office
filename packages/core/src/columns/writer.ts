@@ -143,7 +143,7 @@ export async function writeColumn(llm: LlmProvider, research: ResearchProvider, 
       : 'Web で調べられませんでした。時間をおいて書き直してください');
   }
   const sources = found.sources.slice(0, 12);
-  const res = await llm.complete({ tier: 'advanced', messages: [{ role: 'user', content: composePrompt(b, found.text, sources) }] });
+  const res = await llm.complete({ tier: 'advanced', effort: 'medium', messages: [{ role: 'user', content: composePrompt(b, found.text, sources) }] });
   const draft = parseDraft(res.text, sources);
   if (!draft) throw new ColumnWriteError('下書きを組み立てられませんでした。書き直してください');
   return draft;
@@ -166,7 +166,7 @@ export async function rewriteColumn(llm: LlmProvider, current: { title: string; 
     `題名: ${current.title}`,
     '本文:', '"""', current.body, '"""',
   ].filter(Boolean).join('\n');
-  const res = await llm.complete({ tier: 'advanced', messages: [{ role: 'user', content: prompt }] });
+  const res = await llm.complete({ tier: 'advanced', effort: 'medium', messages: [{ role: 'user', content: prompt }] });
   const m = jsonPart(res.text);
   try {
     const v = m ? (JSON.parse(m) as Record<string, unknown>) : null;

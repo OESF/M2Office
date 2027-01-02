@@ -33,7 +33,9 @@ export async function readChatStream(res: Response, messages: LlmMessage[], fall
   let text = '';
   let model = fallbackModel;
   let usage: ChatChunk['usage'] = null;
-  let tier: string | undefined;
+  // 実際に受けた口はヘッダーで見る（`gemini.ts` の `servedTier` と同じ）。無ければ本文の欄を使う
+  const header = res.headers?.get('x-gemini-service-tier')?.toLowerCase();
+  let tier: string | undefined = header;
   let finishReason = '';
   const handle = (line: string) => {
     const t = line.trim();
@@ -44,7 +46,7 @@ export async function readChatStream(res: Response, messages: LlmMessage[], fall
     try { chunk = JSON.parse(data) as ChatChunk; } catch { return; }
     if (typeof chunk.model === 'string' && chunk.model) model = chunk.model;
     if (chunk.usage) usage = chunk.usage;
-    if (chunk.service_tier) tier = chunk.service_tier;
+    if (!header && chunk.service_tier) tier = chunk.service_tier;
     const stopped = chunk.choices?.[0]?.finish_reason;
     if (stopped) finishReason = stopped;
     const piece = chunk.choices?.[0]?.delta?.content;

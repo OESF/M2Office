@@ -56,10 +56,10 @@ test('費用: 分けて返らなければ、すべて出力とみなす。キャ
 
 test('費用: 1 月 12 日から、Gemini 4 のまとまった入力はキャッシュに書く分として 1.25 倍で数える', () => {
   const big = { inputTokens: 1_000_000, outputTokens: 0, tokensUsed: 1_000_000 };
-  near(responseCost({ ...big, model: 'gemini-4-hydrogen' }, BEFORE).costJpy, yen(1.5));
-  near(responseCost({ ...big, model: 'gemini-4-hydrogen' }, AFTER).costJpy, yen(1.875));
-  near(responseCost({ ...big, cachedTokens: 400_000, model: 'gemini-4-hydrogen' }, AFTER).costJpy, yen(1.5 * (0.4 * 0.05 + 0.6 * 1.25)));
-  near(responseCost({ tokensUsed: 4_000, inputTokens: 4_000, outputTokens: 0, model: 'gemini-4-hydrogen' }, AFTER).costJpy, yen(0.006));
+  near(responseCost({ ...big, model: 'gemini-helium' }, BEFORE).costJpy, yen(1.5));
+  near(responseCost({ ...big, model: 'gemini-helium' }, AFTER).costJpy, yen(1.875));
+  near(responseCost({ ...big, cachedTokens: 400_000, model: 'gemini-helium' }, AFTER).costJpy, yen(1.5 * (0.4 * 0.05 + 0.6 * 1.25)));
+  near(responseCost({ tokensUsed: 4_000, inputTokens: 4_000, outputTokens: 0, model: 'gemini-helium' }, AFTER).costJpy, yen(0.006));
   near(responseCost({ ...big, model: 'gemini-3.5-flash-lite' }, AFTER).costJpy, yen(0.3));
 });
 
@@ -74,15 +74,15 @@ test('途中で切れて頼み直したときは、分けた数も 2 回分を�
 });
 
 /** 偽の窓口。決めた状態を順に返し（尽きたら 200）、受けた本文を覚える。 */
-async function fakeApi(statuses: number[]) {
+async function fakeApi(statuses: number[], tier: { body?: string; header?: string } = { body: 'flex' }) {
   const seen: Record<string, unknown>[] = [];
   const read = (req: IncomingMessage) => new Promise<string>((r) => { let b = ''; req.on('data', (c) => { b += c; }); req.on('end', () => r(b)); });
   const server = createServer(async (req, res) => {
     seen.push(JSON.parse(await read(req)) as Record<string, unknown>);
     const status = statuses.shift() ?? 200;
-    res.writeHead(status, { 'content-type': 'application/json' });
+    res.writeHead(status, { 'content-type': 'application/json', ...(tier.header ? { 'x-gemini-service-tier': tier.header } : {}) });
     res.end(JSON.stringify(status === 200
-      ? { model: 'm', choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }], usage: { total_tokens: 9, prompt_tokens: 3, completion_tokens: 2 }, service_tier: 'flex' }
+      ? { model: 'm', choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }], usage: { total_tokens: 9, prompt_tokens: 3, completion_tokens: 2 }, ...(tier.body ? { service_tier: tier.body } : {}) }
       : { error: { code: status } }));
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
@@ -105,6 +105,16 @@ test('問題集の半額の口: 混んで断られたら、同じモデルのま
     await assert.rejects(p.complete(ask), (e: unknown) => e instanceof LlmRequestError && e.status === 503);
     assert.deepEqual(busy.seen.map((b) => b['model']), ['m-lite', 'm-lite', 'm-lite']);
   } finally { await busy.close(); }
+});
+
+test('受けた口は返事のヘッダーで見る。本文に無くても半額と分かり、頼んでも定価で受けられたら定価と分かる', async () => {
+  for (const [tier, want] of [[{ header: 'flex' }, 'flex'], [{ header: 'standard', body: 'flex' }, 'standard'], [{}, undefined]] as const) {
+    const api = await fakeApi([], tier);
+    try {
+      const r = await new OpenAiCompatibleProvider('k', MODELS, api.base, 'gemini', undefined, undefined, undefined, { retryMs: [1] }).complete(ask);
+      assert.equal(r.serviceTier, want);
+    } finally { await api.close(); }
+  }
 });
 
 test('ふだんの頼みには半額の口を付けない。本番では環境変数があっても使わない', async () => {

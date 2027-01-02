@@ -167,7 +167,7 @@ export async function planFilmChange(llm: LlmProvider, now: FilmNow, a: FilmAsk)
     scenes: script.scenes.map((s, from) => ({ from, ...s, take: undefined, photo: s.photo === undefined ? undefined : s.photo + 1 })),
   };
   const res = await llm.complete({
-    tier: 'advanced',
+    tier: 'advanced', effort: 'medium',
     messages: [
       {
         role: 'system',

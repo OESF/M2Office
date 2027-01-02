@@ -19,6 +19,15 @@ import type { LlmToolCall, LlmToolRequest } from './tools.js';
  */
 export type ModelTier = 'fast' | 'standard' | 'advanced' | 'review';
 
+/**
+ * 仕事の重さ（どれだけ考えてから答えさせるか。仕様書 第20.2.8.3節）。`minimal`（ほぼ考えない）から `high` の順に重い。
+ *
+ * @remarks
+ * 呼ぶ側は、モデルの名前を知らずにこれだけを渡す。モデルごとの言い方への読み替えは、推論の口が行う（`models.ts` の `thinkingLevel`）。
+ * 渡さなければモデルの既定のまま（既定の高性能のモデルでは `high` と同じ）。**間違いの害が大きい仕事（会計・契約書・意思決定支援の結論）では渡さない**
+ */
+export type LlmEffort = 'minimal' | 'low' | 'medium' | 'high';
+
 export interface LlmMessage {
   role: 'system' | 'user' | 'assistant';
   content: string;
@@ -31,6 +40,8 @@ export interface LlmMessage {
  */
 export interface LlmRequest {
   tier: ModelTier;
+  /** 仕事の重さ。高性能のモデルに、軽い仕事を頼むときに渡す。 */
+  effort?: LlmEffort;
   messages: LlmMessage[];
   /**
    * 答えの形（JSON Schema）。渡すと、提供者の構造化出力の口で、この形の JSON だけを答えさせる。
@@ -113,6 +124,8 @@ export interface LlmTranscribeRequest {
   speakers: string[];
   /** 前の区切りの終わりの数行（話のつながりのため）。最初の区切りでは空。 */
   previous: string;
+  /** 仕事の重さ（高性能のモデルが文字にするため）。 */
+  effort?: LlmEffort;
 }
 
 /** 録音の 1 区切りを文字にした結果。 */
@@ -141,6 +154,8 @@ export interface LlmExtractRequest {
   prompt: string;
   /** 使うモデルの区分。既定は標準。向きのように標準のモデルが取り違えるものは高性能にする（名刺。第27.5節）。 */
   tier?: ModelTier;
+  /** 仕事の重さ。高性能のモデルに、軽い仕事を頼むときに渡す。 */
+  effort?: LlmEffort;
 }
 
 /** 埋め込みの次元（仕様書 第11.7.6.1節、Q-81）。保存の列（`vector(768)`）と同じにする。 */
@@ -267,7 +282,7 @@ export interface LlmImageGenerateRequest {
   prompt: string;
   /** 縦横の比（例: `16:9`）。 */
   aspectRatio: string;
-  /** 使うモデル（例: `gemini-nano-banana-2.1`。既定は `imageModel()`）。 */
+  /** 使うモデル（例: `gemini-nano-banana-3`。既定は `imageModel()`）。 */
   model: string;
   /** 絵の大きさ。画面いっぱいに映すものは `2K`（既定は `1K`。2K は 1.5 倍の費用）。 */
   size?: LlmImageSize;

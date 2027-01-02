@@ -193,7 +193,7 @@ export {
 export type { FindingKind, FindingWeight, ReviewFinding, ReviewMaterial, ReviewOutcome, ReviewReply, ReviewTally } from './engine/review.js';
 export {
   DEFAULT_MODELS, DEFAULT_LIVE_MODEL, DEFAULT_IMAGE_MODEL, imageModel, MODEL_PRICES, MODEL_PRICE_CHANGES, modelPrice, UNKNOWN_MODEL_PRICE,
-  costJpy, responseCost, defaultGeminiModels, isHotSwapAlias, usdJpy, warnHotSwapModels,
+  costJpy, responseCost, thinkingLevel, defaultGeminiModels, isHotSwapAlias, usdJpy, warnHotSwapModels,
   type ModelPrice,
 } from './llm/models.js';
 export type { AdvanceResult, RunEngineDeps } from './engine/run-engine.js';

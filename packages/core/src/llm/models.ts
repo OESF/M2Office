@@ -9,7 +9,7 @@
 
 import type { Logger } from '../log/logger.js';
 import type { GeminiModels } from '../secrets/tenant-ai.js';
-import type { LlmResponse, ModelTier } from './provider.js';
+import type { LlmEffort, LlmResponse, ModelTier } from './provider.js';
 
 /**
  * 1 モデルあたりの値段（100 万トークンあたりの米ドル、文章の場合）。
@@ -48,11 +48,13 @@ export const MODEL_PRICES: Record<string, ModelPrice> = {
   'gemini-3.1-pro-preview': { inputUsd: 2.00, outputUsd: 12.00 },
   // Gemini 4（2026-12-09 に確認）。argon は 2026-12-15 から carbon に回され、carbon の値段で数えられる
   'gemini-4-hydrogen': { inputUsd: 1.50, outputUsd: 7.50 },
+  'gemini-helium': { inputUsd: 1.50, outputUsd: 7.50 }, // 2027-01-02 に確認
   'gemini-4-neon': { inputUsd: 3.00, outputUsd: 15.00 },
   'gemini-4-carbon': { inputUsd: 4.00, outputUsd: 20.00 },
   'gemini-4-argon': { inputUsd: 4.00, outputUsd: 20.00 },
   // 音声の対話（Gemini Live）の文字の単価。音声は入力 3.00・出力 12.00（3 つとも同じ値段）
   'gemini-4-live': { inputUsd: 0.75, outputUsd: 4.50 },
+  'gemini-live-1': { inputUsd: 0.75, outputUsd: 4.50 }, // 2027-01-02 に確認
   'gemini-3.8-live': { inputUsd: 0.75, outputUsd: 4.50 },
   'gemini-3.1-flash-live-preview': { inputUsd: 0.75, outputUsd: 4.50 },
   // 読み上げ（TTS）。入力は文字、出力は音声の単価（料金の頁の要約で読んだ。原文で確かめ直す）
@@ -113,7 +115,7 @@ export function modelPrice(model: string, at: Date = new Date()): ModelPrice | n
  * |---|---|---|---|
  * | 高速 | `gemini-3.5-flash-lite` | 0.30 / 2.50 | 振り分けと分類。判断が短い |
  * | 標準 | `gemini-3.5-flash-lite` | 0.30 / 2.50 | 業務のステップと秘書の対話。**まず安いほうで試す** |
- * | 高性能 | `gemini-4-hydrogen` | 1.50 / 7.50 | 難しい業務・記憶の整理・コラムの執筆。`gemini-3.8-flash` は 2027-01-01 から同じ値段になるので、新しい世代にした（2026-12-09。ADR-0152） |
+ * | 高性能 | `gemini-helium` | 1.50 / 7.50 | 難しい業務・会計・意思決定支援・記憶の整理・コラムの執筆・録音の文字起こし。同じ値段の後継で、ほぼ考えない答え方（`minimal`）も選べる（ADR-0243） |
  * | 点検 | `gemini-3.8-flash` | 0.75 / 3.75（2027-01-01 から 1.50 / 7.50） | 別の AI による点検と評価の判定（第55.9節、Q-476）。作業の役の高性能のモデルと違う系統にし、同じ思い違いを避ける |
  *
  * `gemini-2.5-flash-lite` は 0.10 / 0.40 でさらに安いが、**新しいプロジェクトからは使えない**
@@ -122,9 +124,36 @@ export function modelPrice(model: string, at: Date = new Date()): ModelPrice | n
 export const DEFAULT_MODELS: Record<ModelTier, string> = {
   fast: 'gemini-3.5-flash-lite',
   standard: 'gemini-3.5-flash-lite',
-  advanced: 'gemini-4-hydrogen',
+  advanced: 'gemini-helium',
   review: 'gemini-3.8-flash',
 };
+
+/**
+ * 考える量を指定できるモデルと、受け付ける値（軽い順。2027-01-02 に Google の考える量の頁で確認）。
+ *
+ * @remarks 何も言わなければほぼ考えない軽いモデル（flash-lite）は、わざと載せない。載っていないモデルには何も渡さない
+ */
+const THINKING_LEVELS: Record<string, readonly LlmEffort[]> = {
+  'gemini-helium': ['minimal', 'low', 'medium', 'high'],
+  'gemini-4-hydrogen': ['low', 'medium', 'high'],
+  'gemini-4-neon': ['low', 'medium', 'high'],
+  'gemini-4-carbon': ['low', 'medium', 'high'],
+  'gemini-3.8-flash': ['low', 'medium', 'high'],
+  'gemini-3.1-pro-preview': ['low', 'medium', 'high'],
+};
+
+/**
+ * 仕事の重さを、そのモデルが受け付ける考える量に読み替える（仕様書 第20.2.8.3節）。
+ *
+ * @returns 渡す値。渡さないほうがよい（値の分からないモデル・軽いモデル・ローカルの AI・重さの指定なし）ときは `undefined`
+ * @remarks 受け付けない値を渡すと、依頼ごと断られる（400）。`minimal` を受け付けないモデルには、いちばん軽い値を渡す
+ */
+export function thinkingLevel(model: string, effort: LlmEffort | undefined): LlmEffort | undefined {
+  const name = model.replace(/^models\//, '');
+  const levels = Object.hasOwn(THINKING_LEVELS, name) ? THINKING_LEVELS[name] : undefined;
+  if (!effort || !levels) return undefined;
+  return levels.includes(effort) ? effort : levels[0];
+}
 
 /**
  * 名前が「そのときの最新」を指す別名かどうか。
@@ -252,13 +281,11 @@ export function defaultGeminiModels(): GeminiModels {
 }
 
 /**
- * 画像を作る既定のモデル（Nano Banana 2.1。コラムのカバーとサイネージの挿絵・販促物の画像。仕様書 第32.18.2節・第41.17節）。
+ * 画像を作る既定のモデル（Nano Banana 3。コラムのカバーとサイネージの挿絵・販促物の画像。仕様書 第32.18.2節・第41.17節）。
  *
- * @remarks
- * 2026-10-06 に一般提供になった。それまでの `gemini-3.1-flash-image`（Nano Banana 2）は 2026-10-29 に終了する
- * （https://ai.google.dev/gemini-api/docs/changelog）。次に替わるときは `MODEL_IMAGE` で切り替えられる
+ * @remarks 前の版（`gemini-nano-banana-2.1`）と同じ値段の後継（ADR-0243）。合わなければ `MODEL_IMAGE` で切り替えられる
  */
-export const DEFAULT_IMAGE_MODEL = 'gemini-nano-banana-2.1';
+export const DEFAULT_IMAGE_MODEL = 'gemini-nano-banana-3';
 
 /** 画像を作るモデル（`MODEL_IMAGE` があればそれ、無ければ既定）。 */
 export function imageModel(): string {
@@ -297,7 +324,7 @@ const IMAGE_PRICES: Record<string, number> = {
 };
 
 /** 2K の大きさの値段（米ドル）。表に無いモデルは、少なく見せないよう 1K の 2 倍で数える。 */
-const IMAGE_PRICES_2K: Record<string, number> = { 'gemini-nano-banana-2.1': 0.0504 };
+const IMAGE_PRICES_2K: Record<string, number> = { 'gemini-nano-banana-2.1': 0.0504, 'gemini-nano-banana-3': 0.0504 };
 
 /** 画像 1 枚の費用の目安（米ドル）。 */
 export function imageUsd(model: string, size: '1K' | '2K' = '1K'): number {
@@ -317,10 +344,9 @@ export const VIDEO_USD_PER_SECOND = 0.07;
  * 音声の既定のモデル（仕様書 第20.2.2節・第24.4.2節）。
  *
  * @remarks
- * それまでの `gemini-3.1-flash-live-preview` は「旧い試験版」の扱いになり、Google は後継に `gemini-4-live` を挙げた
- * （値段は同じ。2026-12-09。ADR-0152）。合わなければ `MODEL_LIVE` で前のモデルに戻せる。
+ * 前の版（`gemini-4-live`）と、値段もつなぎ方（`BidiGenerateContent`）も同じ後継（ADR-0243）。合わなければ `MODEL_LIVE` で前のモデルに戻せる。
  */
-export const DEFAULT_LIVE_MODEL = 'gemini-4-live';
+export const DEFAULT_LIVE_MODEL = 'gemini-live-1';
 
 /**
  * 「そのときの最新」を指す別名が設定されていたら知らせる。
